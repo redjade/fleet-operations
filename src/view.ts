@@ -1,7 +1,13 @@
 import * as T from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { createShip, aircraft, type ShipModel } from './ship'
-import { sea } from './sea'
+import {
+  createShip,
+  aircraft,
+  SHIP_PARTS,
+  type ShipModel,
+  type PartId,
+} from './ship'
+import { sea, type Weather } from './sea'
 import { effects } from './effects'
 import { clamp, FULL_SPEED, type World, type Boat, type ShipClass } from './sim'
 
@@ -10,6 +16,11 @@ type ShipEntry = {
   tint: number
   model: ShipModel
   plane: T.Object3D
+}
+
+export type InspectState = {
+  ship: ShipClass
+  part: PartId | null
 }
 
 export function view(
@@ -40,6 +51,8 @@ export function view(
     if (initialized) reset(wide)
   }
   window.addEventListener('resize', resize)
+  document.addEventListener('fullscreenchange', resize)
+  document.addEventListener('webkitfullscreenchange', resize)
   resize()
   function reset(overhead = false) {
     wide = overhead
@@ -47,7 +60,7 @@ export function view(
     camera.position
       .set(
         ...((wide
-          ? [0.01, Math.min(800, 595 * Math.max(1, 1 / camera.aspect)), 1]
+          ? [0.01, Math.min(800, 620 * Math.max(1, 1 / camera.aspect)), 1]
           : [-16 * r, 8.85 * r, 29 * r]) as [number, number, number]),
       )
       .add(orbit.target)
@@ -59,6 +72,20 @@ export function view(
   const water = sea(scene, renderer, fx)
   const scoutTemplate = aircraft()
   const ships: (ShipEntry | null)[] = Array(8).fill(null)
+
+  // Dedicated read-only preview ship when inspecting the other ship in Training.
+  const previewModels: Partial<Record<ShipClass, ShipModel>> = {}
+  function getPreview(kind: ShipClass): ShipModel {
+    let m = previewModels[kind]
+    if (!m) {
+      m = createShip(kind, 0)
+      m.root.traverse((c) => c.layers.enable(1))
+      m.root.visible = false
+      scene.add(m.root)
+      previewModels[kind] = m
+    }
+    return m
+  }
 
   function ensureShip(slot: number, kind: ShipClass, tint: number): ShipEntry {
     const existing = ships[slot]
@@ -98,7 +125,11 @@ export function view(
   const marker = (c: number) => {
     const o = new T.Mesh(
       new T.RingGeometry(3.5, 3.8, 60),
-      new T.MeshBasicMaterial({ color: c, side: T.DoubleSide }),
+      new T.MeshBasicMaterial({
+        color: c,
+        side: T.DoubleSide,
+        fog: false,
+      }),
     )
     o.rotation.x = -Math.PI / 2
     scene.add(o)
@@ -107,8 +138,8 @@ export function view(
   const goal = marker(0x72ffdc),
     aim = marker(0xffbd5e)
 
-  // Pool of incoming enemy shell warning rings showing impact zone and ETA.
-  const warnings = Array.from({ length: 6 }, () => {
+  // Pool of incoming enemy shell warning rings (fog:false keeps alerts crisp in fog/storm).
+  const warnings = Array.from({ length: 12 }, () => {
     const g = new T.Group()
     const outerMat = new T.MeshBasicMaterial({
       color: 0xff5b4a,
@@ -116,6 +147,7 @@ export function view(
       opacity: 0.9,
       side: T.DoubleSide,
       depthWrite: false,
+      fog: false,
     })
     const outer = new T.Mesh(new T.RingGeometry(7.4, 8.3, 48), outerMat)
     outer.rotation.x = -Math.PI / 2
@@ -125,6 +157,7 @@ export function view(
       opacity: 0.34,
       side: T.DoubleSide,
       depthWrite: false,
+      fog: false,
     })
     const inner = new T.Mesh(new T.CircleGeometry(7.4, 48), innerMat)
     inner.rotation.x = -Math.PI / 2
@@ -132,6 +165,42 @@ export function view(
     g.visible = false
     scene.add(g)
     return { g, inner, outerMat }
+  })
+
+  // 6 glowing interactive 3D hotspot pins for Encyclopedia part inspection.
+  const pins = Array.from({ length: 6 }, () => {
+    const g = new T.Group()
+    const coreMat = new T.MeshBasicMaterial({
+      color: 0xffd76a,
+      transparent: true,
+      opacity: 0.88,
+      depthTest: false,
+      fog: false,
+    })
+    const core = new T.Mesh(new T.SphereGeometry(0.2, 16, 12), coreMat)
+    core.renderOrder = 7
+    const haloMat = new T.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.85,
+      side: T.DoubleSide,
+      depthTest: false,
+      fog: false,
+    })
+    const halo = new T.Mesh(new T.RingGeometry(0.32, 0.42, 24), haloMat)
+    halo.renderOrder = 6
+    const hitMat = new T.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      depthTest: false,
+    })
+    const hit = new T.Mesh(new T.SphereGeometry(0.62, 10, 8), hitMat)
+    g.add(core, halo, hit)
+    g.visible = false
+    g.userData.partId = ''
+    scene.add(g)
+    return { g, core, coreMat, halo, haloMat }
   })
 
   const ray = new T.Raycaster(),
@@ -142,9 +211,14 @@ export function view(
     active = 0
   let lastWorld: World | null = null
   let lastPlayer: Boat | null = null
+  let lastInspect: InspectState | null = null
+  let inspectRoot: T.Object3D | null = null
+  let inspectYaw = 0
   let shakeAmt = 0
   let lastDrawTime = -1
   const savedCam = new T.Vector3()
+  const tmpV = new T.Vector3()
+
   canvas.onpointerdown = (e) => {
     down = [e.clientX, e.clientY]
     drag = !e.isPrimary
@@ -156,6 +230,15 @@ export function view(
       1 - (e.clientY / innerHeight) * 2,
     )
     ray.setFromCamera(mouse, camera)
+    if (lastInspect) {
+      for (const pin of pins) {
+        if (pin.g.visible && ray.intersectObject(pin.g, true).length) {
+          act('part', pin.g.userData.partId)
+          return
+        }
+      }
+      return
+    }
     if (lastWorld?.mode === 'duel' && lastPlayer) {
       for (const o of lastWorld.boats) {
         if (o.team === lastPlayer.team || o.hp <= 0) continue
@@ -181,22 +264,60 @@ export function view(
       return
     }
     const hit = ray.ray.intersectPlane(plane, new T.Vector3())
-    if (hit) act('sail', [clamp(hit.x, 210), clamp(hit.z, 210)])
+    if (hit) {
+      const lim = lastWorld?.mode === 'duel' ? 228 : 210
+      act('sail', [clamp(hit.x, lim), clamp(hit.z, lim)])
+    }
   }
+
+  function applyPartCamera(ship: ShipClass, partId: PartId | null) {
+    if (!inspectRoot) return
+    inspectRoot.updateMatrixWorld(true)
+    if (!partId) {
+      const center = tmpV.set(0, 1.65, 0).applyMatrix4(inspectRoot.matrixWorld)
+      orbit.target.copy(center)
+      const r = Math.max(1, 1.62 / camera.aspect)
+      camera.position
+        .set(-16 * r, 8.85 * r, 29 * r)
+        .add(orbit.target)
+      orbit.update()
+      return
+    }
+    const part = SHIP_PARTS[ship].find((p) => p.id === partId)
+    if (!part) return
+    const targetPos = new T.Vector3(...part.pos).applyMatrix4(
+      inspectRoot.matrixWorld,
+    )
+    const offset = new T.Vector3(...part.cam).applyAxisAngle(
+      new T.Vector3(0, 1, 0),
+      -inspectYaw,
+    )
+    orbit.target.copy(targetPos)
+    camera.position.copy(targetPos).add(offset)
+    orbit.update()
+  }
+
   function draw(
     w: World,
     b: Boat,
     target: number,
     dusk: boolean,
-    focus: number,
+    weather: Weather,
+    inspect: InspectState | null,
   ) {
     lastWorld = w
     lastPlayer = b
+    lastInspect = inspect
     active = b.slot
     const t = w.time
+    const motionScale = weather === 'storm' ? 2.1 : weather === 'fog' ? 0.75 : 1.0
     for (const s of ships) {
       if (s) s.model.root.visible = s.plane.visible = false
     }
+    for (const m of Object.values(previewModels)) {
+      if (m) m.root.visible = false
+    }
+
     const mark = w.mode === 'training' ? w.targets[target] : undefined
     const foe =
       w.mode === 'duel'
@@ -205,7 +326,12 @@ export function view(
           ) ?? w.boats.find((o) => o.team !== b.team && o.hp > 0))
         : undefined
     for (const p of w.boats) {
-      const tint = w.mode === 'training' && p.ship === 'iowa' && p.slot > 0 ? 1 : 0
+      const tint =
+        p.ship === 'iowa' &&
+        ((w.mode === 'training' && p.slot > 0) ||
+          (w.mode === 'duel' && p.team === 1))
+          ? 1
+          : 0
       const { model, plane } = ensureShip(p.slot, p.ship, tint)
       const { root, turrets, scoutPos } = model
       root.visible = true
@@ -215,15 +341,17 @@ export function view(
         plane.visible = false
         continue
       }
-      root.position.set(p.x, 0.1 * Math.sin(t * 1.2), p.z)
+      root.position.set(p.x, 0.1 * motionScale * Math.sin(t * 1.25), p.z)
       const heel = -0.12 * p.yawRate * (p.speed / FULL_SPEED)
       root.rotation.set(
-        0.022 * Math.cos(t) + heel,
+        0.022 * motionScale * Math.cos(t * 1.05) + heel,
         -p.yaw,
-        0.009 * Math.sin(t),
+        0.009 * motionScale * Math.sin(t),
         'YXZ',
       )
-      const firing = w.shots.find((s) => s.from === p.slot && !s.resolved)
+      const firing = w.shots.find(
+        (s) => s.from === p.slot && s.caliber === 'main' && !s.resolved,
+      )
       let aimPt: { x: number; z: number } | undefined
       if (firing) aimPt = { x: firing.tx, z: firing.tz }
       else if (w.mode === 'training') aimPt = mark
@@ -235,7 +363,7 @@ export function view(
         const dist = Math.hypot(dx, dz)
         const a = p.yaw - Math.atan2(dz, dx)
         const elev = firing
-          ? Math.min(0.38, Math.max(0.14, 0.14 + dist / 520))
+          ? Math.min(0.4, Math.max(0.14, 0.14 + dist / 520))
           : 0.115
         for (const rig of turrets) {
           const delta = Math.atan2(
@@ -277,6 +405,60 @@ export function view(
         }
       }
     }
+
+    // Read-only ship inspection target (never mutates world state).
+    let inspectBoat: Boat = b
+    inspectRoot = ships[b.slot]?.model.root ?? null
+    inspectYaw = b.yaw
+    if (inspect) {
+      const liveMatch = w.boats.find((o) => o.ship === inspect.ship)
+      if (liveMatch) {
+        inspectBoat = liveMatch
+        inspectRoot = ships[liveMatch.slot]?.model.root ?? null
+        inspectYaw = liveMatch.yaw
+      } else {
+        const ownEntry = ships[b.slot]
+        if (ownEntry) {
+          ownEntry.model.root.visible = false
+          ownEntry.plane.visible = false
+        }
+        const preview = getPreview(inspect.ship)
+        preview.root.visible = true
+        preview.root.position.set(b.x, 0.1 * Math.sin(t * 1.25), b.z)
+        preview.root.rotation.set(0.022 * Math.cos(t), -b.yaw, 0.009 * Math.sin(t), 'YXZ')
+        inspectRoot = preview.root
+        inspectYaw = b.yaw
+      }
+    }
+
+    // Update 3D part hotspot pins.
+    if (inspect && inspectRoot) {
+      inspectRoot.updateMatrixWorld(true)
+      const parts = SHIP_PARTS[inspect.ship]
+      const pulse = 1 + 0.14 * Math.sin(performance.now() * 0.006)
+      pins.forEach((pin, i) => {
+        const part = parts[i]
+        pin.g.visible = !!part
+        if (!part) return
+        pin.g.userData.partId = part.id
+        const selected = inspect.part === part.id
+        pin.g.position
+          .set(part.pos[0], part.pos[1] + (selected ? 0.55 : 0.25), part.pos[2])
+          .applyMatrix4(inspectRoot!.matrixWorld)
+        pin.g.quaternion.copy(camera.quaternion)
+        const camDist = camera.position.distanceTo(pin.g.position)
+        const scale = Math.max(0.28, Math.min(1.35, camDist * 0.032))
+        pin.g.scale.setScalar(scale)
+        pin.core.scale.setScalar(selected ? 1.05 : 0.85)
+        pin.halo.scale.setScalar(selected ? 1.15 * pulse : 0.9)
+        pin.coreMat.color.set(selected ? 0x5fffe0 : 0xffd76a)
+        pin.coreMat.opacity = selected ? 0.88 : 0.62
+        pin.haloMat.opacity = selected ? 0.88 : 0.58
+      })
+    } else {
+      for (const pin of pins) pin.g.visible = false
+    }
+
     buoys.forEach((o, i) => {
       const v = w.targets[i]
       o.visible = !!v?.hp
@@ -287,11 +469,13 @@ export function view(
       b,
       ships.map((s) => s?.model ?? null),
       dusk,
+      weather,
+      camera.position,
     )
     const incoming = w.shots.filter((s) => s.team !== b.team && !s.resolved)
     warnings.forEach((ring, i) => {
       const s = incoming[i]
-      ring.g.visible = !!s
+      ring.g.visible = !inspect && !!s
       if (s) {
         const progress = Math.max(
           0.05,
@@ -299,61 +483,50 @@ export function view(
         )
         ring.g.position.set(s.tx, 0.48, s.tz)
         ring.inner.scale.setScalar(progress)
-        ring.outerMat.opacity = 0.7 + 0.3 * Math.sin(t * 10)
+        ring.outerMat.opacity = 0.72 + 0.28 * Math.sin(t * 10)
       }
     })
-    goal.visible = !!b.goal && b.hp > 0
+    goal.visible = !inspect && !!b.goal && b.hp > 0
     if (b.goal) goal.position.set(b.goal[0], 0.39, b.goal[1])
     if (w.mode === 'training') {
-      aim.visible = !!mark?.hp
+      aim.visible = !inspect && !!mark?.hp
       if (mark) {
         aim.position.set(mark.x, 0.5, mark.z)
         aim.scale.setScalar(1.54 + 0.12 * Math.sin(t * 3))
       }
     } else {
-      aim.visible = !!foe && foe.hp > 0
+      aim.visible = !inspect && !!foe && foe.hp > 0
       if (foe) {
         aim.position.set(foe.x, 0.5, foe.z)
         aim.scale.setScalar(4.4 + 0.18 * Math.sin(t * 3))
       }
     }
-    const offset =
-      b.ship === 'bismarck'
-        ? focus === 1
-          ? 8.4
-          : focus === 2
-            ? 3.1
-            : focus === 3
-              ? -1.2
-              : 0
-        : focus === 1
-          ? 8
-          : focus === 2
-            ? 1.8
-            : focus === 3
-              ? -14
-              : 0
-    const center =
-      wide && !focus
-        ? new T.Vector3(0, 0, 0)
-        : new T.Vector3(
-            b.x + Math.cos(b.yaw) * offset,
-            focus === 2 ? 3.3 : 1.65,
-            b.z + Math.sin(b.yaw) * offset,
-          )
+
+    let center: T.Vector3
+    if (wide && !inspect) {
+      center = new T.Vector3(0, 0, 0)
+    } else if (inspect && inspect.part && inspectRoot) {
+      const part = SHIP_PARTS[inspect.ship].find((p) => p.id === inspect.part)
+      center = part
+        ? new T.Vector3(...part.pos).applyMatrix4(inspectRoot.matrixWorld)
+        : new T.Vector3(inspectBoat.x, 1.65, inspectBoat.z)
+    } else {
+      center = new T.Vector3(inspectBoat.x, 1.65, inspectBoat.z)
+    }
     camera.position.add(center.clone().sub(orbit.target))
     orbit.target.copy(center)
     orbit.update()
+
     const other =
       foe ?? w.boats.find((o) => o.slot !== b.slot && o.hp > 0) ?? null
-    water(t, b, other, dusk, camera)
+    water(t, b, other, w.mode, dusk, weather, camera)
     const advancing = lastDrawTime >= 0 && t > lastDrawTime
     if (advancing) {
       shakeAmt *= Math.exp(-(t - lastDrawTime) * 5.2)
       if (shakeAmt < 0.004) shakeAmt = 0
     }
     lastDrawTime = t
-    if (advancing && shakeAmt > 0) {
+    if (advancing && shakeAmt > 0 && !inspect) {
       savedCam.copy(camera.position)
       camera.position.x += Math.sin(t * 67) * shakeAmt
       camera.position.y += Math.cos(t * 53) * shakeAmt * 0.72
@@ -370,10 +543,8 @@ export function view(
     shake: (strength: number) => {
       shakeAmt = Math.min(0.85, Math.max(shakeAmt, strength))
     },
-    focus: (id: number) => {
-      if (!id) return reset()
-      camera.position.copy(orbit.target).add(new T.Vector3(-3, 4, 8))
-      orbit.update()
+    focusPart: (ship: ShipClass, partId: PartId | null) => {
+      applyPartCamera(ship, partId)
     },
   }
 }

@@ -1,6 +1,8 @@
 import * as T from 'three'
 import { archipelago, oceanSpan } from './islands'
-import { FULL_SPEED, type Boat } from './sim'
+import { FULL_SPEED, type Boat, type Mode } from './sim'
+
+export type Weather = 'clear' | 'fog' | 'storm'
 
 const TRAIL_0 = 24
 const TRAIL_1 = 16
@@ -62,7 +64,6 @@ float fbm(vec2 p){
 }
 `
 
-// Allocate most water vertices to the working area alongside the hull.
 function waveGrid(resolution: number) {
   const g = new T.PlaneGeometry(2, 2, resolution, resolution).rotateX(
     -Math.PI / 2,
@@ -109,7 +110,6 @@ export function sea(
   const terrain = archipelago(scene, innerWidth >= 800)
   const trail0 = sternTrail(TRAIL_0)
   const trail1 = sternTrail(TRAIL_1)
-  // A low resolution reflected silhouette. The reflected pass draws only ships.
   const reflected = new T.WebGLRenderTarget(512, 320)
   const mirror = new T.PerspectiveCamera()
   mirror.layers.set(1)
@@ -148,13 +148,17 @@ export function sea(
   const uniforms = {
     t: { value: 0 },
     dusk: { value: 0 },
+    waveScale: { value: 1 },
+    cloudCover: { value: 0 },
+    storm: { value: 0 },
+    fogAmt: { value: 0 },
     gridSnap: { value: gridSnap },
     ship0: { value: new T.Vector4() },
     ship1: { value: new T.Vector4() },
     shipBeam: { value: new T.Vector2(1.83, 0) },
     trail0: { value: trail0.samples },
     trail1: { value: trail1.samples },
-    shore: { value: terrain.shore },
+    shore: { value: terrain.shoreTraining },
     glare: { value: fx.glare },
     impact: { value: fx.impact },
     reflection: { value: reflected.texture },
@@ -170,16 +174,20 @@ export function sea(
       fragmentShader:
         noise +
         `
-  varying vec3 pos;uniform float t,dusk;
+  varying vec3 pos;uniform float t,dusk,cloudCover,storm,fogAmt;
   void main(){
    vec3 d=normalize(pos);
    vec3 c=mix(vec3(.91,.96,.985),vec3(.13,.51,.81),pow(max(d.y,0.),.49));
    float sun=max(dot(d,normalize(vec3(.82,.265,-.56))),0.);
    vec2 p=d.xz/(max(.001,d.y)+.075)*1.65;
-   float clouds=smoothstep(.426,.715,fbm(p+vec2(.006*t,0.))+.085*fbm(p*7.3))*smoothstep(.01,.16,d.y);
-   c=mix(c,vec3(1.,.995,.97),clouds*.9);
-   c=mix(c,mix(vec3(1.,.62,.38),vec3(.22,.21,.46),pow(max(0.,d.y),.55))+.18*clouds,dusk);
-   gl_FragColor=vec4(c+vec3(1.,.87,.67)*(.32*pow(sun,14.)+.85*pow(sun,980.)),1.);
+   float clouds=smoothstep(.426-cloudCover*.24,.715,fbm(p+vec2(.006*t*(1.+storm*2.),0.))+.085*fbm(p*7.3))*smoothstep(.01,.16,d.y);
+   vec3 cloudCol=mix(vec3(1.,.995,.97),vec3(.34,.40,.47),storm);
+   c=mix(c,cloudCol,clamp(clouds*.9+cloudCover*.35,0.,.95));
+   c=mix(c,mix(vec3(1.,.62,.38),vec3(.22,.21,.46),pow(max(0.,d.y),.55))+.18*clouds,dusk*(1.-storm*.65));
+   c=mix(c,vec3(.79,.84,.87),fogAmt*.62);
+   c=mix(c,mix(vec3(.26,.32,.39),vec3(.16,.21,.28),max(0.,d.y)),storm*.72);
+   float sunMask=1.-storm*.92-fogAmt*.65;
+   gl_FragColor=vec4(c+vec3(1.,.87,.67)*sunMask*(.32*pow(sun,14.)+.85*pow(sun,980.)),1.);
   }`,
     }),
   )
@@ -190,11 +198,11 @@ export function sea(
       uniforms,
       vertexShader: `
  varying vec3 pos;varying vec2 slope;
- uniform float t,gridSnap;
+ uniform float t,gridSnap,waveScale;
  uniform vec4 ship0,ship1,impact;
  uniform vec2 shipBeam;
  void swell(vec2 k,float amplitude,float frequency,float weight){
-   float a=amplitude*weight;
+   float a=amplitude*weight*waveScale;
    float angle=dot(k,pos.xz)+frequency*t;
    pos.y+=a*sin(angle);
    slope+=a*k*cos(angle);
@@ -232,7 +240,7 @@ export function sea(
       fragmentShader:
         noise +
         `
- varying vec3 pos;varying vec2 slope;uniform float t,dusk;
+ varying vec3 pos;varying vec2 slope;uniform float t,dusk,storm,fogAmt;
  uniform vec4 ship0,ship1;
  uniform vec2 shipBeam;
  uniform vec4 trail0[${TRAIL_0}];
@@ -256,12 +264,10 @@ export function sea(
    float gap=max(abs(q.y)-hullWidth,abs(q.x)-15.9);
    float dHull=max(.0,gap+.13*(h-.5));
    ao=max(ao,.50*exp(-dHull*1.55));
-   // World-space lapping waterline wash avoids reverse-flowing foam on speed changes.
    float action=sh.w*(.52+.48*smoothstep(6.,15.,q.x));
    float lap=exp(-dHull*(3.2-action*1.6))*smoothstep(.30,.72,h+.12*sin(p.x*.85+p.y*.65+t));
    lap*=.58+.52*n(p*1.65+vec2(.18,-.12)*t);
    foam=max(foam,lap*(.52+.36*sh.w));
-   // Local bow shoulder smoothly hands off to the world-space curved wake behind midship.
    float bowMask=smoothstep(-6.,11.,q.x)*(1.-smoothstep(15.2,16.5,q.x));
    float run=max(0.,15.8-q.x);
    float edge=abs(q.y)-(beam*.42+run*.28);
@@ -289,10 +295,12 @@ export function sea(
    vec3 c=mix(vec3(.007,.163,.263),vec3(.012,.495,.547),shade);
    c=mix(c,vec3(.09,.66,.61)+.09*shade,shelf*.85);
    vec3 reflectedSky=mix(vec3(.29,.61,.79),vec3(.75,.866,.93),1.-smoothstep(.0,.48,reflect(-v,norm).y));
+   reflectedSky=mix(reflectedSky,vec3(.31,.38,.44),storm*.78);
    c=mix(c,reflectedSky,f*(.75-.19*farWater))+.042*h;
    c=mix(c,vec3(.105,.4,.49),farWater*.25);
-   c=mix(c,c*vec3(.64,.53,.76)+vec3(.53,.24,.11)*f,dusk);
-   c+=mix(vec3(1.,.98,.87),vec3(1.,.69,.38),dusk)*(.91*pow(sun,260.)+.22*pow(sun,57.))*(1.-.46*farWater);
+   c=mix(c,c*vec3(.64,.53,.76)+vec3(.53,.24,.11)*f,dusk*(1.-storm*.55));
+   c=mix(c,c*vec3(.56,.62,.69),storm*.72);
+   c+=mix(vec3(1.,.98,.87),vec3(1.,.69,.38),dusk)*(1.-storm*.88-fogAmt*.6)*(.91*pow(sun,260.)+.22*pow(sun,57.))*(1.-.46*farWater);
    vec4 proj=mirrorMatrix*vec4(pos.x,0.,pos.z,1.);
    vec2 uv=proj.xy/proj.w*.5+.5;
    vec2 ripple=norm.xz*vec2(.037,.087)+vec2(0.,.037*(h-.5));
@@ -300,7 +308,6 @@ export function sea(
    float closeUp=1.-smoothstep(50.,140.,range);
    c=mix(c,vec3(.033,.114,.159)+hull.rgb*.42,hull.a*(.38+f*.35)*closeUp*(.74+.35*h));
 
-   // World-space foam breakup: no speed*time multiplication anywhere.
    vec2 worldDrift=p*.42+vec2(.18,-.11)*t;
    float bubbles=fbm(worldDrift+h*.95);
    float turb=fbm(worldDrift*.42+1.8*bubbles)-.5;
@@ -316,6 +323,9 @@ export function sea(
    float churn=clamp(.52*bubbles+.30*h+.20*n(p*2.8-vec2(.24,.14)*t)+turb*.25,0.,1.);
    foam*=.12+1.12*smoothstep(.36,.68,churn);
 
+   // Open-ocean whitecaps rise during storms.
+   foam=max(foam,storm*smoothstep(.66,.90,h+.24*n(p*.55+t*.6))*.62*(1.-farWater*.65));
+
    if(depth<7.){
      float surf=depth+.53*sin(t*1.4+p.y*.16)+h;
      float white=1.-smoothstep(.15,1.75,abs(surf-1.1));
@@ -325,10 +335,16 @@ export function sea(
    float ring=length(p-impact.xz)-impact.y*14.;
    foam+=impact.w*(1.-smoothstep(.45,1.2,impact.y))*(1.-smoothstep(.1,1.9,abs(ring+h-.5)));
    vec3 whitecap=mix(vec3(.88,.97,.995),vec3(.97,.76,.62),dusk);
+   whitecap=mix(whitecap,vec3(.78,.84,.88),storm*.55);
    c=mix(c,whitecap,clamp(foam,0.,.98));
    vec3 ignition=glare.xyz-pos;
    c+=vec3(1.,.45,.095)*glare.w*min(1.1,13./(dot(ignition,ignition)+2.))*(.55+h);
-   c=mix(c,mix(vec3(.86,.933,.975),vec3(.86,.55,.43),dusk),smoothstep(95.,795.,range*max(.10,1.-v.y*v.y)));
+   vec3 hazeCol=mix(vec3(.86,.933,.975),vec3(.86,.55,.43),dusk);
+   hazeCol=mix(hazeCol,vec3(.78,.83,.86),fogAmt*.7);
+   hazeCol=mix(hazeCol,vec3(.30,.36,.42),storm*.82);
+   float hazeNear=mix(95.,36.,fogAmt);
+   float hazeFar=mix(795.,245.,max(fogAmt,storm*.55));
+   c=mix(c,hazeCol,smoothstep(hazeNear,hazeFar,range*max(.10,1.-v.y*v.y)));
    gl_FragColor=vec4(c,1.);
  }`,
     }),
@@ -359,7 +375,7 @@ export function sea(
   scene.add(rim)
   const fill = new T.HemisphereLight(0xe4f4ff, 0x819aaa, 1.76)
   scene.add(fill, light)
-  const fog = new T.FogExp2(0xc6deec, 0.00235)
+  const fog = new T.FogExp2(0xc6deec, 0.0021)
   scene.fog = fog
   const beamOf = (b: Boat | null) =>
     !b || b.hp <= 0 ? 0 : b.ship === 'bismarck' ? 2.12 : 1.83
@@ -367,19 +383,36 @@ export function sea(
     t: number,
     b: Boat,
     other: Boat | null,
+    mode: Mode,
     dusk: boolean,
+    weather: Weather,
     cam: T.Camera,
   ) => {
+    const isFog = weather === 'fog' ? 1 : 0
+    const isStorm = weather === 'storm' ? 1 : 0
+    terrain.setMode(mode)
+    uniforms.shore.value =
+      mode === 'duel' ? terrain.shoreDuel : terrain.shoreTraining
+    uniforms.waveScale.value = isStorm ? 1.85 : isFog ? 0.78 : 1.0
+    uniforms.cloudCover.value = isStorm ? 1.0 : isFog ? 0.65 : 0.0
+    uniforms.storm.value = terrain.weatherStorm.value = isStorm
+    uniforms.fogAmt.value = terrain.weatherFog.value = isFog
+
     if (cam.position.y < 140) reflect(cam)
     sky.position.copy(cam.position)
     light.target.position.set(b.x, 1, b.z)
     light.position.set(b.x + 32, dusk ? 14 : 31, b.z - 22)
-    light.intensity = dusk ? 3.3 : 3.02
-    rim.intensity = dusk ? 0.25 : 0.54
+    light.intensity = (dusk ? 3.3 : 3.02) * (isStorm ? 0.42 : isFog ? 0.66 : 1)
+    rim.intensity = (dusk ? 0.25 : 0.54) * (isStorm ? 0.55 : 1)
     uniforms.t.value = t
     trail0.update(t, b)
     trail1.update(t, other)
-    uniforms.ship0.value.set(b.x, b.z, b.yaw, b.hp > 0 ? b.speed / FULL_SPEED : 0)
+    uniforms.ship0.value.set(
+      b.x,
+      b.z,
+      b.yaw,
+      b.hp > 0 ? b.speed / FULL_SPEED : 0,
+    )
     if (other && other.hp > 0) {
       uniforms.ship1.value.set(
         other.x,
@@ -392,11 +425,20 @@ export function sea(
     }
     uniforms.shipBeam.value.set(beamOf(b), beamOf(other))
     uniforms.dusk.value = terrain.fog.value = dusk ? 1 : 0
-    fog.density = cam.position.y > 185 ? 0.00048 : 0.00235
-    fog.color.set(dusk ? 0xe0a186 : 0xc6deec)
-    light.color.set(dusk ? 0xffb888 : 0xfff0d4)
-    fill.intensity = dusk ? 1.38 : 2.04
-    fill.color.set(dusk ? 0xffded6 : 0xd6eaff)
-    fill.groundColor.set(dusk ? 0x716584 : 0x6f9cae)
+    fog.density =
+      cam.position.y > 185
+        ? 0.00048
+        : isFog
+          ? 0.0052
+          : isStorm
+            ? 0.0038
+            : 0.0021
+    if (isStorm) fog.color.set(0x52616f)
+    else if (isFog) fog.color.set(dusk ? 0xc2a9a2 : 0xcad6dc)
+    else fog.color.set(dusk ? 0xe0a186 : 0xc6deec)
+    light.color.set(isStorm ? 0x9fb2c4 : dusk ? 0xffb888 : 0xfff0d4)
+    fill.intensity = isStorm ? 1.55 : isFog ? 1.85 : dusk ? 1.38 : 2.04
+    fill.color.set(isStorm ? 0x8ea2b5 : dusk ? 0xffded6 : 0xd6eaff)
+    fill.groundColor.set(isStorm ? 0x3b4856 : dusk ? 0x716584 : 0x6f9cae)
   }
 }

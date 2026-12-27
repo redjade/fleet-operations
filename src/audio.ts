@@ -1,26 +1,57 @@
-// Zero-dependency procedural Web Audio synthesizer for naval gunfire and cues.
+// Zero-dependency procedural Web Audio soundscape (gunfire, reverb, ambience).
+export type AmbienceState = {
+  speedRatio: number
+  weather: 'clear' | 'fog' | 'storm'
+  scoutActive: boolean
+  active: boolean
+}
+
 export type AudioController = {
   unlock: () => void
   muted: () => boolean
   toggleMute: () => boolean
-  salvo: (barrels: number, distance: number, isEnemy: boolean) => void
+  getVolume: () => number
+  setVolume: (v: number) => void
+  salvo: (
+    barrels: number,
+    distance: number,
+    isEnemy: boolean,
+    broadside?: boolean,
+  ) => void
+  secondarySalvo: (distance: number) => void
   splash: (distance: number) => void
   hit: (glance: boolean, isPlayerHurt: boolean, distance: number) => void
   warning: () => void
+  crash: (heavy: boolean) => void
   outcome: (result: 'win' | 'lose' | 'draw') => void
+  updateAmbience: (state: AmbienceState) => void
 }
 
 const atten = (distance: number) =>
-  Math.max(0.18, Math.min(1, 1 / (1 + Math.max(0, distance) / 110)))
+  Math.max(0.14, Math.min(1, 1 / (1 + Math.max(0, distance) / 145)))
 
 export function createAudio(): AudioController {
   let ctx: AudioContext | null = null
   let master: GainNode | null = null
   let noise: AudioBuffer | null = null
   let isMuted = false
+  let volume = 0.8
+
+  // Continuous low-CPU ambient synth nodes (created lazily on unlock).
+  let engineOsc: OscillatorNode | null = null
+  let engineGain: GainNode | null = null
+  let surfFilter: BiquadFilterNode | null = null
+  let surfGain: GainNode | null = null
+  let planeGain: GainNode | null = null
+
+  const applyMaster = () => {
+    if (master && ctx) {
+      master.gain.setTargetAtTime(isMuted ? 0 : volume * 0.5, ctx.currentTime, 0.03)
+    }
+  }
 
   function ensure(): AudioContext | null {
-    if (isMuted) return null
+    if (isMuted || volume <= 0.001) return null
     if (!ctx) return null
     if (ctx.state === 'suspended') {
       void ctx.resume().catch(() => {})
@@ -42,16 +73,65 @@ export function createAudio(): AudioController {
         comp.knee.value = 18
         comp.ratio.value = 6
         comp.attack.value = 0.005
-        comp.release.value = 0.18
+        comp.release.value = 0.2
         master = ctx.createGain()
-        master.gain.value = isMuted ? 0 : 0.42
+        master.gain.value = isMuted ? 0 : volume * 0.5
         master.connect(comp)
         comp.connect(ctx.destination)
 
-        const len = Math.floor(ctx.sampleRate * 2)
+        const len = Math.floor(ctx.sampleRate * 2.5)
         noise = ctx.createBuffer(1, len, ctx.sampleRate)
         const data = noise.getChannelData(0)
         for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1
+
+        // 1. Engine rumble loop.
+        engineOsc = ctx.createOscillator()
+        engineOsc.type = 'sawtooth'
+        engineOsc.frequency.value = 42
+        const engineFilt = ctx.createBiquadFilter()
+        engineFilt.type = 'lowpass'
+        engineFilt.frequency.value = 115
+        engineGain = ctx.createGain()
+        engineGain.gain.value = 0
+        engineOsc.connect(engineFilt)
+        engineFilt.connect(engineGain)
+        engineGain.connect(master)
+        engineOsc.start()
+
+        // 2. Ocean surf / wind loop.
+        const surfSrc = ctx.createBufferSource()
+        surfSrc.buffer = noise
+        surfSrc.loop = true
+        surfFilter = ctx.createBiquadFilter()
+        surfFilter.type = 'lowpass'
+        surfFilter.frequency.value = 340
+        surfFilter.Q.value = 0.55
+        surfGain = ctx.createGain()
+        surfGain.gain.value = 0
+        surfSrc.connect(surfFilter)
+        surfFilter.connect(surfGain)
+        surfGain.connect(master)
+        surfSrc.start()
+
+        // 3. Scout plane AM propeller hum.
+        const planeCarrier = ctx.createOscillator()
+        planeCarrier.type = 'triangle'
+        planeCarrier.frequency.value = 108
+        const planeLfo = ctx.createOscillator()
+        planeLfo.frequency.value = 24
+        const lfoDepth = ctx.createGain()
+        lfoDepth.gain.value = 0.35
+        const planeMod = ctx.createGain()
+        planeMod.gain.value = 0.65
+        planeGain = ctx.createGain()
+        planeGain.gain.value = 0
+        planeLfo.connect(lfoDepth)
+        lfoDepth.connect(planeMod.gain)
+        planeCarrier.connect(planeMod)
+        planeMod.connect(planeGain)
+        planeGain.connect(master)
+        planeCarrier.start()
+        planeLfo.start()
       }
       if (ctx.state === 'suspended') {
         void ctx.resume().catch(() => {})
@@ -63,10 +143,14 @@ export function createAudio(): AudioController {
 
   function toggleMute() {
     isMuted = !isMuted
-    if (master && ctx) {
-      master.gain.setTargetAtTime(isMuted ? 0 : 0.42, ctx.currentTime, 0.02)
-    }
+    applyMaster()
     return isMuted
+  }
+
+  function setVolume(v: number) {
+    volume = Math.max(0, Math.min(1, v))
+    if (volume > 0 && isMuted) isMuted = false
+    applyMaster()
   }
 
   function tone(
@@ -89,7 +173,10 @@ export function createAudio(): AudioController {
         start + duration,
       )
     g.gain.setValueAtTime(0.0001, start)
-    g.gain.linearRampToValueAtTime(gainPeak, start + Math.min(0.015, duration * 0.25))
+    g.gain.linearRampToValueAtTime(
+      gainPeak,
+      start + Math.min(0.015, duration * 0.25),
+    )
     g.gain.exponentialRampToValueAtTime(0.0001, start + duration)
     osc.connect(g)
     g.connect(master)
@@ -121,33 +208,57 @@ export function createAudio(): AudioController {
       )
     const g = c.createGain()
     g.gain.setValueAtTime(0.0001, start)
-    g.gain.linearRampToValueAtTime(gainPeak, start + Math.min(0.02, duration * 0.15))
+    g.gain.linearRampToValueAtTime(
+      gainPeak,
+      start + Math.min(0.02, duration * 0.15),
+    )
     g.gain.exponentialRampToValueAtTime(0.0001, start + duration)
     src.connect(filt)
     filt.connect(g)
     g.connect(master)
-    src.start(start, Math.random() * 0.6, duration + 0.04)
+    src.start(start, Math.random() * 0.8, duration + 0.04)
   }
 
-  function salvo(barrels: number, distance: number, isEnemy: boolean) {
+  function salvo(
+    barrels: number,
+    distance: number,
+    isEnemy: boolean,
+    broadside = false,
+  ) {
     const c = ensure()
     if (!c) return
-    const a = atten(distance) * (isEnemy ? 0.72 : 1)
-    const n = Math.max(1, Math.min(4, barrels))
+    const a = atten(distance) * (isEnemy ? 0.74 : 1) * (broadside ? 1.15 : 1)
+    const distNorm = Math.min(1, distance / 360)
+    const topFreq = (isEnemy ? 480 : 720) * (1 - 0.52 * distNorm)
+    const n = Math.max(1, Math.min(4, broadside ? barrels + 1 : barrels))
     for (let i = 0; i < n; i++) {
-      const t = c.currentTime + i * 0.042
-      tone(c, t, 0.34, isEnemy ? 84 : 95, 26, 0.52 * a, 'sine')
-      burst(
-        c,
-        t,
-        0.72,
-        isEnemy ? 460 : 680,
-        115,
-        0.65 * a,
-        'lowpass',
-        0.7,
-      )
-      burst(c, t + 0.02, 0.18, 1250, 320, 0.22 * a, 'bandpass', 0.9)
+      const t = c.currentTime + i * 0.044
+      tone(c, t, 0.36, isEnemy ? 84 : 96, 25, 0.5 * a, 'sine')
+      burst(c, t, 0.78, topFreq, 105, 0.64 * a, 'lowpass', 0.7)
+      burst(c, t + 0.02, 0.2, 1280 * (1 - 0.5 * distNorm), 300, 0.2 * a, 'bandpass', 0.9)
+    }
+    // Delayed ocean rolling echo tail scaled by distance.
+    const echoDelay = 0.24 + distNorm * 0.24
+    burst(
+      c,
+      c.currentTime + echoDelay,
+      0.95 + distNorm * 0.45,
+      280 * (1 - 0.35 * distNorm),
+      75,
+      0.26 * a,
+      'lowpass',
+      0.55,
+    )
+  }
+
+  function secondarySalvo(distance: number) {
+    const c = ensure()
+    if (!c) return
+    const a = atten(distance) * 0.55
+    for (let i = 0; i < 2; i++) {
+      const t = c.currentTime + i * 0.08
+      tone(c, t, 0.14, 210, 78, 0.22 * a, 'triangle')
+      burst(c, t, 0.22, 1180, 290, 0.32 * a, 'bandpass', 1.1)
     }
   }
 
@@ -158,21 +269,21 @@ export function createAudio(): AudioController {
     const t = c.currentTime
     tone(c, t, 0.22, 108, 42, 0.22 * a, 'sine')
     burst(c, t, 0.58, 920, 260, 0.44 * a, 'bandpass', 0.65)
-    burst(c, t + 0.08, 0.62, 540, 180, 0.22 * a, 'lowpass', 0.5)
+    burst(c, t + 0.08, 0.64, 540, 175, 0.22 * a, 'lowpass', 0.5)
   }
 
   function hit(glance: boolean, isPlayerHurt: boolean, distance: number) {
     const c = ensure()
     if (!c) return
-    const a = (isPlayerHurt ? 0.95 : atten(distance))
+    const a = isPlayerHurt ? 0.95 : atten(distance)
     const t = c.currentTime
     if (glance) {
       tone(c, t, 0.28, 780, 420, 0.26 * a, 'triangle')
       tone(c, t + 0.012, 0.16, 1240, 620, 0.12 * a, 'sine')
       burst(c, t, 0.24, 1500, 420, 0.28 * a, 'bandpass', 2.1)
     } else {
-      tone(c, t, 0.42, isPlayerHurt ? 105 : 125, 28, 0.62 * a, 'sine')
-      burst(c, t, 0.65, 860, 120, 0.68 * a, 'lowpass', 0.85)
+      tone(c, t, 0.44, isPlayerHurt ? 105 : 125, 28, 0.64 * a, 'sine')
+      burst(c, t, 0.68, 860, 115, 0.68 * a, 'lowpass', 0.85)
       burst(c, t, 0.22, 1600, 380, 0.3 * a, 'bandpass', 1.1)
     }
   }
@@ -183,6 +294,16 @@ export function createAudio(): AudioController {
     const t = c.currentTime
     tone(c, t, 0.14, 520, 520, 0.14, 'sine')
     tone(c, t + 0.11, 0.16, 660, 660, 0.16, 'sine')
+  }
+
+  function crash(heavy: boolean) {
+    const c = ensure()
+    if (!c) return
+    const a = heavy ? 0.9 : 0.45
+    const t = c.currentTime
+    tone(c, t, 0.36, 78, 22, 0.72 * a, 'sine')
+    burst(c, t, 0.48, 560, 95, 0.65 * a, 'lowpass', 0.95)
+    burst(c, t + 0.03, 0.32, 1120, 260, 0.34 * a, 'bandpass', 1.8)
   }
 
   function outcome(result: 'win' | 'lose' | 'draw') {
@@ -199,14 +320,43 @@ export function createAudio(): AudioController {
     }
   }
 
+  function updateAmbience(state: AmbienceState) {
+    if (!ctx || ctx.state !== 'running' || !engineOsc || !engineGain || !surfFilter || !surfGain || !planeGain)
+      return
+    const now = ctx.currentTime
+    if (!state.active || isMuted) {
+      engineGain.gain.setTargetAtTime(0, now, 0.12)
+      surfGain.gain.setTargetAtTime(0, now, 0.12)
+      planeGain.gain.setTargetAtTime(0, now, 0.12)
+      return
+    }
+    const sr = Math.max(0, Math.min(1, state.speedRatio))
+    engineOsc.frequency.setTargetAtTime(38 + sr * 28, now, 0.15)
+    engineGain.gain.setTargetAtTime(0.015 + sr * 0.05, now, 0.18)
+
+    const surfLevel =
+      state.weather === 'storm' ? 0.16 : state.weather === 'fog' ? 0.08 : 0.06
+    const surfFreq =
+      state.weather === 'storm' ? 780 : state.weather === 'fog' ? 280 : 380
+    surfFilter.frequency.setTargetAtTime(surfFreq, now, 0.35)
+    surfGain.gain.setTargetAtTime(surfLevel + sr * 0.04, now, 0.28)
+
+    planeGain.gain.setTargetAtTime(state.scoutActive ? 0.035 : 0, now, 0.2)
+  }
+
   return {
     unlock,
     muted: () => isMuted,
     toggleMute,
+    getVolume: () => volume,
+    setVolume,
     salvo,
+    secondarySalvo,
     splash,
     hit,
     warning,
+    crash,
     outcome,
+    updateAmbience,
   }
 }

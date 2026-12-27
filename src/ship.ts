@@ -4,6 +4,221 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { navalFinish } from './finish'
 import type { ShipClass } from './sim'
 
+export type PartId =
+  | 'main'
+  | 'secondary'
+  | 'aa'
+  | 'bridge'
+  | 'radar'
+  | 'catapult'
+
+export type ShipPart = {
+  id: PartId
+  label: string
+  title: string
+  spec: string
+  desc: string
+  pos: [number, number, number]
+  cam: [number, number, number]
+}
+
+export type ShipSpec = {
+  name: string
+  en: string
+  year: string
+  code: string
+  role: string
+  lengthM: number
+  beamM: number
+  displacementT: number
+  speedKn: number
+  mainGuns: string
+  secondaryGuns: string
+  aaGuns: string
+  aircraft: string
+  armorNote: string
+  gameRangeKm: number
+  gameReloadS: number
+  gameSpeedKn: number
+  sources: { label: string; url: string }[]
+}
+
+export const SHIP_SPECS: Record<ShipClass, ShipSpec> = {
+  iowa: {
+    name: '아이오와',
+    en: 'USS IOWA',
+    year: '1944',
+    code: 'BB-61',
+    role: '전함',
+    lengthM: 270.4,
+    beamM: 33.0,
+    displacementT: 57540,
+    speedKn: 33,
+    mainGuns: '16인치(40.6cm) 3연장 × 3 (9문)',
+    secondaryGuns: '5인치(12.7cm) 2연장 × 10 (20문)',
+    aaGuns: '40mm 보포스 4연장 · 20mm 기관포 다수',
+    aircraft: '수상정찰기 2기 (함미 사출기 2기)',
+    armorNote: '고속 기동·장거리 정밀 사격 중심',
+    gameRangeKm: 29.5,
+    gameReloadS: 3.0,
+    gameSpeedKn: 33,
+    sources: [
+      {
+        label: 'US Navy DANFS (USS Iowa)',
+        url: 'https://www.history.navy.mil/research/histories/ship-histories/danfs/i/iowa-iii.html',
+      },
+      {
+        label: 'USS Iowa 수상기 사진 설명',
+        url: 'https://commons.wikimedia.org/wiki/File:USS_Iowa_(BB-61)_Planes.jpg',
+      },
+    ],
+  },
+  bismarck: {
+    name: '비스마르크',
+    en: 'BISMARCK',
+    year: '1941',
+    code: '1941',
+    role: '전함',
+    lengthM: 251.0,
+    beamM: 36.0,
+    displacementT: 50300,
+    speedKn: 30,
+    mainGuns: '38cm(15인치) 2연장 × 4 (8문)',
+    secondaryGuns: '15cm 2연장 × 6 (12문)',
+    aaGuns: '10.5cm 2연장 × 8 · 3.7cm/2cm 대공포',
+    aircraft: '수상정찰기 (중앙 사출기·격납고)',
+    armorNote: '넓은 선체·두꺼운 측면 장갑과 전후 대칭 포탑',
+    gameRangeKm: 27.5,
+    gameReloadS: 3.0,
+    gameSpeedKn: 30,
+    sources: [
+      {
+        label: 'German Battleship Bismarck (NHHC 개요)',
+        url: 'https://www.history.navy.mil/content/history/nhhc/our-collections/photography/numerical-list-of-images/nhhc-series/nh-series/NH-50000/NH-50400.html',
+      },
+      {
+        label: 'Bismarck 제원 참고 (Britannica)',
+        url: 'https://www.britannica.com/topic/Bismarck-German-battleship',
+      },
+    ],
+  },
+}
+
+export const SHIP_PARTS: Record<ShipClass, ShipPart[]> = {
+  iowa: [
+    {
+      id: 'main',
+      label: '주포',
+      title: '16인치(40.6cm) 3연장 주포',
+      spec: '실제 9문 (앞 2·뒤 1) · 게임 사거리 29.5 km',
+      desc: '포탑 하나에 포신 세 개가 나란히 들어 있어요. 먼 곳까지 포탄을 날려 보내는 아이오와의 가장 강력한 무기예요.',
+      pos: [8.92, 2.35, 0],
+      cam: [5.5, 4.2, 8.2],
+    },
+    {
+      id: 'secondary',
+      label: '부포',
+      title: '5인치(12.7cm) 2연장 부포',
+      spec: '양측 10포탑 · 게임 자동 사격 11.5 km',
+      desc: '가까이 다가온 구축함이나 항공기를 막아 내는 양용포예요. 게임에서는 적이 가까워지면 자동으로 불을 뿜어요.',
+      pos: [1.28, 2.75, 1.35],
+      cam: [3.2, 3.4, 7.6],
+    },
+    {
+      id: 'aa',
+      label: '대공포',
+      title: '40mm 보포스 대공포좌',
+      spec: '갑판 양측 다수 배치',
+      desc: '하늘에서 내려오는 공격기를 쫓아내기 위해 4개의 총신을 한데 묶어 빠르게 쏠 수 있게 만든 방공 무기예요.',
+      pos: [-8.18, 2.05, 1.48],
+      cam: [-2.8, 3.2, 6.8],
+    },
+    {
+      id: 'bridge',
+      label: '함교',
+      title: '장갑 함교와 지휘소',
+      spec: '다층 구조 · 전방 사격지휘기',
+      desc: '함장과 항해사가 항로를 살피고 배 전체를 지휘하는 곳이에요. 두꺼운 창틀과 넓은 시야를 갖추고 있어요.',
+      pos: [2.1, 3.7, 0],
+      cam: [3.8, 3.4, 8.2],
+    },
+    {
+      id: 'radar',
+      label: '레이더',
+      title: '격자형 대공·수상 레이더',
+      spec: '전후 마스트 상단 탑재',
+      desc: '안개 속이나 밤에도 전파를 쏘아 먼 곳의 배와 비행기를 찾아내요. 높이 솟은 마스트 꼭대기에 달려 있어요.',
+      pos: [1.85, 6.28, 0],
+      cam: [3.2, 2.0, 7.4],
+    },
+    {
+      id: 'catapult',
+      label: '사출기',
+      title: '함미 수상기 사출기와 크레인',
+      spec: '발사대 2기 · 회수용 격자 크레인',
+      desc: '함미 발사기로 정찰용 수상기를 하늘로 띄워요. 임무를 마친 수상기는 바다에 내린 뒤 크레인으로 끌어올려요.',
+      pos: [-14.0, 2.55, 0.5],
+      cam: [-6.5, 4.2, 8.5],
+    },
+  ],
+  bismarck: [
+    {
+      id: 'main',
+      label: '주포',
+      title: '38cm 2연장 주포 (안톤·브루노·체자르·도라)',
+      spec: '실제 8문 (앞 2·뒤 2) · 게임 사거리 27.5 km',
+      desc: '앞뒤 대칭으로 배치된 4개의 포탑이에요. 짙은 회색 지붕과 측면 광학 거리측정기가 비스마르크만의 특징이에요.',
+      pos: [10.0, 2.35, 0],
+      cam: [5.5, 4.2, 8.2],
+    },
+    {
+      id: 'secondary',
+      label: '부포',
+      title: '15cm 2연장 부포',
+      spec: '양측 6포탑 · 게임 자동 사격 11.5 km',
+      desc: '선체 양옆에 세 기씩 나란히 서 있어요. 가까운 적함을 향해 빠른 속도로 보조 포격을 퍼붓습니다.',
+      pos: [-0.05, 2.45, 1.72],
+      cam: [3.0, 3.3, 7.8],
+    },
+    {
+      id: 'aa',
+      label: '대공포',
+      title: '10.5cm 중대공포',
+      spec: '양측 중·경대공포 배치',
+      desc: '높은 각도로 포신을 들어 올려 공중 목표에 대응하는 방공포예요. 상부 갑판 모서리마다 배치돼 있어요.',
+      pos: [1.35, 2.75, 1.24],
+      cam: [3.5, 3.2, 7.2],
+    },
+    {
+      id: 'bridge',
+      label: '함교',
+      title: '피라미드 장갑 함교',
+      spec: '4단 계단식 · 광학 거리측정기',
+      desc: '튼튼하게 계단식으로 쌓아 올린 독일식 함교예요. 꼭대기에는 빛으로 적의 거리를 재는 광학 측정기가 있어요.',
+      pos: [3.08, 3.9, 0],
+      cam: [4.2, 3.5, 8.6],
+    },
+    {
+      id: 'radar',
+      label: '레이더',
+      title: 'FuMO 23 격자형 레이더',
+      spec: '전방 마스트 상단 · 까마귀둥지',
+      desc: '얇은 격자틀로 이루어진 초기 해상 레이더예요. 연돌 주변 탐조등과 함께 시야가 나쁜 북대서양에서 쓰였어요.',
+      pos: [2.42, 6.2, 0],
+      cam: [3.6, 2.0, 7.4],
+    },
+    {
+      id: 'catapult',
+      label: '사출기',
+      title: '중앙 수상기 사출기와 격자 크레인',
+      spec: '선체 중앙 가로 레일 · 양측 크레인',
+      desc: '아이오와와 달리 배 한가운데에서 옆으로 수상기를 발사해요. 옆에는 트러스 구조의 크레인 두 대가 있어요.',
+      pos: [-2.35, 2.75, 0],
+      cam: [-1.8, 4.4, 9.2],
+    },
+  ],
+}
+
 export type TurretRig = {
   obj: T.Object3D
   guns: T.Object3D
@@ -586,6 +801,22 @@ export function battleship(slot = 0): ShipModel {
   buildHull(p, slot)
   superstructure(p)
   for (const s of sides) {
+    // V-shaped bow breakwater ahead of Turret 1.
+    const bx = 11.4,
+      bz = 1.08 * s
+    p.rod(blue, [bx + 0.72, sheer(bx + 0.72) + 0.11, 0], [bx - 0.45, sheer(bx - 0.45) + 0.1, bz], 0.068)
+    p.rod(dark, [bx + 0.72, sheer(bx + 0.72) + 0.19, 0], [bx - 0.45, sheer(bx - 0.45) + 0.17, bz], 0.025)
+    // Wing spotting scopes on the bridge wings.
+    p.tube(dark, 2.18, 3.68, s * 0.96, 0.068, 0.16)
+    p.tube(white, 2.24, 3.77, s * 0.96, 0.036, 0.12, Math.PI / 2)
+    // Stowed midship motor launches on davit cradles.
+    for (const mx of [-2.45, -3.95]) {
+      const mz = s * 1.12
+      p.box(dark, mx - 0.34, 2.18, mz, 0.06, 0.16, 0.34)
+      p.box(dark, mx + 0.34, 2.18, mz, 0.06, 0.16, 0.34)
+      p.slab(steel, mx, 2.31, mz, 0.96, 0.16, 0.32, 0.11)
+      p.slab(white, mx, 2.41, mz, 0.56, 0.09, 0.22, 0.05)
+    }
     for (const x of [-15, -13.62]) {
       p.tube(blue, x, 1.375, s * 0.59, 0.143, 0.31)
     }
