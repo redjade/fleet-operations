@@ -2,7 +2,7 @@ import * as T from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { battleship, aircraft } from './ship'
 import { sea } from './sea'
-import { clamp, type World, type Boat } from './sim'
+import { clamp, FULL_SPEED, type World, type Boat } from './sim'
 
 export function view(
   canvas: HTMLCanvasElement,
@@ -153,7 +153,13 @@ export function view(
       const { root, turrets, plane } = ships[p.slot]
       root.visible = plane.visible = true
       root.position.set(p.x, 0.1 * Math.sin(t * 1.2), p.z)
-      root.rotation.set(0.022 * Math.cos(t), -p.yaw, 0.009 * Math.sin(t), 'YXZ')
+      const heel = -0.12 * p.yawRate * (p.speed / FULL_SPEED)
+      root.rotation.set(
+        0.022 * Math.cos(t) + heel,
+        -p.yaw,
+        0.009 * Math.sin(t),
+        'YXZ',
+      )
       const firing = w.shots.find((s) => s.from === p.slot)
       const dx = (firing?.tx ?? mark.x) - p.x,
         dz = (firing?.tz ?? mark.z) - p.z

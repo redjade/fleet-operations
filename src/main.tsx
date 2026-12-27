@@ -19,7 +19,7 @@ import {
   Navigation,
   Check,
 } from 'lucide-react'
-import { start, spawn, step, command, type World } from './sim'
+import { start, spawn, step, command, FULL_SPEED, type World } from './sim'
 import { view } from './view'
 import './style.css'
 
@@ -37,6 +37,8 @@ let w = solo(),
   focus = 0,
   wide = false
 let room: import('@colyseus/sdk').Room | null = null
+let previous: World | undefined
+let received = 0
 let error = '',
   busy = false
 const endpoint = import.meta.env.VITE_GAME_URL as string | undefined
@@ -120,10 +122,15 @@ async function join(invite: string, code: string) {
       ? await sdk.joinById(code, { invite })
       : await sdk.create('fleet', { invite })
     room = r
+    previous = undefined
+    received = 0
     r.onMessage('slot', (s: number) => {
       slot = s
     })
     r.onMessage('state', (state: World) => {
+      if (room !== r) return
+      previous = received && state.time > w.time ? w : undefined
+      received = performance.now()
       w = state
     })
     r.onLeave(() => {
@@ -144,6 +151,35 @@ async function join(invite: string, code: string) {
   }
 }
 let last = performance.now()
+// Render between received positions; orders and scoring use the latest state.
+function displayState(now: number): World {
+  const prev = previous
+  if (!room || !prev) return w
+  const interval = w.time - prev.time
+  if (interval <= 0 || interval > 0.25) return w
+  const fraction = Math.max(
+    0,
+    Math.min(1, (now - received) / (interval * 1000)),
+  )
+  const mix = (a: number, b: number) => a + (b - a) * fraction
+  return {
+    ...w,
+    time: mix(prev.time, w.time),
+    boats: w.boats.map((b) => {
+      const a = prev.boats.find((p) => p.slot === b.slot)
+      if (!a || Math.hypot(a.x - b.x, a.z - b.z) > FULL_SPEED * interval + 0.1)
+        return b
+      return {
+        ...b,
+        x: mix(a.x, b.x),
+        z: mix(a.z, b.z),
+        yaw: mix(a.yaw, b.yaw),
+        yawRate: mix(a.yawRate, b.yawRate),
+        speed: mix(a.speed, b.speed),
+      }
+    }),
+  }
+}
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000)
   last = now
@@ -153,7 +189,9 @@ function frame(now: number) {
       0,
       w.targets.findIndex((t) => t.hp),
     )
-  if (me()) world.draw(w, me(), target, dusk, focus)
+  const display = displayState(now)
+  const player = display.boats.find((b) => b.slot === slot)
+  if (player) world.draw(display, player, target, dusk, focus)
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
@@ -259,6 +297,7 @@ function App() {
       {!panel &&
         !stopped &&
         !b.goal &&
+        b.speed === 0 &&
         !w.shots.length &&
         hit === 0 &&
         b.flight === 0 && (
@@ -270,8 +309,8 @@ function App() {
             <small>BB-61 &nbsp; / &nbsp; 전함</small>
             <b>아이오와</b>
             <span>
-              <Navigation size={15} /> {Math.round(b.speed * 2.75)} kn &nbsp; ·
-              &nbsp;{' '}
+              <Navigation size={15} /> {Math.round((b.speed / FULL_SPEED) * 33)}{' '}
+              kn &nbsp; · &nbsp;{' '}
               {String(
                 ((Math.round((b.yaw * 180) / Math.PI + 90) % 360) + 360) % 360,
               ).padStart(3, '0')}

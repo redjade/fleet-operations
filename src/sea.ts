@@ -1,4 +1,32 @@
 import * as T from 'three'
+import { FULL_SPEED, type Boat } from './sim'
+
+// Keep foam in world space as the stern swings onto the next course.
+const SAMPLE_COUNT = 13
+function sternTrail() {
+  const samples = Array.from({ length: SAMPLE_COUNT }, () => new T.Vector4())
+  let last = -1,
+    owner = -1
+  function update(t: number, b: Boat) {
+    const head = samples[0]
+    head.set(
+      b.x - 15 * Math.cos(b.yaw),
+      b.z - 15 * Math.sin(b.yaw),
+      b.speed / FULL_SPEED,
+      t,
+    )
+    if (owner !== b.slot || t < last || t - last > 1) {
+      for (const point of samples) point.copy(head)
+      owner = b.slot
+      last = t
+    } else if (t - last >= 0.5) {
+      for (let i = samples.length - 1; i > 0; i--)
+        samples[i].copy(samples[i - 1])
+      last = t
+    }
+  }
+  return { samples, update }
+}
 const noise = `
 float hash(vec2 p){
  vec3 q=fract(p.xyx*vec3(.1031,.103,.0973));
@@ -13,6 +41,7 @@ float fbm(vec2 p){
 }
 `
 export function sea(scene: T.Scene, renderer: T.WebGLRenderer) {
+  const trail = sternTrail()
   // A low resolution reflected silhouette. The reflected pass draws only ships.
   const reflected = new T.WebGLRenderTarget(512, 320)
   const mirror = new T.PerspectiveCamera()
@@ -53,6 +82,7 @@ export function sea(scene: T.Scene, renderer: T.WebGLRenderer) {
     t: { value: 0 },
     dusk: { value: 0 },
     ship: { value: new T.Vector4() },
+    trail: { value: trail.samples },
     reflection: { value: reflected.texture },
     mirrorMatrix: { value: reflectionMatrix },
   }
@@ -94,7 +124,22 @@ export function sea(scene: T.Scene, renderer: T.WebGLRenderer) {
         noise +
         `
  varying vec3 pos;uniform float t,dusk;uniform vec4 ship;
+ uniform vec4 trail[${SAMPLE_COUNT}];
  uniform sampler2D reflection;uniform mat4 mirrorMatrix;
+ float propWash(vec2 p){
+   float strength=0.;
+   for(int i=1;i<${SAMPLE_COUNT};i++){
+     vec4 a=trail[i-1], b=trail[i];
+     vec2 path=b.xy-a.xy;
+     float u=clamp(dot(p-a.xy,path)/max(dot(path,path),.0001),0.,1.);
+     vec4 samplePoint=mix(a,b,u);
+     float age=clamp((t-samplePoint.w)/5.4,0.,1.);
+     float d=length(p-samplePoint.xy);
+     float weight=1.-smoothstep(.45,2.45+age*5.,d);
+     strength=max(strength,weight*samplePoint.z*(1.-smoothstep(.05,1.,age)));
+   }
+   return strength;
+ }
  float wave(vec2 p){
  return .52*n(p*vec2(.41,1.55)+vec2(.13,.5)*t)+.29*n(p*vec2(1.,3.2)-.5*t)+.19*n(p*vec2(3.4,5.2)+.94*t);
  }
@@ -124,11 +169,12 @@ export function sea(scene: T.Scene, renderer: T.WebGLRenderer) {
  float wash=exp(-distanceToHull*(3.3-action*1.8))*smoothstep(.32,.7,h+.13*sin(q.x*2.4+t));
  wash*=.66+.54*n(vec2(q.x*3.1+t*(.58+action*9.),q.y*4.4));
  c=mix(c,vec3(.8,.95,.92),wash*(.58+.33*ship.w));
- float wake=smoothstep(-60.,-10.,q.x)*(1.-smoothstep(13.,16.,q.x));
+ float wake=smoothstep(-27.,-12.,q.x)*(1.-smoothstep(13.,16.,q.x));
  float edge=abs(abs(q.y)-(.9+(14.-q.x)*.16));
- float foam=(1.-smoothstep(.0,2.,edge))*.88+(1.-smoothstep(.1,5.,abs(q.y)))*.55;
- foam*=.78+.52*n(vec2(q.x*.83+t*4.,q.y*2.85));
- c=mix(c,vec3(.83,.97,1.),clamp(foam*wake*smoothstep(.2,.72,h)*ship.w,0.,1.));
+ float foam=(1.-smoothstep(.0,2.,edge))*.88*wake*ship.w;
+ if(dot(q,q)<4900.)foam=max(foam,propWash(p)*.94);
+ foam*=.78+.52*n(p*vec2(.83,2.85)+vec2(.65*t,0.));
+ c=mix(c,vec3(.83,.97,1.),clamp(foam*smoothstep(.2,.72,h),0.,1.));
  c=mix(c,mix(vec3(.86,.933,.975),vec3(.86,.55,.43),dusk),smoothstep(80.,700.,range*max(.10,1.-v.y*v.y)));
  gl_FragColor=vec4(c,1.);
  }`,
@@ -193,12 +239,7 @@ export function sea(scene: T.Scene, renderer: T.WebGLRenderer) {
     }
   }
   scene.add(land)
-  return (
-    t: number,
-    b: { x: number; z: number; yaw: number; speed: number },
-    dusk: boolean,
-    cam: T.Camera,
-  ) => {
+  return (t: number, b: Boat, dusk: boolean, cam: T.Camera) => {
     if (cam.position.y < 140) reflect(cam)
     sky.position.copy(cam.position)
     light.target.position.set(b.x, 1, b.z)
@@ -206,7 +247,8 @@ export function sea(scene: T.Scene, renderer: T.WebGLRenderer) {
     light.intensity = dusk ? 3.3 : 3.02
     rim.intensity = dusk ? 0.25 : 0.54
     uniforms.t.value = t
-    uniforms.ship.value.set(b.x, b.z, b.yaw, b.speed / 12)
+    trail.update(t, b)
+    uniforms.ship.value.set(b.x, b.z, b.yaw, b.speed / FULL_SPEED)
     uniforms.dusk.value = dusk ? 1 : 0
     fog.density = cam.position.y > 185 ? 0.00048 : 0.00235
     fog.color.set(dusk ? 0xe0a186 : 0xc6deec)
