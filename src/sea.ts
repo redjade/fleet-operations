@@ -12,11 +12,49 @@ float fbm(vec2 p){
  return .51*n(p)+.27*n(p*2.15)+.14*n(p*4.38)+.08*n(p*9.26);
 }
 `
-export function sea(scene: T.Scene) {
+export function sea(scene: T.Scene, renderer: T.WebGLRenderer) {
+  // A low resolution reflected silhouette. The reflected pass draws only ships.
+  const reflected = new T.WebGLRenderTarget(512, 320)
+  const mirror = new T.PerspectiveCamera()
+  mirror.layers.set(1)
+  const reflectionMatrix = new T.Matrix4()
+  const look = new T.Vector3()
+  const silhouette = new T.MeshBasicMaterial({
+    color: 0x576b79,
+    side: T.DoubleSide,
+  })
+  const blank = new T.Color()
+  function reflect(camera: T.Camera) {
+    mirror.position.copy(camera.position)
+    mirror.position.y *= -1
+    camera.getWorldDirection(look)
+    look.y *= -1
+    mirror.up.set(0, -1, 0)
+    mirror.lookAt(look.add(mirror.position))
+    mirror.projectionMatrix.copy(camera.projectionMatrix)
+    mirror.updateMatrixWorld()
+    reflectionMatrix.multiplyMatrices(
+      mirror.projectionMatrix,
+      mirror.matrixWorldInverse,
+    )
+    const clearAlpha = renderer.getClearAlpha()
+    renderer.getClearColor(blank)
+    renderer.setRenderTarget(reflected)
+    renderer.setClearColor(0, 0)
+    scene.overrideMaterial = silhouette
+    renderer.shadowMap.autoUpdate = false
+    renderer.render(scene, mirror)
+    renderer.shadowMap.autoUpdate = true
+    scene.overrideMaterial = null
+    renderer.setRenderTarget(null)
+    renderer.setClearColor(blank, clearAlpha)
+  }
   const uniforms = {
     t: { value: 0 },
     dusk: { value: 0 },
     ship: { value: new T.Vector4() },
+    reflection: { value: reflected.texture },
+    mirrorMatrix: { value: reflectionMatrix },
   }
   const sky = new T.Mesh(
     new T.SphereGeometry(1250, 40, 24),
@@ -56,6 +94,7 @@ export function sea(scene: T.Scene) {
         noise +
         `
  varying vec3 pos;uniform float t,dusk;uniform vec4 ship;
+ uniform sampler2D reflection;uniform mat4 mirrorMatrix;
  float wave(vec2 p){
  return .52*n(p*vec2(.41,1.55)+vec2(.13,.5)*t)+.29*n(p*vec2(1.,3.2)-.5*t)+.19*n(p*vec2(3.4,5.2)+.94*t);
  }
@@ -71,9 +110,24 @@ export function sea(scene: T.Scene) {
  c=mix(c,c*vec3(.64,.53,.76)+vec3(.53,.24,.11)*f,dusk);
  c+=vec3(1.,.95,.81)*(1.1*pow(sun,105.)+.24*pow(sun,18.));
  vec2 q=p-ship.xy;q=mat2(cos(ship.z),-sin(ship.z),sin(ship.z),cos(ship.z))*q;
+ vec4 proj=mirrorMatrix*vec4(pos.x,0.,pos.z,1.);
+ vec2 uv=proj.xy/proj.w*.5+.5;
+ vec2 ripple=norm.xz*vec2(.037,.087)+vec2(0.,.037*(h-.5));
+ vec4 hull=texture2D(reflection,clamp(uv+ripple,vec2(.001),vec2(.999)));
+ float closeUp=1.-smoothstep(50.,140.,range);
+ c=mix(c,vec3(.033,.114,.159)+hull.rgb*.42,hull.a*(.38+f*.35)*closeUp*(.74+.35*h));
+ float hullWidth=1.83-.06*max(-q.x-7.,0.)-.12*max(-q.x-12.,0.)-.07*max(q.x-6.,0.)-.12*max(q.x-9.,0.)-.06*max(q.x-11.,0.);
+ float gap=max(abs(q.y)-hullWidth,abs(q.x)-15.9);
+ float distanceToHull=max(.0,gap+.13*(h-.5));
+ c*=1.-.53*exp(-distanceToHull*1.65);
+ float action=ship.w*(.52+.48*smoothstep(6.,15.,q.x));
+ float wash=exp(-distanceToHull*(3.3-action*1.8))*smoothstep(.32,.7,h+.13*sin(q.x*2.4+t));
+ wash*=.66+.54*n(vec2(q.x*3.1+t*(.58+action*9.),q.y*4.4));
+ c=mix(c,vec3(.8,.95,.92),wash*(.58+.33*ship.w));
  float wake=smoothstep(-60.,-10.,q.x)*(1.-smoothstep(13.,16.,q.x));
  float edge=abs(abs(q.y)-(.9+(14.-q.x)*.16));
  float foam=(1.-smoothstep(.0,2.,edge))*.88+(1.-smoothstep(.1,5.,abs(q.y)))*.55;
+ foam*=.78+.52*n(vec2(q.x*.83+t*4.,q.y*2.85));
  c=mix(c,vec3(.83,.97,1.),clamp(foam*wake*smoothstep(.2,.72,h)*ship.w,0.,1.));
  c=mix(c,mix(vec3(.86,.933,.975),vec3(.86,.55,.43),dusk),smoothstep(80.,700.,range*max(.10,1.-v.y*v.y)));
  gl_FragColor=vec4(c,1.);
@@ -82,7 +136,28 @@ export function sea(scene: T.Scene) {
   )
   scene.add(water)
   const light = new T.DirectionalLight(0xfff0d4, 2.3)
-  light.position.set(50, 85, 48)
+  light.castShadow = true
+  const shadowSize =
+    renderer.capabilities.maxTextureSize >= 4096 && innerWidth >= 800
+      ? 2048
+      : 1024
+  light.shadow.mapSize.set(shadowSize, shadowSize)
+  Object.assign(light.shadow.camera, {
+    left: -18,
+    right: 18,
+    top: 18,
+    bottom: -18,
+    near: 1,
+    far: 98,
+  })
+  light.shadow.camera.updateProjectionMatrix()
+  light.shadow.bias = -0.00014
+  light.shadow.normalBias = 0.021
+  light.shadow.radius = 2
+  scene.add(light.target)
+  const rim = new T.DirectionalLight(0xffedcf, 0.69)
+  rim.position.set(-42, 18, 29)
+  scene.add(rim)
   const fill = new T.HemisphereLight(0xe4f4ff, 0x819aaa, 1.76)
   scene.add(fill, light)
   const fog = new T.FogExp2(0xc6deec, 0.00235)
@@ -124,13 +199,20 @@ export function sea(scene: T.Scene) {
     dusk: boolean,
     cam: T.Camera,
   ) => {
+    if (cam.position.y < 140) reflect(cam)
     sky.position.copy(cam.position)
+    light.target.position.set(b.x, 1, b.z)
+    light.position.set(b.x + 32, dusk ? 14 : 31, b.z - 22)
+    light.intensity = dusk ? 3.3 : 3.02
+    rim.intensity = dusk ? 0.25 : 0.54
     uniforms.t.value = t
     uniforms.ship.value.set(b.x, b.z, b.yaw, b.speed / 12)
     uniforms.dusk.value = dusk ? 1 : 0
     fog.density = cam.position.y > 185 ? 0.00048 : 0.00235
     fog.color.set(dusk ? 0xe0a186 : 0xc6deec)
     light.color.set(dusk ? 0xffb888 : 0xfff0d4)
-    fill.intensity = dusk ? 1.1 : 1.76
+    fill.intensity = dusk ? 1.38 : 2.04
+    fill.color.set(dusk ? 0xffded6 : 0xd6eaff)
+    fill.groundColor.set(dusk ? 0x716584 : 0x6f9cae)
   }
 }

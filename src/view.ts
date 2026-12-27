@@ -13,6 +13,8 @@ export function view(
     antialias: true,
     powerPreference: 'high-performance',
   })
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = T.PCFShadowMap
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(43, 1, 0.06, 1900)
   const orbit = new OrbitControls(camera, canvas)
@@ -45,17 +47,24 @@ export function view(
   }
   reset()
   initialized = true
-  const water = sea(scene)
+  const water = sea(scene, renderer)
+  const templates = [battleship(), battleship(1)]
+  const scout = aircraft()
   const ships = Array.from({ length: 8 }, (_, i) => {
-    const s = battleship(i),
-      plane = aircraft()
-    scene.add(s.root, plane)
-    return { ...s, plane }
+    const source = templates[i ? 1 : 0]
+    const root = source.root.clone()
+    const turrets = source.turrets.map(
+      (t) => root.children[source.root.children.indexOf(t)],
+    )
+    const plane = scout.clone()
+    root.traverse((child) => child.layers.enable(1))
+    scene.add(root, plane)
+    return { root, turrets, plane }
   })
   const buoys = Array.from({ length: 5 }, () => {
     const o = new T.Group()
     for (const [y, h, r, c] of [
-      [1, 2, 3.3, 0xe34723],
+      [0.61, 2.78, 3.3, 0xe34723],
       [2.3, 0.7, 2, 0xffedbe],
       [3.4, 1.6, 1.3, 0xef4126],
       [5.2, 2, 0.21, 0xfff9e9],
@@ -157,21 +166,27 @@ export function view(
       })
       if (!p.flight) {
         root.updateMatrix()
-        plane.position.set(-14, 2, 0).applyMatrix4(root.matrix)
-        plane.rotation.y = Math.PI - p.yaw
-        plane.rotation.z = 0
+        plane.position.set(-14, 2.045, 0.59).applyMatrix4(root.matrix)
+        plane.quaternion.copy(root.quaternion)
+        plane.rotateY(Math.PI)
       } else {
         const u = (16 - p.flight) / 16
         const r = Math.sin(u * Math.PI)
-        plane.position.set(
-          p.x - 14 - 37 * Math.sin(2 * Math.PI * u),
-          2 + 11 * r,
-          p.z - 34 * r * r,
-        )
-        plane.rotation.y = Math.atan2(
-          34 * Math.sin(2 * Math.PI * u),
-          -74 * Math.cos(2 * Math.PI * u),
-        )
+        root.updateMatrix()
+        plane.position
+          .set(
+            -14 - 37 * Math.sin(2 * Math.PI * u),
+            2.045 + 11 * r,
+            0.59 - 34 * r * r,
+          )
+          .applyMatrix4(root.matrix)
+        plane.rotation.x = 0
+        plane.rotation.y =
+          -p.yaw +
+          Math.atan2(
+            34 * Math.sin(2 * Math.PI * u),
+            -74 * Math.cos(2 * Math.PI * u),
+          )
         plane.rotation.z = 0.12 * Math.cos(Math.PI * u)
       }
     }
@@ -188,7 +203,7 @@ export function view(
       if (!s) return
       const u = s.age / 1.8
       const firing = ships[s.from].turrets[0]
-      firing.localToWorld(flash.position.set(3.76, 1.16, 0))
+      firing.localToWorld(flash.position.set(3.76, 0.999, 0))
       flash.scale.setScalar(1.45 * Math.max(0, 1 - s.age / 0.36))
       shell.position.set(
         s.x + (s.tx - s.x) * u,
