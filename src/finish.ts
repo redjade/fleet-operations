@@ -62,6 +62,124 @@ function runoff(
 }
 
 function hullPaint(kind: ShipClass) {
+  if (kind === 'tiger') {
+    // 1959 postwar Royal Navy Weatherwork light gray with crisp boot-topping & clean lower red-oxide hint.
+    return surface(4096, 256, 1959, (ctx, r) => {
+      const gradient = ctx.createLinearGradient(0, 0, 0, 256)
+      for (const [offset, c] of [
+        [0, '#9ba8b1'],
+        [0.08, '#95a2ac'],
+        [0.36, '#8f9ca6'],
+        [0.62, '#7d8a94'],
+        [0.71, '#68757f'],
+        [0.73, '#252f37'],
+        [0.9, '#192127'],
+        [0.915, '#6c2e28'],
+        [1, '#58231e'],
+      ] as const)
+        gradient.addColorStop(offset, c)
+      ctx.fillStyle = gradient
+      ctx.fillRect(0, 0, 4096, 256)
+      ctx.save()
+      ctx.globalAlpha = 0.34
+      plates(ctx, r, 46, 196)
+      ctx.restore()
+      for (let x = 0; x < 4096; x += 3 + r() * 7) {
+        runoff(
+          ctx,
+          x,
+          0,
+          24 + r() * 110,
+          1 + r() * 3,
+          r() < 0.5 ? '#2634400a' : '#f4fafd10',
+        )
+        runoff(
+          ctx,
+          x,
+          180 + r() * 34,
+          22,
+          r() * 5,
+          r() < 0.5 ? '#1b2d3632' : '#bdd0d426',
+        )
+      }
+      for (let x = 360; x < 3680; x += 116 + Math.round(r() * 58)) {
+        ctx.fillStyle = '#263038'
+        ctx.fillRect(x - 5, 34, 10, 4)
+        ctx.fillStyle = '#c4ced4'
+        ctx.fillRect(x - 5, 32, 10, 2)
+        runoff(ctx, x, 38, 10 + r() * 18, 2.2, '#303f4a28')
+      }
+      for (let j = 0; j < 420; j++) {
+        ctx.fillStyle = r() < 0.5 ? '#35414b34' : '#e5edf038'
+        ctx.fillRect(r() * 4096, r() * 196, r() * 3.2, 1)
+      }
+    })
+  }
+  if (kind === 'asashio') {
+    // 1937 IJN Kure Naval Arsenal darker steel gray with riveted destroyer hull plates & portholes.
+    return surface(4096, 256, 1937, (ctx, r) => {
+      const gradient = ctx.createLinearGradient(0, 0, 0, 256)
+      for (const [offset, c] of [
+        [0, '#667077'],
+        [0.08, '#626c73'],
+        [0.36, '#5c656c'],
+        [0.6, '#4d565d'],
+        [0.71, '#3d464d'],
+        [0.735, '#1c2227'],
+        [0.9, '#151a1e'],
+        [0.915, '#642a24'],
+        [1, '#52201b'],
+      ] as const)
+        gradient.addColorStop(offset, c)
+      ctx.fillStyle = gradient
+      ctx.fillRect(0, 0, 4096, 256)
+      ctx.save()
+      ctx.globalAlpha = 0.5
+      plates(ctx, r, 36, 132)
+      ctx.restore()
+      for (let x = 0; x < 4096; x += 2 + r() * 6) {
+        runoff(
+          ctx,
+          x,
+          0,
+          28 + r() * 116,
+          1 + r() * 3.2,
+          r() < 0.5 ? '#18212a10' : '#dce4e80c',
+        )
+        runoff(
+          ctx,
+          x,
+          182 + r() * 32,
+          22,
+          r() * 5.2,
+          r() < 0.5 ? '#15242b38' : '#8ea2a622',
+        )
+      }
+      // Subtle destroyer hull portholes along upper hull band.
+      for (let x = 420; x < 3580; x += 108) {
+        ctx.fillStyle = '#181f25'
+        ctx.beginPath()
+        ctx.arc(x, 46, 5.2, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.strokeStyle = '#8b969e88'
+        ctx.lineWidth = 1.4
+        ctx.stroke()
+        runoff(ctx, x, 51, 14 + r() * 16, 2.2, '#28313934')
+      }
+      for (const [ox, oy, olen] of [
+        [980, 72, 22],
+        [2260, 36, 24],
+        [3240, 72, 20],
+      ]) {
+        runoff(ctx, ox, oy, olen, 4.5, '#663a243e')
+        runoff(ctx, ox - 1, oy, olen * 0.78, 1.8, '#8a4a247e')
+      }
+      for (let j = 0; j < 560; j++) {
+        ctx.fillStyle = r() < 0.5 ? '#262f3744' : '#aeb7bc32'
+        ctx.fillRect(r() * 4096, r() * 198, r() * 3.2, 1)
+      }
+    })
+  }
   if (kind === 'bismarck') {
     return surface(4096, 256, 1941, (ctx, r) => {
       const gradient = ctx.createLinearGradient(0, 0, 0, 256)
@@ -215,6 +333,96 @@ function hullPaint(kind: ShipClass) {
   })
 }
 function timber(kind: ShipClass) {
+  if (kind === 'tiger') {
+    // 1959 Royal Navy clean dark steel weatherdeck (#444d54) with pale non-skid walkways.
+    return surface(4096, 512, 5920, (ctx, r) => {
+      ctx.fillStyle = '#444d54'
+      ctx.fillRect(0, 0, 4096, 512)
+      ctx.save()
+      ctx.globalAlpha = 0.28
+      plates(ctx, r, 44, 160)
+      ctx.restore()
+      // Light gray fore-and-aft non-skid walkways along port & starboard weatherdeck.
+      for (const wy of [94, 386]) {
+        ctx.fillStyle = '#68747e'
+        ctx.fillRect(360, wy, 3360, 32)
+        ctx.fillStyle = '#8a97a166'
+        ctx.fillRect(360, wy, 3360, 2)
+        ctx.fillRect(360, wy + 30, 3360, 2)
+      }
+      // Subtle painted deck markings on forecastle and quarterdeck.
+      ctx.fillStyle = '#7b879040'
+      ctx.fillRect(3520, 224, 240, 64)
+      ctx.save()
+      ctx.scale(4096 / 20.04, 512 / 2.6)
+      ctx.translate(10.02, 1.3)
+      for (const x of [6.22, -6.78]) {
+        const g = ctx.createRadialGradient(x, 0, 0.52, x, 0, 0.96)
+        g.addColorStop(0, '#141b20e0')
+        g.addColorStop(1, '#252d3300')
+        ctx.fillStyle = g
+        ctx.fillRect(x - 1.0, -1.0, 2.0, 2.0)
+      }
+      ctx.shadowColor = '#161e24'
+      ctx.shadowBlur = 34
+      ctx.fillStyle = '#252d34'
+      ctx.fillRect(-4.6, -0.78, 9.0, 1.56)
+      ctx.restore()
+    })
+  }
+  if (kind === 'asashio') {
+    // 1937 IJN warm linoleum-brown steel deck (#6d4c3b) with authentic brass retaining strips.
+    return surface(4096, 512, 3719, (ctx, r) => {
+      ctx.fillStyle = '#6d4c3b'
+      ctx.fillRect(0, 0, 4096, 512)
+      // Subtle linoleum sheet tonal variation.
+      for (let x = 0; x < 4096; x += 36) {
+        const shade = Math.floor((r() - 0.5) * 14)
+        ctx.fillStyle = `rgb(${109 + shade},${76 + Math.round(shade * 0.72)},${59 + Math.round(shade * 0.56)})`
+        ctx.fillRect(x, 0, 36, 512)
+        // Transverse brass retaining strip holding linoleum sheets to steel deck.
+        ctx.fillStyle = '#3b292080'
+        ctx.fillRect(x, 0, 2, 512)
+        ctx.fillStyle = '#bda066b8'
+        ctx.fillRect(x + 2, 0, 2.2, 512)
+      }
+      // Subtle longitudinal seams.
+      for (let z = 0; z < 512; z += 64) {
+        ctx.fillStyle = '#402c2248'
+        ctx.fillRect(0, z, 4096, 1.5)
+      }
+      // Steel gunwale edging & forward anchor-chain steel plate (no linoleum on chain deck).
+      ctx.fillStyle = '#464f56'
+      ctx.fillRect(0, 0, 4096, 26)
+      ctx.fillRect(0, 486, 4096, 26)
+      ctx.fillRect(3500, 0, 596, 512)
+      ctx.fillStyle = '#2c333988'
+      ctx.fillRect(3498, 0, 4, 512)
+      // Subtle AO shadows under turrets, torpedo tubes, and superstructure.
+      ctx.save()
+      ctx.scale(4096 / 13.96, 512 / 1.7)
+      ctx.translate(6.98, 0.85)
+      for (const x of [4.38, -3.65, -5.32]) {
+        const g = ctx.createRadialGradient(x, 0, 0.34, x, 0, 0.66)
+        g.addColorStop(0, '#1e1612dd')
+        g.addColorStop(1, '#3b292000')
+        ctx.fillStyle = g
+        ctx.fillRect(x - 0.7, -0.7, 1.4, 1.4)
+      }
+      for (const x of [-0.48, -2.52]) {
+        const g = ctx.createRadialGradient(x, 0, 0.28, x, 0, 0.56)
+        g.addColorStop(0, '#1e1612cc')
+        g.addColorStop(1, '#3b292000')
+        ctx.fillStyle = g
+        ctx.fillRect(x - 0.6, -0.6, 1.2, 1.2)
+      }
+      ctx.shadowColor = '#1c1512'
+      ctx.shadowBlur = 28
+      ctx.fillStyle = '#2d211b'
+      ctx.fillRect(-1.95, -0.46, 4.95, 0.92)
+      ctx.restore()
+    })
+  }
   return surface(4096, 512, kind === 'bismarck' ? 409 : 287, (ctx, r) => {
     ctx.fillStyle = kind === 'bismarck' ? '#4a4337' : '#3e4446'
     ctx.fillRect(0, 0, 4096, 512)

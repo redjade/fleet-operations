@@ -1,6 +1,15 @@
 export type Mode = 'training' | 'duel'
 export type Difficulty = 'easy' | 'normal'
-export type ShipClass = 'iowa' | 'bismarck'
+export type ShipClass = 'iowa' | 'bismarck' | 'tiger' | 'asashio'
+export const PLAYABLE_SHIPS: readonly ShipClass[] = [
+  'iowa',
+  'tiger',
+  'bismarck',
+  'asashio',
+]
+export function isShipClass(v: unknown): v is ShipClass {
+  return v === 'iowa' || v === 'bismarck' || v === 'tiger' || v === 'asashio'
+}
 export type Outcome = 'playing' | 'win' | 'lose' | 'draw'
 export type ShotResult = 'flying' | 'hit' | 'glance' | 'miss' | 'terrain'
 export type Caliber = 'main' | 'secondary'
@@ -44,18 +53,166 @@ export const TURRET_ELEV_RATE = 0.45
 export const QUEUE_TTL = 4.5
 export const CANCEL_NOTE_TTL = 1.6
 
+export type ShipSimStat = {
+  team: 0 | 1
+  maxHp: number
+  topSpeed: number
+  turnMult: number
+  mainRange: number
+  minMainRange: number
+  mainReload: number
+  mainDmg: number
+  aiEasyReload: number
+  aiNormalReload: number
+  aiEasyDmg: number
+  aiNormalDmg: number
+  secRange: number
+  secReload: number
+  secDmg: number
+  aiEasySecDmg: number
+  aiNormalSecDmg: number
+  halfL: number
+  halfB: number
+  beamWater: number
+  beltMult: number
+  ramArmorMult: number
+  aftSalvoMult: number
+  hasScout: boolean
+  turrets: readonly TurretSpec[]
+}
+
+export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
+  iowa: {
+    team: 0,
+    maxHp: 100,
+    topSpeed: 8.0,
+    turnMult: 1.0,
+    mainRange: 295,
+    minMainRange: 45,
+    mainReload: 3.0,
+    mainDmg: 24,
+    aiEasyReload: 5.5,
+    aiNormalReload: 3.7,
+    aiEasyDmg: 16,
+    aiNormalDmg: 20,
+    secRange: 115,
+    secReload: 2.4,
+    secDmg: 6,
+    aiEasySecDmg: 4,
+    aiNormalSecDmg: 5,
+    halfL: 15.5,
+    halfB: 3.1,
+    beamWater: 1.83,
+    beltMult: 1.0,
+    ramArmorMult: 1.0,
+    aftSalvoMult: 0.85,
+    hasScout: true,
+    turrets: [
+      { fore: true, restYaw: 0, arcLimit: 1.92, traverseRate: 1.05 },
+      { fore: true, restYaw: 0, arcLimit: 1.92, traverseRate: 1.05 },
+      { fore: false, restYaw: Math.PI, arcLimit: 1.92, traverseRate: 1.05 },
+    ],
+  },
+  bismarck: {
+    team: 1,
+    maxHp: 100,
+    topSpeed: 7.35,
+    turnMult: 1.0,
+    mainRange: 275,
+    minMainRange: 45,
+    mainReload: 3.0,
+    mainDmg: 24,
+    aiEasyReload: 5.5,
+    aiNormalReload: 3.7,
+    aiEasyDmg: 16,
+    aiNormalDmg: 20,
+    secRange: 115,
+    secReload: 2.4,
+    secDmg: 6,
+    aiEasySecDmg: 4,
+    aiNormalSecDmg: 5,
+    halfL: 15.5,
+    halfB: 3.4,
+    beamWater: 2.12,
+    beltMult: 0.92,
+    ramArmorMult: 0.9,
+    aftSalvoMult: 1.0,
+    hasScout: true,
+    turrets: [
+      { fore: true, restYaw: 0, arcLimit: 2.05, traverseRate: 1.1 },
+      { fore: true, restYaw: 0, arcLimit: 2.05, traverseRate: 1.1 },
+      { fore: false, restYaw: Math.PI, arcLimit: 2.05, traverseRate: 1.1 },
+      { fore: false, restYaw: Math.PI, arcLimit: 2.05, traverseRate: 1.1 },
+    ],
+  },
+  tiger: {
+    team: 0,
+    maxHp: 78,
+    topSpeed: 8.6,
+    turnMult: 1.28,
+    mainRange: 235,
+    minMainRange: 30,
+    mainReload: 1.85,
+    mainDmg: 14,
+    aiEasyReload: 3.4,
+    aiNormalReload: 2.3,
+    aiEasyDmg: 9,
+    aiNormalDmg: 12,
+    secRange: 95,
+    secReload: 2.0,
+    secDmg: 5,
+    aiEasySecDmg: 3,
+    aiNormalSecDmg: 4,
+    halfL: 11.2,
+    halfB: 2.2,
+    beamWater: 1.45,
+    beltMult: 1.06,
+    ramArmorMult: 1.15,
+    aftSalvoMult: 1.0,
+    hasScout: false,
+    turrets: [
+      { fore: true, restYaw: 0, arcLimit: 2.15, traverseRate: 1.65 },
+      { fore: false, restYaw: Math.PI, arcLimit: 2.15, traverseRate: 1.65 },
+    ],
+  },
+  asashio: {
+    team: 1,
+    maxHp: 62,
+    topSpeed: 9.4,
+    turnMult: 1.52,
+    mainRange: 195,
+    minMainRange: 22,
+    mainReload: 1.55,
+    mainDmg: 11,
+    aiEasyReload: 2.85,
+    aiNormalReload: 1.9,
+    aiEasyDmg: 7,
+    aiNormalDmg: 9,
+    secRange: 0,
+    secReload: 0,
+    secDmg: 0,
+    aiEasySecDmg: 0,
+    aiNormalSecDmg: 0,
+    halfL: 8.8,
+    halfB: 1.75,
+    beamWater: 1.08,
+    beltMult: 1.12,
+    ramArmorMult: 1.25,
+    aftSalvoMult: 1.0,
+    hasScout: false,
+    turrets: [
+      { fore: true, restYaw: 0, arcLimit: 2.2, traverseRate: 1.95 },
+      { fore: false, restYaw: Math.PI, arcLimit: 2.2, traverseRate: 1.95 },
+      { fore: false, restYaw: Math.PI, arcLimit: 2.2, traverseRate: 1.95 },
+    ],
+  },
+}
+
 export const TURRET_SPECS: Record<ShipClass, readonly TurretSpec[]> = {
-  iowa: [
-    { fore: true, restYaw: 0, arcLimit: 1.92, traverseRate: 1.05 },
-    { fore: true, restYaw: 0, arcLimit: 1.92, traverseRate: 1.05 },
-    { fore: false, restYaw: Math.PI, arcLimit: 1.92, traverseRate: 1.05 },
-  ],
-  bismarck: [
-    { fore: true, restYaw: 0, arcLimit: 2.05, traverseRate: 1.1 },
-    { fore: true, restYaw: 0, arcLimit: 2.05, traverseRate: 1.1 },
-    { fore: false, restYaw: Math.PI, arcLimit: 2.05, traverseRate: 1.1 },
-    { fore: false, restYaw: Math.PI, arcLimit: 2.05, traverseRate: 1.1 },
-  ],
+  iowa: SHIP_STATS.iowa.turrets,
+  bismarck: SHIP_STATS.bismarck.turrets,
+  tiger: SHIP_STATS.tiger.turrets,
+  asashio: SHIP_STATS.asashio.turrets,
 }
 
 export function weatherParams(weather: Weather) {
@@ -362,8 +519,9 @@ export const spawn = (
     Pick<Boat, 'ship' | 'team' | 'ai' | 'x' | 'z' | 'yaw' | 'hp' | 'maxHp'>
   >,
 ): Boat => {
-  const maxHp = opts?.maxHp ?? 100
   const ship: ShipClass = opts?.ship ?? 'iowa'
+  const stat = SHIP_STATS[ship]
+  const maxHp = opts?.maxHp ?? stat.maxHp
   return {
     slot,
     x: opts?.x ?? 0,
@@ -388,18 +546,25 @@ export const spawn = (
     repairAcc: 0,
     harbor: 'none',
     aiTimer: 0,
-    turrets: TURRET_SPECS[ship].map(() => 0),
+    turrets: stat.turrets.map(() => 0),
     elev: TURRET_REST_ELEV,
     aim: null,
     queued: null,
     cancelNote: null,
   }
 }
+const DEFAULT_RIVAL: Record<ShipClass, ShipClass> = {
+  iowa: 'bismarck',
+  bismarck: 'iowa',
+  tiger: 'asashio',
+  asashio: 'tiger',
+}
+
 export const duel = (
   difficulty: Difficulty = 'easy',
   playerShip: ShipClass = 'iowa',
+  enemyShip: ShipClass = DEFAULT_RIVAL[playerShip],
 ): World => {
-  const enemyShip: ShipClass = playerShip === 'iowa' ? 'bismarck' : 'iowa'
   const w = start('duel', difficulty)
   const pPos =
     difficulty === 'normal'
@@ -415,16 +580,12 @@ export const duel = (
       team: 0,
       ai: null,
       ...pPos,
-      hp: 100,
-      maxHp: 100,
     }),
     spawn(1, {
       ship: enemyShip,
       team: 1,
       ai: difficulty,
       ...ePos,
-      hp: 100,
-      maxHp: 100,
     }),
   )
   return w
@@ -477,10 +638,16 @@ const HELM_RESPONSE = 0.48
 const ARRIVAL = 0.85
 
 export const shipTopSpeed = (ship: ShipClass): number =>
-  ship === 'bismarck' ? 7.35 : FULL_SPEED
+  SHIP_STATS[ship].topSpeed
 
 export const mainRange = (ship: ShipClass): number =>
-  ship === 'bismarck' ? 275 : 295
+  SHIP_STATS[ship].mainRange
+
+export const minMainRange = (ship: ShipClass): number =>
+  SHIP_STATS[ship].minMainRange
+
+export const secondaryRange = (ship: ShipClass): number =>
+  SHIP_STATS[ship].secRange
 
 export function firingArc(shooter: Boat, tx: number, tz: number): SalvoArc {
   const delta = Math.atan2(tz - shooter.z, tx - shooter.x) - shooter.yaw
@@ -503,16 +670,19 @@ export function shellDuration(w: World, shooter: Boat, dist: number) {
 function resolveHullCollision(b: Boat, mode: Mode) {
   const islands = activeIslands(mode)
   if (!islands.length) return
+  const stat = SHIP_STATS[b.ship]
   const cs = Math.cos(b.yaw),
     sn = Math.sin(b.yaw)
   const lim = arenaLimit(mode)
+  const probeOff = stat.halfL * 0.84
+  const hullPad = stat.halfL * 0.355
   let collided = false
-  for (const offset of [-13, 0, 13]) {
+  for (const offset of [-probeOff, 0, probeOff]) {
     const hx = b.x + cs * offset
     const hz = b.z + sn * offset
     for (const isl of islands) {
       const ev = islandEval(isl, hx, hz)
-      const pad = 5.5 / Math.min(isl.rx, isl.rz)
+      const pad = hullPad / Math.min(isl.rx, isl.rz)
       const need = ev.shoreRadius + pad
       if (ev.r < need) {
         const cx = b.x - isl.x,
@@ -529,7 +699,8 @@ function resolveHullCollision(b: Boat, mode: Mode) {
   }
   if (collided) {
     b.speed *= 0.65
-    if (b.goal && isLand(mode, b.goal[0], b.goal[1], 10)) b.goal = null
+    if (b.goal && isLand(mode, b.goal[0], b.goal[1], Math.max(6, stat.halfL * 0.65)))
+      b.goal = null
   }
 }
 
@@ -538,10 +709,12 @@ function obbOverlap(a: Boat, b: Boat): { depth: number; nx: number; nz: number }
     sa = Math.sin(a.yaw)
   const cb = Math.cos(b.yaw),
     sb = Math.sin(b.yaw)
-  const haL = 15.5,
-    haB = a.ship === 'bismarck' ? 3.4 : 3.1
-  const hbL = 15.5,
-    hbB = b.ship === 'bismarck' ? 3.4 : 3.1
+  const saStat = SHIP_STATS[a.ship],
+    sbStat = SHIP_STATS[b.ship]
+  const haL = saStat.halfL,
+    haB = saStat.halfB
+  const hbL = sbStat.halfL,
+    hbB = sbStat.halfB
   const dx = a.x - b.x,
     dz = a.z - b.z
   const axes: [number, number][] = [
@@ -580,7 +753,8 @@ function resolveShipCollisions(w: World) {
     for (let j = i + 1; j < n; j++) {
       const b = w.boats[j]
       if (b.hp <= 0) continue
-      if (Math.hypot(a.x - b.x, a.z - b.z) > 34) continue
+      const broad = SHIP_STATS[a.ship].halfL + SHIP_STATS[b.ship].halfL + 4
+      if (Math.hypot(a.x - b.x, a.z - b.z) > broad) continue
       const hit = obbOverlap(a, b)
       if (!hit) continue
 
@@ -624,11 +798,11 @@ function resolveShipCollisions(w: World) {
         const base = Math.max(8, Math.min(26, Math.round(7 + relSpeed * 1.45)))
         const dmgA = Math.max(
           4,
-          Math.round(base * multA * (a.ship === 'bismarck' ? 0.9 : 1)),
+          Math.round(base * multA * SHIP_STATS[a.ship].ramArmorMult),
         )
         const dmgB = Math.max(
           4,
-          Math.round(base * multB * (b.ship === 'bismarck' ? 0.9 : 1)),
+          Math.round(base * multB * SHIP_STATS[b.ship].ramArmorMult),
         )
         a.hp = Math.max(0, a.hp - dmgA)
         b.hp = Math.max(0, b.hp - dmgB)
@@ -670,7 +844,8 @@ function navigate(
   time: number,
 ) {
   const wp = weatherParams(weather)
-  const topSpeed = shipTopSpeed(b.ship) * wp.speedMult
+  const stat = SHIP_STATS[b.ship]
+  const topSpeed = stat.topSpeed * wp.speedMult
   const lim = arenaLimit(mode)
   let requestedSpeed = 0,
     requestedTurn = 0
@@ -691,6 +866,7 @@ function navigate(
       const limit =
         (0.235 + 0.19 * Math.min(1, b.speed / 3)) *
         (1 - 0.2 * speedRatio ** 2) *
+        stat.turnMult *
         wp.turnMult
       requestedTurn = clamp(error * 1.1, limit)
 
@@ -841,7 +1017,10 @@ function stepAi(w: World, b: Boat, dt: number) {
         vz = b.z - foe.z
       const angle = distToFoe > 1 ? Math.atan2(vz, vx) : b.yaw
       const nextAngle = angle + (b.ai === 'easy' ? 0.55 : 0.65)
-      const desiredRadius = b.ai === 'easy' ? 125 : 205
+      const desiredRadius =
+        b.ai === 'easy'
+          ? Math.min(125, mainRange(b.ship) * 0.65)
+          : Math.min(205, mainRange(b.ship) * 0.75)
       const radius =
         distToFoe < 80 ? Math.max(desiredRadius, distToFoe + 50) : desiredRadius
       b.goal = steerAround(
@@ -856,7 +1035,7 @@ function stepAi(w: World, b: Boat, dt: number) {
   const grace = b.ai === 'easy' ? 2.0 : 1.2
   const inRange =
     w.difficulty === 'easy' ||
-    (distToFoe <= mainRange(b.ship) && distToFoe >= MIN_MAIN_RANGE)
+    (distToFoe <= mainRange(b.ship) && distToFoe >= minMainRange(b.ship))
   const blocked =
     b.ai === 'normal' &&
     isShotBlockedByTerrain(
@@ -1040,13 +1219,14 @@ function launchMainShot(
   ready: number[],
 ): boolean {
   const lim = arenaLimit(w.mode)
+  const stat = SHIP_STATS[b.ship]
   const salvo = salvoFromTurrets(b.ship, ready)
   const turrets = [...ready]
   if (w.mode === 'training') {
     if (typeof target !== 'number' || !Number.isInteger(target)) return false
     const t = w.targets[target]
     if (!t?.hp) return false
-    b.reload = 3
+    b.reload = stat.mainReload
     w.shots.push({
       from: b.slot,
       team: b.team,
@@ -1081,7 +1261,12 @@ function launchMainShot(
     const tz = waveScatter
       ? clamp(target[1] + (nextRand(w) * 2 - 1) * waveScatter, lim)
       : target[1]
-    b.reload = b.ai === 'easy' ? 5.5 : b.ai === 'normal' ? 3.7 : 3
+    b.reload =
+      b.ai === 'easy'
+        ? stat.aiEasyReload
+        : b.ai === 'normal'
+          ? stat.aiNormalReload
+          : stat.mainReload
     w.shots.push({
       from: b.slot,
       team: b.team,
@@ -1136,7 +1321,12 @@ function launchMainShot(
       (nextRand(w) * 2 - 1) * spread,
     lim,
   )
-  b.reload = b.ai === 'easy' ? 5.5 : b.ai === 'normal' ? 3.7 : 3
+  b.reload =
+    b.ai === 'easy'
+      ? stat.aiEasyReload
+      : b.ai === 'normal'
+        ? stat.aiNormalReload
+        : stat.mainReload
   w.shots.push({
     from: b.slot,
     team: b.team,
@@ -1175,7 +1365,7 @@ export function command(w: World, b: Boat, kind: string, v: unknown) {
     return
   }
   if (kind === 'scout') {
-    if (!b.flight) b.flight = 16
+    if (SHIP_STATS[b.ship].hasScout && !b.flight) b.flight = 16
     return
   }
   if (kind === 'aim') {
@@ -1213,7 +1403,7 @@ export function command(w: World, b: Boat, kind: string, v: unknown) {
   if (!pt) return
   if (w.mode === 'duel' && w.difficulty === 'normal') {
     const dist = Math.hypot(pt.x - b.x, pt.z - b.z)
-    if (dist > mainRange(b.ship) || dist < MIN_MAIN_RANGE) return
+    if (dist > mainRange(b.ship) || dist < minMainRange(b.ship)) return
   }
 
   normalizeTurrets(b)
@@ -1263,12 +1453,13 @@ export function step(w: World, dt: number) {
       navigate(b, dt / steps, w.mode, w.weather, w.time)
 
     // Automatic close-range secondary batteries in duel mode.
-    if (w.mode === 'duel' && b.secReload <= 0) {
+    const stat = SHIP_STATS[b.ship]
+    if (w.mode === 'duel' && stat.secRange > 0 && b.secReload <= 0) {
       const foe = nearestEnemy(w, b)
       if (foe) {
         const dist = Math.hypot(foe.x - b.x, foe.z - b.z)
-        if (dist <= SECONDARY_RANGE) {
-          b.secReload = 2.4
+        if (dist <= stat.secRange) {
+          b.secReload = stat.secReload
           const duration = Math.min(1.8, Math.max(1.0, 1.0 + dist / 110))
           const secSpread = 3.6 * weatherParams(w.weather).spreadMult
           const tx = clamp(
@@ -1372,7 +1563,7 @@ export function step(w: World, dt: number) {
         b.cancelNote = { reason: 'lost', age: 0 }
       } else if (w.mode === 'duel' && w.difficulty === 'normal') {
         const dist = Math.hypot(qPt.x - b.x, qPt.z - b.z)
-        if (dist > mainRange(b.ship) || dist < MIN_MAIN_RANGE) {
+        if (dist > mainRange(b.ship) || dist < minMainRange(b.ship)) {
           b.queued = null
           b.cancelNote = { reason: 'range', age: 0 }
         }
@@ -1486,39 +1677,42 @@ export function step(w: World, dt: number) {
           s.damage = 0
         }
       } else {
+        const shooterStat = shooter ? SHIP_STATS[shooter.ship] : SHIP_STATS.iowa
+        const isAi = shooter?.ai !== null
         const base =
           s.caliber === 'secondary'
-            ? shooter?.ai !== null
+            ? isAi
               ? w.difficulty === 'easy'
-                ? 4
-                : 5
-              : 6
-            : shooter?.ai !== null
+                ? shooterStat.aiEasySecDmg
+                : shooterStat.aiNormalSecDmg
+              : shooterStat.secDmg
+            : isAi
               ? w.difficulty === 'easy'
-                ? 16
-                : 20
-              : 24
+                ? shooterStat.aiEasyDmg
+                : shooterStat.aiNormalDmg
+              : shooterStat.mainDmg
         const salvoMult =
           s.caliber === 'secondary'
             ? 1.0
             : s.salvo === 'broadside'
               ? 1.2
-              : s.salvo === 'aft' && shooter?.ship === 'iowa'
-                ? 0.85
+              : s.salvo === 'aft'
+                ? shooterStat.aftSalvoMult
                 : 1.0
         let result: ShotResult = 'miss'
         let zone: HitZone = 'none'
         let dmg = 0
         for (const o of w.boats) {
           if (o.team === s.team || o.hp <= 0) continue
+          const targetStat = SHIP_STATS[o.ship]
           const dx = s.tx - o.x,
             dz = s.tz - o.z
           const c = Math.cos(o.yaw),
             sn = Math.sin(o.yaw)
           const lx = dx * c + dz * sn
           const lz = -dx * sn + dz * c
-          const halfL = 15.5,
-            halfB = o.ship === 'bismarck' ? 3.4 : 3.1
+          const halfL = targetStat.halfL,
+            halfB = targetStat.halfB
           const core = Math.abs(lx) <= halfL && Math.abs(lz) <= halfB
           const edge =
             Math.abs(lx) <= halfL + 2.0 && Math.abs(lz) <= halfB + 1.3
@@ -1526,19 +1720,21 @@ export function step(w: World, dt: number) {
           const inAngle = Math.atan2(s.tz - s.z, s.tx - s.x)
           const broadside = Math.abs(Math.sin(inAngle - o.yaw))
           const beltMult =
-            o.ship === 'bismarck' && s.caliber === 'main' ? 0.92 : 1.0
+            s.caliber === 'main' ? targetStat.beltMult : 1.0
+          const citadelLim = 0.355 * halfL
+          const turretLim = 0.677 * halfL
           let zoneMult = 1.0
-          if (Math.abs(lx) <= 5.5) {
+          if (Math.abs(lx) <= citadelLim) {
             zone = 'citadel'
             zoneMult =
               s.caliber === 'main' && core && broadside >= 0.55 ? 1.35 : 1.05
-          } else if (Math.abs(lx) <= 10.5) {
+          } else if (Math.abs(lx) <= turretLim) {
             zone = 'turret'
             zoneMult = 1.0
             if (s.caliber === 'main' && core) {
               o.reload = Math.min(5.5, o.reload + 0.6)
             }
-          } else if (lx > 10.5) {
+          } else if (lx > turretLim) {
             zone = 'bow'
             zoneMult = 0.78
           } else {

@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import {
   createShip,
   aircraft,
+  HULL_PROFILES,
   SHIP_PARTS,
   type ShipModel,
   type PartId,
@@ -13,6 +14,7 @@ import {
   clamp,
   FULL_SPEED,
   HARBOR_ZONE,
+  SHIP_STATS,
   TURRET_REST_ELEV,
   type World,
   type Boat,
@@ -98,7 +100,13 @@ export function view(
         orbit.target.z - rz * 64 * r,
       )
     } else {
-      camera.position.set(-16 * r, 8.85 * r, 29 * r).add(orbit.target)
+      const lenRatio = lastPlayer
+        ? HULL_PROFILES[lastPlayer.ship].halfLength / 16
+        : 1
+      const camSc = 0.56 + 0.44 * lenRatio
+      camera.position
+        .set(-16 * r * camSc, 8.85 * r * (0.62 + 0.38 * lenRatio), 29 * r * camSc)
+        .add(orbit.target)
     }
     orbit.update()
   }
@@ -357,12 +365,20 @@ export function view(
   function applyPartCamera(ship: ShipClass, partId: PartId | null) {
     if (!inspectRoot) return
     inspectRoot.updateMatrixWorld(true)
+    const lenRatio = HULL_PROFILES[ship].halfLength / 16
+    const frameSc = 0.44 + 0.56 * lenRatio
     if (!partId) {
-      const center = tmpV.set(0, 1.65, 0).applyMatrix4(inspectRoot.matrixWorld)
+      const center = tmpV
+        .set(0, 1.05 + 0.6 * lenRatio, 0)
+        .applyMatrix4(inspectRoot.matrixWorld)
       orbit.target.copy(center)
       const r = Math.max(1, 1.62 / camera.aspect)
       camera.position
-        .set(-16 * r, 8.85 * r, 29 * r)
+        .set(
+          -16 * r * frameSc,
+          8.85 * r * (0.52 + 0.48 * lenRatio),
+          29 * r * frameSc,
+        )
         .add(orbit.target)
       orbit.update()
       return
@@ -438,14 +454,41 @@ export function view(
         continue
       }
 
-      // 5-point hull buoyancy sampling matched to CPU/GPU ocean waves.
+      // 5-point hull buoyancy sampling scaled to each ship's real length & beam.
       const cs = Math.cos(p.yaw),
         sn = Math.sin(p.yaw)
+      const prof = HULL_PROFILES[p.ship]
+      const longOff = prof.halfLength * 0.72
+      const latOff = Math.max(1.2, prof.waterlineHalfBeam * 1.5)
       const hC = seaHeight(p.x, p.z, t, weather, w.mode)
-      const hBow = seaHeight(p.x + 11 * cs, p.z + 11 * sn, t, weather, w.mode)
-      const hStern = seaHeight(p.x - 11 * cs, p.z - 11 * sn, t, weather, w.mode)
-      const hStbd = seaHeight(p.x - 3.2 * sn, p.z + 3.2 * cs, t, weather, w.mode)
-      const hPort = seaHeight(p.x + 3.2 * sn, p.z - 3.2 * cs, t, weather, w.mode)
+      const hBow = seaHeight(
+        p.x + longOff * cs,
+        p.z + longOff * sn,
+        t,
+        weather,
+        w.mode,
+      )
+      const hStern = seaHeight(
+        p.x - longOff * cs,
+        p.z - longOff * sn,
+        t,
+        weather,
+        w.mode,
+      )
+      const hStbd = seaHeight(
+        p.x - latOff * sn,
+        p.z + latOff * cs,
+        t,
+        weather,
+        w.mode,
+      )
+      const hPort = seaHeight(
+        p.x + latOff * sn,
+        p.z - latOff * cs,
+        t,
+        weather,
+        w.mode,
+      )
 
       const heave = clamp(
         (hC * 0.44 + (hBow + hStern) * 0.16 + (hStbd + hPort) * 0.12) * waveDamp,
@@ -453,12 +496,12 @@ export function view(
       )
       boatHeaves.set(p.slot, heave)
       const wavePitch = clamp(
-        Math.atan2(hBow - hStern, 22) * 0.78 * waveDamp,
-        0.145,
+        Math.atan2(hBow - hStern, longOff * 2) * 0.78 * waveDamp,
+        0.16,
       )
       const waveRoll = clamp(
-        -Math.atan2(hStbd - hPort, 6.4) * 0.56 * waveDamp,
-        0.185,
+        -Math.atan2(hStbd - hPort, latOff * 2) * 0.56 * waveDamp,
+        0.21,
       )
       const heel = -0.12 * p.yawRate * (p.speed / FULL_SPEED)
       const totalRoll = clamp(waveRoll + heel, 0.24)
@@ -503,7 +546,7 @@ export function view(
       // Update full hierarchy world matrices before effects reads rig.guns.matrixWorld.
       root.updateMatrixWorld(true)
 
-      plane.visible = p.ai === null
+      plane.visible = p.ai === null && SHIP_STATS[p.ship].hasScout
       if (plane.visible) {
         if (!p.flight) {
           plane.position
@@ -668,8 +711,13 @@ export function view(
 
     goal.visible = !inspect && !!b.goal && b.hp > 0
     if (b.goal) {
-      const gy = Math.max(0.48, ringSeaMax(b.goal[0], b.goal[1], 3.8, 4) + 0.52)
+      const goalSc = 0.72 + 0.28 * (HULL_PROFILES[b.ship].halfLength / 16)
+      const gy = Math.max(
+        0.48,
+        ringSeaMax(b.goal[0], b.goal[1], 3.8 * goalSc, 4) + 0.52,
+      )
       goal.position.set(b.goal[0], gy, b.goal[1])
+      goal.scale.setScalar(goalSc)
     }
     if (w.mode === 'training') {
       aim.visible = !inspect && !!mark?.hp
@@ -681,9 +729,13 @@ export function view(
     } else {
       aim.visible = !inspect && !!foe && foe.hp > 0
       if (foe) {
-        const ay = Math.max(0.52, ringSeaMax(foe.x, foe.z, 17.0, 8) + 0.58)
+        const foeSc = Math.max(2.15, (HULL_PROFILES[foe.ship].halfLength / 16) * 4.4)
+        const ay = Math.max(
+          0.52,
+          ringSeaMax(foe.x, foe.z, foeSc * 3.8, 8) + 0.58,
+        )
         aim.position.set(foe.x, ay, foe.z)
-        aim.scale.setScalar(4.4 + 0.18 * Math.sin(t * 3))
+        aim.scale.setScalar(foeSc + 0.14 * Math.sin(t * 3))
       }
     }
 

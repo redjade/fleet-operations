@@ -18,8 +18,6 @@ import {
   FULL_SPEED,
   HARBOR_ANCHOR,
   HARBOR_ZONE,
-  MIN_MAIN_RANGE,
-  SECONDARY_RANGE,
   arenaLimit,
   clamp,
   firingArc,
@@ -27,6 +25,8 @@ import {
   islandContour,
   islandEval,
   mainRange,
+  minMainRange,
+  secondaryRange,
   shellDuration,
   weatherParams,
   type Boat,
@@ -35,6 +35,7 @@ import {
   type Weather,
   type World,
 } from './sim'
+import { HULL_PROFILES } from './ship'
 import './chart.css'
 
 const SHIP_META: Record<
@@ -43,6 +44,8 @@ const SHIP_META: Record<
 > = {
   iowa: { name: '아이오와', code: 'BB-61', speedKn: 33 },
   bismarck: { name: '비스마르크', code: '1941', speedKn: 30 },
+  tiger: { name: 'HMS 타이거', code: 'C20', speedKn: 31.5 },
+  asashio: { name: '아사시오', code: '1937', speedKn: 35 },
 }
 
 const WEATHER_LABELS: Record<Weather, string> = {
@@ -450,27 +453,35 @@ function ShipSilhouette({
   stroke: string
   isSelf?: boolean
 }) {
-  const halfBeam = ship === 'bismarck' ? 4.3 : 3.8
+  const prof = HULL_PROFILES[ship]
+  const lenSc = 0.56 + 0.44 * (prof.halfLength / 16)
+  const halfBeam = Math.max(2.3, (prof.waterlineHalfBeam / 1.8) * 3.8)
+  const bow = 12.8 * lenSc
+  const foreCtrl = 9.2 * lenSc
+  const midFore = 4.5 * lenSc
+  const midAft = -2.5 * lenSc
+  const sternCorner = -10.5 * lenSc
+  const sternTip = -11.8 * lenSc
   return (
     <g>
       <path
-        d={`M 12.8 0 C 9.2 ${-halfBeam * 0.82}, 4.5 ${-halfBeam}, -2.5 ${-halfBeam} L -10.5 ${-halfBeam * 0.72} L -11.8 0 L -10.5 ${halfBeam * 0.72} L -2.5 ${halfBeam} C 4.5 ${halfBeam}, 9.2 ${halfBeam * 0.82}, 12.8 0 Z`}
+        d={`M ${bow.toFixed(1)} 0 C ${foreCtrl.toFixed(1)} ${(-halfBeam * 0.82).toFixed(2)}, ${midFore.toFixed(1)} ${(-halfBeam).toFixed(2)}, ${midAft.toFixed(1)} ${(-halfBeam).toFixed(2)} L ${sternCorner.toFixed(1)} ${(-halfBeam * 0.72).toFixed(2)} L ${sternTip.toFixed(1)} 0 L ${sternCorner.toFixed(1)} ${(halfBeam * 0.72).toFixed(2)} L ${midAft.toFixed(1)} ${halfBeam.toFixed(2)} C ${midFore.toFixed(1)} ${halfBeam.toFixed(2)}, ${foreCtrl.toFixed(1)} ${(halfBeam * 0.82).toFixed(2)}, ${bow.toFixed(1)} 0 Z`}
         fill={fill}
         stroke={stroke}
         strokeWidth={isSelf ? 1.4 : 1.15}
         strokeLinejoin="round"
       />
       <rect
-        x={-4.6}
-        y={-1.5}
-        width={6.8}
-        height={3.0}
+        x={-4.6 * lenSc}
+        y={-1.5 * Math.min(1, halfBeam / 3.4)}
+        width={6.8 * lenSc}
+        height={3.0 * Math.min(1, halfBeam / 3.4)}
         rx={0.9}
         fill={stroke}
         opacity={0.85}
       />
-      <circle cx={6.2} cy={0} r={1.25} fill={stroke} />
-      <circle cx={-7.2} cy={0} r={1.15} fill={stroke} />
+      <circle cx={6.2 * lenSc} cy={0} r={Math.max(0.9, 1.25 * lenSc)} fill={stroke} />
+      <circle cx={-7.2 * lenSc} cy={0} r={Math.max(0.85, 1.15 * lenSc)} fill={stroke} />
     </g>
   )
 }
@@ -890,6 +901,8 @@ export default function Chart({
       ? Math.max(0.5, (driftMag / FULL_SPEED) * myMeta.speedKn).toFixed(1)
       : '0.0'
   const myMainRange = mainRange(b.ship)
+  const myMinRange = minMainRange(b.ship)
+  const mySecRange = secondaryRange(b.ship)
 
   const boats = w.boats ?? []
   const shots = w.shots ?? []
@@ -917,7 +930,7 @@ export default function Chart({
     : 0
 
   const outOfRange = isNormal && !!lockedEnemy && aimDist > myMainRange
-  const tooClose = isNormal && !!lockedEnemy && aimDist < MIN_MAIN_RANGE
+  const tooClose = isNormal && !!lockedEnemy && aimDist < myMinRange
   const terrainBlocked =
     isDuel &&
     !!lockedEnemy &&
@@ -2340,20 +2353,22 @@ export default function Chart({
                       >
                         주포 {(myMainRange * 0.1).toFixed(1)}km
                       </text>
+                      {mySecRange > 0 && (
+                        <circle
+                          cx={b.x}
+                          cy={b.z}
+                          r={mySecRange}
+                          fill="none"
+                          stroke="#2a7d96"
+                          strokeWidth="1"
+                          strokeDasharray="5 4"
+                          opacity="0.58"
+                        />
+                      )}
                       <circle
                         cx={b.x}
                         cy={b.z}
-                        r={SECONDARY_RANGE}
-                        fill="none"
-                        stroke="#2a7d96"
-                        strokeWidth="1"
-                        strokeDasharray="5 4"
-                        opacity="0.58"
-                      />
-                      <circle
-                        cx={b.x}
-                        cy={b.z}
-                        r={MIN_MAIN_RANGE}
+                        r={myMinRange}
                         fill="#b83227"
                         fillOpacity={isNormal ? 0.06 : 0.02}
                         stroke="#b83227"
@@ -3109,7 +3124,7 @@ export default function Chart({
                 <span className="navchart-legend-swatch" aria-hidden="true">
                   <svg width="24" height="14" viewBox="-14 -7 28 14">
                     <ShipSilhouette
-                      ship="iowa"
+                      ship={b.ship}
                       fill="#fdfaf2"
                       stroke="#124a80"
                       isSelf
@@ -3122,7 +3137,7 @@ export default function Chart({
                 <span className="navchart-legend-swatch" aria-hidden="true">
                   <svg width="24" height="14" viewBox="-14 -7 28 14">
                     <ShipSilhouette
-                      ship="iowa"
+                      ship={b.ship}
                       fill="#3296ba"
                       stroke="#0f4961"
                     />
@@ -3135,7 +3150,7 @@ export default function Chart({
                   <span className="navchart-legend-swatch" aria-hidden="true">
                     <svg width="24" height="14" viewBox="-14 -7 28 14">
                       <ShipSilhouette
-                        ship="bismarck"
+                        ship={lockedEnemy?.ship ?? 'bismarck'}
                         fill="#d84b3e"
                         stroke="#6d1711"
                       />

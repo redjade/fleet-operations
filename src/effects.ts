@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { FULL_SPEED, shellArcHeight, type Boat, type World } from './sim'
-import type { TurretRig } from './ship'
+import { HULL_PROFILES, type TurretRig } from './ship'
 import { seaHeight, seaState, type Weather } from './sea'
 
 // Billboards expand in view space, with depth testing against the ship and water.
@@ -218,10 +218,15 @@ export function effects(scene: T.Scene) {
           const sideX = -Math.sin(heading),
             sideZ = Math.cos(heading)
           const side = sideX * toX + sideZ * toZ >= 0 ? 1 : -1
+          const sideOff = boat
+            ? Math.max(0.75, HULL_PROFILES[boat.ship].waterlineHalfBeam * 0.92)
+            : 1.65
+          const secY =
+            boat && HULL_PROFILES[boat.ship].halfLength < 12 ? 1.68 : 2.15
           const muzzle = vec().set(
-            s.x + sideX * side * 1.65,
-            2.15 + seaHeight(s.x, s.z, w.time, weather, w.mode) * 0.4,
-            s.z + sideZ * side * 1.65,
+            s.x + sideX * side * sideOff,
+            secY + seaHeight(s.x, s.z, w.time, weather, w.mode) * 0.4,
+            s.z + sideZ * side * sideOff,
           )
           origins.push({
             index: 0,
@@ -366,8 +371,16 @@ export function effects(scene: T.Scene) {
         }
       }
 
+      const shooterBoat = w.boats.find((o) => o.slot === s.from)
+      const blastScale = isSec
+        ? 0.48
+        : shooterBoat?.ship === 'asashio'
+          ? 0.64
+          : shooterBoat?.ship === 'tiger'
+            ? 0.78
+            : 1.0
       for (const origin of shot.origins) {
-        emitTurretBlast(origin, isSec ? 0.48 : 1.0, origin.index * 73)
+        emitTurretBlast(origin, blastScale, origin.index * 73)
       }
 
       const m = shot.shellOrigin
@@ -522,11 +535,17 @@ export function effects(scene: T.Scene) {
       const speed = b.speed / FULL_SPEED
       const sn = Math.sin(b.yaw),
         cs = Math.cos(b.yaw)
-      const bowX = b.x + cs * 14.5
-      const bowZ = b.z + sn * 14.5
+      const prof = HULL_PROFILES[b.ship]
+      const halfL = prof.halfLength
+      const beam = prof.waterlineHalfBeam
+      const scL = halfL / 16
+      const scB = beam / 1.8
+      const scP = 0.52 + 0.48 * scL
+      const bowOff = halfL - 1.5 * scL
+      const bowX = b.x + cs * bowOff
+      const bowZ = b.z + sn * bowOff
       const bowSea = seaState(bowX, bowZ, w.time, weather, w.mode)
       const baseSeaY = bowSea.y * (reduceFx ? 0.25 : 0.85)
-      const beamExtra = b.ship === 'bismarck' ? 0.24 : 0
 
       if (speed > 0.06) {
         for (const side of [-1, 1]) {
@@ -534,23 +553,29 @@ export function effects(scene: T.Scene) {
             const k = i + 167 * side + b.slot * 53,
               u = fract(w.time * (0.78 + random(k) * 0.55) + random(k + 7))
             const arc = Math.sin(u * Math.PI)
-            const launch = 15.53 - random(k + 8) * 4.5
-            const x = launch - u * (2.0 + speed * 4.8)
+            const launch = halfL - 0.47 * scL - random(k + 8) * (4.5 * scL)
+            const x = launch - u * (2.0 + speed * 4.8) * scL
+            const hullZ =
+              Math.min(beam * 0.9, (halfL - launch) * 0.24 * (scB / scL)) +
+              0.22 * scB
             const z =
               side *
-              ((16 - launch) * 0.24 +
-                beamExtra +
-                0.22 +
-                u * (1.6 + speed * (1.2 + random(k + 29) * 2.0)))
-            const y = baseSeaY + 0.1 + arc * speed * (0.42 + random(k + 27) * 1.15)
+              (hullZ +
+                u *
+                  (1.6 + speed * (1.2 + random(k + 29) * 2.0)) *
+                  (0.45 + 0.55 * scB))
+            const y =
+              baseSeaY +
+              0.09 * scP +
+              arc * speed * (0.42 + random(k + 27) * 1.15) * scP
             const mist = i < Math.round(countPerSide * 0.26)
             cloud.add(
               b.x + cs * x - sn * z,
               y,
               b.z + sn * x + cs * z,
-              mist
+              (mist
                 ? 0.28 + u * 0.58 + random(k + 13) * 0.16
-                : 0.02 + random(k + 3) * 0.058,
+                : 0.02 + random(k + 3) * 0.058) * scP,
               speed * arc * (mist ? 0.5 : 0.88),
               mist ? 1 : 3,
               k + u,
@@ -578,23 +603,28 @@ export function effects(scene: T.Scene) {
             const k = i * 31 + b.slot * 71 + 409
             const u = fract(w.time * (0.95 + random(k) * 0.65) + random(k + 4))
             const arc = Math.sin(u * Math.PI)
-            const x = 15.2 - random(k + 7) * 5.2 - u * (2.6 + speed * 4.5)
+            const x =
+              halfL -
+              0.8 * scL -
+              random(k + 7) * (5.2 * scL) -
+              u * (2.6 + speed * 4.5) * scL
             const z =
               side *
-              (0.55 +
-                beamExtra +
-                random(k + 11) * 1.1 +
-                u * (3.2 + random(k + 13) * 3.6))
+              ((0.55 + random(k + 11) * 1.1) * scB +
+                u * (3.2 + random(k + 13) * 3.6) * (0.5 + 0.5 * scB))
             const lift =
-              arc * (2.2 + random(k + 17) * (isTy ? 4.6 : 2.6)) * (0.55 + 0.45 * slam)
+              arc *
+              (2.2 + random(k + 17) * (isTy ? 4.6 : 2.6)) *
+              (0.55 + 0.45 * slam) *
+              (0.62 + 0.38 * scL)
             const mist = i < burstCount * 0.65
             cloud.add(
               b.x + cs * x - sn * z + WIND_X * u * (isTy ? 4.5 : 2.0),
-              baseSeaY + 0.35 + lift,
+              baseSeaY + 0.3 * scP + lift,
               b.z + sn * x + cs * z + WIND_Z * u * (isTy ? 4.5 : 2.0),
-              mist
+              (mist
                 ? (0.65 + u * 1.35 + random(k + 19) * 0.45) * (0.75 + 0.4 * slam)
-                : 0.08 + random(k + 23) * 0.14,
+                : 0.08 + random(k + 23) * 0.14) * scP,
               slam * arc * (mist ? 0.64 : 0.85),
               mist ? 1 : 3,
               k + u * 1.4,

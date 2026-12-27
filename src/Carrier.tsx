@@ -1,9 +1,10 @@
-// Standalone 3D Taiho Carrier Sortie Training Scenario — MIT License
+// Standalone 3D Fleet Carrier Sortie & Steering Training Scenario (Taiho & USS Wasp CV-18) — MIT License
 import { useEffect, useRef, useState } from 'react'
 import * as T from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import {
   Anchor,
+  ArrowUp,
   Award,
   CloudFog,
   CloudLightning,
@@ -18,17 +19,35 @@ import {
   Pause,
   Plane,
   Play,
+  RotateCcw,
+  RotateCw,
   Ship,
   Target,
   Volume2,
   VolumeX,
+  Wind,
   Wrench,
   X,
 } from 'lucide-react'
-import { sea } from './sea'
+import { sea, seaHeight } from './sea'
 import { createShip } from './ship'
-import { spawn, type Boat, type Weather } from './sim'
-import { createTaiho, createWarplane } from './taiho'
+import {
+  spawn,
+  weatherParams,
+  type Boat,
+  type ShipClass,
+  type Weather,
+} from './sim'
+import {
+  CARRIER_DECKS,
+  CARRIER_SPECS,
+  createCarrier,
+  createWarplane,
+  type CarrierDeckConfig,
+  type CarrierId,
+  type CarrierModel,
+  type WarplaneFaction,
+} from './taiho'
 import './carrier.css'
 
 type PlaneKind = 'torpedo' | 'dive'
@@ -44,6 +63,8 @@ type Phase =
   | 'maintenance'
 
 type AttackGrade = 'perfect' | 'good' | 'near' | 'assist'
+type RudderCmd = -1 | 0 | 1
+type ThrottleStep = 0 | 1 | 2 | 3
 
 type SortieResult = {
   grade: AttackGrade
@@ -55,6 +76,7 @@ type SortieResult = {
 }
 
 type HudSnapshot = {
+  carrierId: CarrierId
   phase: Phase
   kind: PlaneKind
   weather: Weather
@@ -79,6 +101,15 @@ type HudSnapshot = {
   lastResult: SortieResult | null
   noticeText: string
   noticeTone: 'perfect' | 'good' | 'warn'
+  // Live carrier navigation & steering readouts
+  speedKnots: number
+  headingDeg: number
+  rudder: RudderCmd
+  throttleStep: ThrottleStep
+  hasGoal: boolean
+  headwindAssist: boolean
+  headwindFavorable: boolean
+  windRelDeg: number
 }
 
 type WeatherRule = {
@@ -150,18 +181,24 @@ const WEATHER_RULES: Record<Weather, WeatherRule> = {
   },
 }
 
-const DECK_Y = 2.3
-const HANGAR_Y = 1.25
-const LIFT_X = -6.0
-const HANGAR_WAIT_X = -2.75
-const TAKEOFF_START_X = -3.15
-const BOW_LIFTOFF_X = 15.65
-const LAND_TOUCH_X = -12.6
-const PARK_0_X = 8.1
-const PARK_0_Z = -0.34
-const PARK_1_X = 2.15
-const TARGET_ORBIT_CX = 90
-const TARGET_ORBIT_CZ = -26
+// Navigation, wind & ocean constants
+// Wind drift in sim.ts pushes vessels toward (-0.78, +0.34), so wind travels along (-0.917, +0.400).
+// Heading INTO the wind ("맞바람") points opposite: (+0.917, -0.400).
+const WIND_FLOW_YAW = Math.atan2(0.34, -0.78)
+const HEADWIND_YAW = Math.atan2(-0.34, 0.78)
+const THROTTLE_SPEEDS: readonly [number, number, number, number] = [
+  0, 2.6, 5.0, 7.2,
+]
+const THROTTLE_LABELS: readonly [string, string, string, string] = [
+  '정지',
+  '저속',
+  '순항',
+  '전속',
+]
+const ARENA_BOUND = 175
+const MIN_SHIP_SEPARATION = 34
+const TARGET_ORBIT_DEFAULT_X = 90
+const TARGET_ORBIT_DEFAULT_Z = -26
 const TARGET_ORBIT_R = 16
 const TARGET_MAX_HP = 100
 
@@ -207,6 +244,21 @@ const easeOutCubic = (t: number) => 1 - Math.pow(1 - clamp(t, 0, 1), 3)
 const easeInQuad = (t: number) => {
   const u = clamp(t, 0, 1)
   return u * u
+}
+const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+const yawToHeadingDeg = (yaw: number) =>
+  (((Math.round((yaw * 180) / Math.PI) % 360) + 360) % 360)
+
+function carrierFaction(id: CarrierId): WarplaneFaction {
+  return id === 'wasp' ? 'usn' : 'ijn'
+}
+
+function rivalShipForCarrier(id: CarrierId): ShipClass {
+  return id === 'wasp' ? 'bismarck' : 'iowa'
+}
+
+function rivalShipLabel(id: CarrierId): string {
+  return id === 'wasp' ? '표적 전함 (비스마르크)' : '표적 전함 (아이오와)'
 }
 
 type CarrierAudio = {
@@ -453,6 +505,12 @@ type PlaneActor = {
   // Snapshot vectors for smooth handoff between phases
   snapPos: T.Vector3
   snapDir: T.Vector3
+  // Live bow liftoff frame so moving/turning carriers launch planes cleanly
+  liftedOff: boolean
+  liftoffPos: T.Vector3
+  liftoffFwd: T.Vector3
+  liftoffSide: T.Vector3
+  liftoffCarrierSpeed: number
 }
 
 type Particle = {
@@ -612,6 +670,16 @@ function isSharedNavalMaterial(
   )
 }
 
+function collectSharedMaterials(root: T.Object3D, into: Set<T.Material>) {
+  root.traverse((obj) => {
+    const mesh = obj as T.Mesh
+    const mat = mesh.material
+    if (!mat) return
+    const mats = Array.isArray(mat) ? mat : [mat]
+    for (const m of mats) into.add(m)
+  })
+}
+
 function disposeObject3D(root: T.Object3D, sharedMaterials?: Set<T.Material>) {
   const geometries = new Set<T.BufferGeometry>()
   const materials = new Set<T.Material>()
@@ -674,7 +742,9 @@ export default function Carrier({
 
   const [hud, setHud] = useState<HudSnapshot>(() => {
     const wr = WEATHER_RULES[weather]
+    const deck = CARRIER_DECKS.taiho
     return {
+      carrierId: 'taiho',
       phase: 'ready',
       kind: 'torpedo',
       weather,
@@ -683,9 +753,9 @@ export default function Carrier({
       paused: false,
       speedMult: 1,
       muted: initialMuted,
-      liftY: HANGAR_Y,
+      liftY: deck.hangarY,
       liftMoving: false,
-      planeStates: ['격납고 대기 (승강기)', '격납고 대기'],
+      planeStates: ['격납고 대기 (중앙 승강기)', '격납고 대기'],
       targetHp: TARGET_MAX_HP,
       targetMaxHp: TARGET_MAX_HP,
       sortieCount: 0,
@@ -699,11 +769,20 @@ export default function Carrier({
       lastResult: null,
       noticeText: '',
       noticeTone: 'good',
+      speedKnots: Math.round(THROTTLE_SPEEDS[1] * 4.58),
+      headingDeg: 0,
+      rudder: 0,
+      throttleStep: 1,
+      hasGoal: false,
+      headwindAssist: false,
+      headwindFavorable: Math.cos(0 - HEADWIND_YAW) > 0.88,
+      windRelDeg: Math.round((WIND_FLOW_YAW * 180) / Math.PI),
     }
   })
 
   // Mutable command bridge between React controls and Three.js animation loop.
   const ctrlRef = useRef<{
+    setCarrier: (id: CarrierId) => void
     setKind: (k: PlaneKind) => void
     startSortie: () => void
     triggerAttack: () => void
@@ -714,6 +793,10 @@ export default function Carrier({
     toggleMute: () => void
     cycleWeather: () => void
     syncWeather: (w: Weather) => void
+    setRudder: (r: RudderCmd) => void
+    setThrottle: (s: ThrottleStep) => void
+    turnIntoWind: () => void
+    clearGoal: () => void
   } | null>(null)
 
   useEffect(() => {
@@ -741,66 +824,96 @@ export default function Carrier({
     orbit.enableZoom = true
     orbit.enableRotate = true
     orbit.minDistance = 4.5
-    orbit.maxDistance = 240
+    orbit.maxDistance = 260
     orbit.maxPolarAngle = 1.52
 
     const glare = new T.Vector4(0, 0, 0, 0)
     const impact = new T.Vector4(0, 0, 0, 0)
     const updateSea = sea(scene, renderer, { glare, impact })
 
-    // Build Taiho carrier via contract.
-    const taiho = createTaiho()
-    taiho.root.traverse((c) => c.layers.enable(1))
-    taiho.lift.position.set(LIFT_X, HANGAR_Y, 0)
-    scene.add(taiho.root)
+    // Shared material registry protecting ship.ts & naval-carrier-* cached materials.
+    const sharedMaterials = new Set<T.Material>()
 
-    // Warm interior hangar light + subtle deck elevator edge beacons.
+    // Reusable beacon geometry/materials & hangar interior light (re-parented cleanly on carrier swap).
     const hangarLight = new T.PointLight(0xffdfb0, 0, 14, 1.4)
-    hangarLight.position.set(-4.6, 2.05, 0)
-    taiho.root.add(hangarLight)
-
-    const deckBeaconGroup = new T.Group()
     const beaconMat = new T.MeshBasicMaterial({ color: 0x5ff2be, fog: false })
-    const beaconGeo = new T.SphereGeometry(0.08, 8, 6)
-    const beaconCoords: [number, number, number][] = [
-      [LIFT_X - 1.25, DECK_Y + 0.06, -1.14],
-      [LIFT_X + 1.25, DECK_Y + 0.06, -1.14],
-      [LIFT_X - 1.25, DECK_Y + 0.06, 1.14],
-      [LIFT_X + 1.25, DECK_Y + 0.06, 1.14],
-    ]
-    for (const [bx, by, bz] of beaconCoords) {
-      const m = new T.Mesh(beaconGeo, beaconMat)
-      m.position.set(bx, by, bz)
-      deckBeaconGroup.add(m)
-    }
-    // Stern landing guide lights along port/starboard aft edge (outside z=0 runway).
     const sternLightMat = new T.MeshBasicMaterial({
       color: 0xffd166,
       fog: false,
     })
-    for (const sz of [-1.72, 1.72]) {
-      for (const sx of [-15.2, -13.4, -11.6]) {
-        const m = new T.Mesh(beaconGeo, sternLightMat)
-        m.position.set(sx, DECK_Y + 0.05, sz)
-        deckBeaconGroup.add(m)
+    const beaconGeo = new T.SphereGeometry(0.08, 8, 6)
+    const deckBeaconGroup = new T.Group()
+    const liftBeaconGroup = new T.Group()
+    sharedMaterials.add(beaconMat)
+    sharedMaterials.add(sternLightMat)
+
+    function populateBeacons(model: CarrierModel, deck: CarrierDeckConfig) {
+      // Clear previous beacon meshes without disposing shared beaconGeo/beaconMat/sternLightMat.
+      deckBeaconGroup.clear()
+      liftBeaconGroup.clear()
+      if (deck.elevatorMode === 'deck-edge') {
+        // Port sill edge warning beacons + outboard lift-mounted beacons that ride up/down with the platform.
+        for (const bx of [deck.liftX - 1.15, deck.liftX + 1.15]) {
+          const sill = new T.Mesh(beaconGeo, beaconMat)
+          sill.position.set(bx, deck.deckY + 0.05, -deck.halfB + 0.04)
+          deckBeaconGroup.add(sill)
+        }
+        for (const lx of [-1.12, 1.12]) {
+          const liftLamp = new T.Mesh(beaconGeo, beaconMat)
+          liftLamp.position.set(lx, 0.05, -0.84)
+          liftBeaconGroup.add(liftLamp)
+        }
+      } else {
+        const coords: [number, number, number][] = [
+          [deck.liftX - 1.25, deck.deckY + 0.06, deck.liftZ - 1.14],
+          [deck.liftX + 1.25, deck.deckY + 0.06, deck.liftZ - 1.14],
+          [deck.liftX - 1.25, deck.deckY + 0.06, deck.liftZ + 1.14],
+          [deck.liftX + 1.25, deck.deckY + 0.06, deck.liftZ + 1.14],
+        ]
+        for (const [bx, by, bz] of coords) {
+          const m = new T.Mesh(beaconGeo, beaconMat)
+          m.position.set(bx, by, bz)
+          deckBeaconGroup.add(m)
+        }
       }
+      // Stern landing guide lights along port/starboard aft edge.
+      const guideZ = deck.halfB - 0.16
+      for (const sz of [-guideZ, guideZ]) {
+        for (const off of [0.8, 2.6, 4.4]) {
+          const m = new T.Mesh(beaconGeo, sternLightMat)
+          m.position.set(-deck.halfL + off, deck.deckY + 0.05, sz)
+          deckBeaconGroup.add(m)
+        }
+      }
+      hangarLight.position.set(
+        deck.elevatorMode === 'deck-edge'
+          ? deck.hangarWaitX
+          : deck.hangarWaitX - 1.85,
+        2.05,
+        0,
+      )
+      model.root.add(hangarLight)
+      model.root.add(deckBeaconGroup)
+      model.lift.add(liftBeaconGroup)
     }
-    taiho.root.add(deckBeaconGroup)
 
-    // Build target ship (Bismarck) via existing createShip().
-    const targetShip = createShip('bismarck')
+    // Active carrier & rival battleship
+    let activeCarrierId: CarrierId = 'taiho'
+    let activeDeck: CarrierDeckConfig = CARRIER_DECKS[activeCarrierId]
+    let carrier: CarrierModel = createCarrier(activeCarrierId)
+    carrier.root.traverse((c) => c.layers.enable(1))
+    carrier.lift.position.set(
+      activeDeck.liftX,
+      activeDeck.hangarY,
+      activeDeck.liftZ,
+    )
+    populateBeacons(carrier, activeDeck)
+    scene.add(carrier.root)
+
+    let targetShip = createShip(rivalShipForCarrier(activeCarrierId))
     targetShip.root.traverse((c) => c.layers.enable(1))
+    collectSharedMaterials(targetShip.root, sharedMaterials)
     scene.add(targetShip.root)
-
-    // Preserve shared cached materials (e.g. navalFinish) during unmount disposal.
-    const sharedMaterials = new Set<T.Material>()
-    targetShip.root.traverse((obj) => {
-      const mesh = obj as T.Mesh
-      const mat = mesh.material
-      if (!mat) return
-      const mats = Array.isArray(mat) ? mat : [mat]
-      for (const m of mats) sharedMaterials.add(m)
-    })
 
     // Target highlight ring on water (visible during transit/attack/strike).
     const targetRingMat = new T.MeshBasicMaterial({
@@ -816,25 +929,75 @@ export default function Carrier({
       targetRingMat,
     )
     targetRing.rotation.x = -Math.PI / 2
-    targetRing.position.y = 0.42
+    targetRing.position.y = 0.45
     targetRing.visible = false
     scene.add(targetRing)
 
-    // Boat structs for sea() shader wakes & bow waves.
+    // Green destination marker ring + dashed course line for ocean tap-to-sail!
+    const goalGroup = new T.Group()
+    const goalRingMat = new T.MeshBasicMaterial({
+      color: 0x5ef2c2,
+      transparent: true,
+      opacity: 0.86,
+      side: T.DoubleSide,
+      depthWrite: false,
+      fog: false,
+    })
+    const goalRingOuter = new T.Mesh(
+      new T.RingGeometry(2.5, 3.25, 44),
+      goalRingMat,
+    )
+    goalRingOuter.rotation.x = -Math.PI / 2
+    const goalRingInner = new T.Mesh(
+      new T.RingGeometry(0.85, 1.35, 32),
+      goalRingMat,
+    )
+    goalRingInner.rotation.x = -Math.PI / 2
+    goalGroup.add(goalRingOuter, goalRingInner)
+    goalGroup.visible = false
+    scene.add(goalGroup)
+
+    const COURSE_SEGMENTS = 24
+    const coursePositions = new Float32Array((COURSE_SEGMENTS + 1) * 3)
+    const courseGeo = new T.BufferGeometry()
+    courseGeo.setAttribute(
+      'position',
+      new T.BufferAttribute(coursePositions, 3),
+    )
+    const courseMat = new T.LineDashedMaterial({
+      color: 0x5ef2c2,
+      dashSize: 2.6,
+      gapSize: 1.5,
+      transparent: true,
+      opacity: 0.74,
+      depthWrite: false,
+      fog: false,
+    })
+    const courseLine = new T.Line(courseGeo, courseMat)
+    courseLine.frustumCulled = false
+    courseLine.visible = false
+    scene.add(courseLine)
+
+    // Boat structs for navigation & sea() shader wakes/bow waves.
     const carrierBoat: Boat = spawn(0, { x: 0, z: 0, yaw: 0, ship: 'iowa' })
-    carrierBoat.speed = 3.2
+    carrierBoat.speed = THROTTLE_SPEEDS[1]
+    carrierBoat.yawRate = 0
+    carrierBoat.goal = null
+
+    let targetOrbitCenterX = TARGET_ORBIT_DEFAULT_X
+    let targetOrbitCenterZ = TARGET_ORBIT_DEFAULT_Z
     const targetBoat: Boat = spawn(1, {
-      x: TARGET_ORBIT_CX + TARGET_ORBIT_R,
-      z: TARGET_ORBIT_CZ,
+      x: targetOrbitCenterX + TARGET_ORBIT_R,
+      z: targetOrbitCenterZ,
       yaw: Math.PI * 0.5,
-      ship: 'bismarck',
+      ship: rivalShipForCarrier(activeCarrierId),
       team: 1,
       hp: TARGET_MAX_HP,
       maxHp: TARGET_MAX_HP,
     })
     targetBoat.speed = 2.6
 
-    // Pooled billboard particle system (fire, smoke, water plumes, torpedo wakes, flak, rain).
+    // Pooled billboard particle system (fire, smoke, water plumes, torpedo wakes, flak, vapor).
     const spriteTex = makeSoftSpriteTexture()
     const PARTICLE_CAP = 320
     const particles: Particle[] = []
@@ -967,7 +1130,7 @@ export default function Carrier({
     const blastLight = new T.PointLight(0xff9b3d, 0, 48, 1.4)
     scene.add(blastLight)
 
-    // Create 2 warplanes from contract.
+    // Create 2 warplanes from contract matching active carrier faction & deck config.
     const planes: PlaneActor[] = []
     function createPlanesForKind(kind: PlaneKind) {
       for (const p of planes) {
@@ -975,8 +1138,11 @@ export default function Carrier({
         disposeObject3D(p.rig.root, sharedMaterials)
       }
       planes.length = 0
+      const faction = carrierFaction(activeCarrierId)
+      const deck = activeDeck
+      const isDeckEdge = deck.elevatorMode === 'deck-edge'
       for (const id of [0, 1] as const) {
-        const rig = createWarplane(kind)
+        const rig = createWarplane(kind, faction)
         rig.root.traverse((c) => c.layers.enable(1))
         rig.fold(1)
         rig.gear(true)
@@ -1003,16 +1169,32 @@ export default function Carrier({
           propDisc,
           payload: rig.root.getObjectByName('payload'),
           propMat,
-          pos: new T.Vector3(id === 0 ? LIFT_X : HANGAR_WAIT_X, HANGAR_Y, 0),
+          pos: new T.Vector3(
+            id === 0 ? deck.liftX : deck.hangarWaitX,
+            deck.hangarY,
+            id === 0 ? deck.liftZ : deck.hangarWaitZ,
+          ),
           dir: new T.Vector3(1, 0, 0),
           bank: 0,
           propAngle: 0,
           propRpm: 0,
           foldAmt: 1,
           gearDown: true,
-          status: id === 0 ? '격납고 대기 (승강기)' : '격납고 대기',
+          status:
+            id === 0
+              ? isDeckEdge
+                ? '격납고 대기 (선측 승강기)'
+                : '격납고 대기 (중앙 승강기)'
+              : isDeckEdge
+                ? '개방 격납고 대기'
+                : '격납고 대기',
           snapPos: new T.Vector3(),
           snapDir: new T.Vector3(1, 0, 0),
+          liftedOff: false,
+          liftoffPos: new T.Vector3(),
+          liftoffFwd: new T.Vector3(1, 0, 0),
+          liftoffSide: new T.Vector3(0, 0, 1),
+          liftoffCarrierSpeed: 0,
         })
       }
     }
@@ -1050,8 +1232,8 @@ export default function Carrier({
     let userOrbited = false
     let launchCutawayAutoDone = true
     let camTransition = 0
-    let liftY = HANGAR_Y
-    let prevLiftY = HANGAR_Y
+    let liftY = activeDeck.hangarY
+    let prevLiftY = activeDeck.hangarY
     let liftMoving = false
     let targetAngle = 0.2
     let targetHp = TARGET_MAX_HP
@@ -1059,7 +1241,15 @@ export default function Carrier({
     let totalScore = 0
     let maintProgress = 0
 
-    // Attack timing state
+    // Carrier steering & navigation state
+    let throttleStep: ThrottleStep = 1
+    let rudder: RudderCmd = 0
+    let keyRudder: RudderCmd = 0
+    let headwindAssist = false
+    let prevCarrierX = carrierBoat.x
+    let prevCarrierZ = carrierBoat.z
+
+    // Attack timing & return approach state
     const ATTACK_WINDOW = 4.6
     let attackPhaseAcc = 0
     let attackCursor = -0.6
@@ -1077,6 +1267,8 @@ export default function Carrier({
     let strikeResolvedCount = 0
     let liftSoundCooldown = 0
     let touchdownFired: [boolean, boolean] = [false, false]
+    const transitOrigin = new T.Vector3(0, 0, 0)
+    let returnTurnSide = 1
 
     // Camera animation targets
     const desiredCamPos = new T.Vector3(21, 9.5, 22)
@@ -1094,9 +1286,18 @@ export default function Carrier({
     const tmpV1 = new T.Vector3()
     const tmpV2 = new T.Vector3()
     const tmpV3 = new T.Vector3()
+    const tmpV4 = new T.Vector3()
+    const tmpV5 = new T.Vector3()
+    const tmpV6 = new T.Vector3()
     const tmpTargetPos = new T.Vector3()
     const tmpAxisU = new T.Vector3()
     const tmpAxisV = new T.Vector3()
+
+    // Ocean raycast helpers for tap-to-sail
+    const raycaster = new T.Raycaster()
+    const pointerNdc = new T.Vector2()
+    const oceanPlane = new T.Plane(new T.Vector3(0, 1, 0), 0)
+    const rayHit = new T.Vector3()
 
     function setNotice(
       text: string,
@@ -1108,27 +1309,74 @@ export default function Carrier({
       noticeTimer = dur
     }
 
-    const OVERVIEW_TARGET_X = 2.8
-    const OVERVIEW_TARGET_Y = 1.5
-    const OVERVIEW_TARGET_Z = 0
-    const OVERVIEW_OFFSET_X = 18.4
-    const OVERVIEW_OFFSET_Y = 9.1
-    const OVERVIEW_OFFSET_Z = 28.4
+    // Carrier horizontal heading frame -> world space (ignores roll/pitch for clean air approaches & camera framing).
+    function carrierHeadingToWorld(
+      lx: number,
+      ly: number,
+      lz: number,
+      out: T.Vector3,
+    ) {
+      const cs = Math.cos(carrierBoat.yaw)
+      const sn = Math.sin(carrierBoat.yaw)
+      out.set(
+        carrierBoat.x + lx * cs - lz * sn,
+        ly,
+        carrierBoat.z + lx * sn + lz * cs,
+      )
+    }
+
+    function carrierHeadingDirToWorld(
+      ldx: number,
+      ldy: number,
+      ldz: number,
+      out: T.Vector3,
+    ) {
+      const cs = Math.cos(carrierBoat.yaw)
+      const sn = Math.sin(carrierBoat.yaw)
+      out.set(ldx * cs - ldz * sn, ldy, ldx * sn + ldz * cs).normalize()
+    }
 
     function setOverviewVectors(outPos: T.Vector3, outTarget: T.Vector3) {
       const r = Math.max(1, 1.55 / Math.max(0.5, camera.aspect))
-      outTarget.set(OVERVIEW_TARGET_X, OVERVIEW_TARGET_Y, OVERVIEW_TARGET_Z)
-      outPos.set(
-        OVERVIEW_TARGET_X + OVERVIEW_OFFSET_X * r,
-        OVERVIEW_TARGET_Y + OVERVIEW_OFFSET_Y * r,
-        OVERVIEW_TARGET_Z + OVERVIEW_OFFSET_Z * r,
+      const isWasp = activeCarrierId === 'wasp'
+      // Wasp overview frames the iconic port deck-edge elevator in foreground with starboard island silhouetted beyond.
+      // Taiho overview frames the outward-canting starboard island & centerline armored deck.
+      carrierHeadingToWorld(2.8, 1.5, 0, outTarget)
+      carrierHeadingToWorld(
+        2.8 + (isWasp ? 17.6 : 18.4) * r,
+        1.5 + (isWasp ? 9.5 : 9.1) * r,
+        (isWasp ? -27.4 : 28.4) * r,
+        outPos,
       )
+    }
+
+    function setDeckCamVectors(outPos: T.Vector3, outTarget: T.Vector3) {
+      const r = Math.max(1, 1.52 / Math.max(0.55, camera.aspect))
+      if (activeCarrierId === 'wasp') {
+        carrierHeadingToWorld(-16.2 * r, 6.9 * r, -11.8 * r, outPos)
+        carrierHeadingToWorld(0.6, 2.35, -0.55, outTarget)
+      } else {
+        carrierHeadingToWorld(-17.8 * r, 6.5 * r, -9.5 * r, outPos)
+        carrierHeadingToWorld(1.5, 2.4, 0, outTarget)
+      }
+    }
+
+    function setHangarCamVectors(outPos: T.Vector3, outTarget: T.Vector3) {
+      const r = Math.max(1, 1.52 / Math.max(0.55, camera.aspect))
+      if (activeCarrierId === 'wasp') {
+        // Elevated starboard-aft view looks right through the open cutaway hangar straight out to the port cantilever elevator!
+        carrierHeadingToWorld(-5.6 * r, 6.5 * r, 12.6 * r, outPos)
+        carrierHeadingToWorld(activeDeck.liftX, 1.65, -0.85, outTarget)
+      } else {
+        carrierHeadingToWorld(-3.2 * r, 4.3 * r, 12.2 * r, outPos)
+        carrierHeadingToWorld(-4.6, 1.75, 0, outTarget)
+      }
     }
 
     function applyCutaway(next: boolean) {
       cutaway = next
-      taiho.roof.visible = !cutaway
-      taiho.side.visible = !cutaway
+      carrier.roof.visible = !cutaway
+      carrier.side.visible = !cutaway
       deckBeaconGroup.visible = !cutaway
       hangarLight.intensity = cutaway ? 5.2 : 0
     }
@@ -1172,6 +1420,122 @@ export default function Carrier({
     }
     orbit.addEventListener('start', onOrbitStart)
 
+    // Ocean tap/click-to-sail gesture handler (distinguishes clean tap <6px from orbit drag & multi-touch).
+    const activePointers = new Map<number, { x: number; y: number }>()
+    let gestureMultiTouch = false
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (activePointers.size > 1) gestureMultiTouch = true
+    }
+
+    const onPointerUp = (e: PointerEvent) => {
+      const start = activePointers.get(e.pointerId)
+      activePointers.delete(e.pointerId)
+      const wasMulti = gestureMultiTouch
+      if (activePointers.size === 0) gestureMultiTouch = false
+      if (!start || wasMulti) return
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      const moveDist = Math.hypot(e.clientX - start.x, e.clientY - start.y)
+      if (moveDist >= 6) return
+
+      // Raycast onto horizontal ocean plane y = 0
+      const rect = canvas.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return
+      pointerNdc.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1,
+      )
+      raycaster.setFromCamera(pointerNdc, camera)
+      const hit = raycaster.ray.intersectPlane(oceanPlane, rayHit)
+      if (!hit) return
+      const camDist = rayHit.distanceTo(camera.position)
+      if (camDist > 420 || !Number.isFinite(rayHit.x)) return
+
+      audio.unlock()
+      const gx = clamp(rayHit.x, -ARENA_BOUND + 5, ARENA_BOUND - 5)
+      const gz = clamp(rayHit.z, -ARENA_BOUND + 5, ARENA_BOUND - 5)
+      carrierBoat.goal = [gx, gz]
+      rudder = 0
+      headwindAssist = false
+      if (throttleStep === 0) {
+        throttleStep = 2
+      }
+      setNotice('항로 지정! 항공모함이 지정 해역으로 변침합니다', 'good', 2.0)
+    }
+
+    const onPointerCancel = (e: PointerEvent) => {
+      activePointers.delete(e.pointerId)
+      if (activePointers.size === 0) gestureMultiTouch = false
+    }
+
+    canvas.addEventListener('pointerdown', onPointerDown)
+    canvas.addEventListener('pointerup', onPointerUp)
+    canvas.addEventListener('pointercancel', onPointerCancel)
+
+    // Keyboard helm controls: A/← Left, D/→ Right, W/↑ Throttle+, S/↓ Throttle-
+    const keysHeld = { left: false, right: false }
+    const syncKeyRudder = () => {
+      const next: RudderCmd =
+        keysHeld.left && !keysHeld.right
+          ? -1
+          : keysHeld.right && !keysHeld.left
+            ? 1
+            : 0
+      keyRudder = next
+      if (next !== 0) {
+        carrierBoat.goal = null
+        headwindAssist = false
+        rudder = 0
+      }
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+        if (e.key === 'ArrowLeft') e.preventDefault()
+        audio.unlock()
+        keysHeld.left = true
+        syncKeyRudder()
+      } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+        if (e.key === 'ArrowRight') e.preventDefault()
+        audio.unlock()
+        keysHeld.right = true
+        syncKeyRudder()
+      } else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+        if (e.key === 'ArrowUp') e.preventDefault()
+        audio.unlock()
+        throttleStep = Math.min(3, throttleStep + 1) as ThrottleStep
+      } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+        if (e.key === 'ArrowDown') e.preventDefault()
+        audio.unlock()
+        throttleStep = Math.max(0, throttleStep - 1) as ThrottleStep
+        if (throttleStep === 0) {
+          carrierBoat.goal = null
+          headwindAssist = false
+        }
+      } else if (e.key === ' ' && phase === 'attack') {
+        e.preventDefault()
+        audio.unlock()
+        executeAttackRelease(false)
+      }
+    }
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+        keysHeld.left = false
+        syncKeyRudder()
+      } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+        keysHeld.right = false
+        syncKeyRudder()
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+
     function deckToWorld(
       lx: number,
       ly: number,
@@ -1182,17 +1546,118 @@ export default function Carrier({
       outPos: T.Vector3,
       outDir: T.Vector3,
     ) {
-      outPos.set(lx, ly, lz).applyMatrix4(taiho.root.matrixWorld)
+      outPos.set(lx, ly, lz).applyMatrix4(carrier.root.matrixWorld)
       outDir
         .set(localDirX, localDirY, localDirZ)
-        .applyQuaternion(taiho.root.quaternion)
+        .applyQuaternion(carrier.root.quaternion)
         .normalize()
     }
 
     function getTargetFrame() {
       tmpTargetPos.set(targetBoat.x, 0, targetBoat.z)
-      tmpAxisU.copy(tmpTargetPos).normalize() // Carrier -> Target
+      tmpAxisU.set(
+        targetBoat.x - transitOrigin.x,
+        0,
+        targetBoat.z - transitOrigin.z,
+      )
+      if (tmpAxisU.lengthSq() < 1) {
+        tmpAxisU.set(Math.cos(carrierBoat.yaw), 0, Math.sin(carrierBoat.yaw))
+      } else {
+        tmpAxisU.normalize()
+      }
       tmpAxisV.set(-tmpAxisU.z, 0, tmpAxisU.x).normalize() // Starboard perpendicular
+    }
+
+    function switchCarrier(nextId: CarrierId) {
+      audio.unlock()
+      if (nextId === activeCarrierId) return
+
+      clearOrdnances()
+      damageSmokes.length = 0
+      for (let i = 0; i < PARTICLE_CAP; i++) {
+        particles[i].active = false
+        particleSprites[i].visible = false
+      }
+      for (let i = 0; i < TRACER_CAP; i++) {
+        tracers[i].active = false
+        tracerMeshes[i].visible = false
+      }
+
+      // Detach reusable light & beacon groups before disposing old carrier geometry.
+      carrier.root.remove(hangarLight)
+      carrier.root.remove(deckBeaconGroup)
+      carrier.lift.remove(liftBeaconGroup)
+      scene.remove(carrier.root)
+      disposeObject3D(carrier.root, sharedMaterials)
+
+      // Swap rival battleship cleanly while protecting shared ship materials.
+      collectSharedMaterials(targetShip.root, sharedMaterials)
+      scene.remove(targetShip.root)
+      disposeObject3D(targetShip.root, sharedMaterials)
+
+      activeCarrierId = nextId
+      activeDeck = CARRIER_DECKS[nextId]
+      carrier = createCarrier(nextId)
+      carrier.root.traverse((c) => c.layers.enable(1))
+      carrier.lift.position.set(
+        activeDeck.liftX,
+        activeDeck.hangarY,
+        activeDeck.liftZ,
+      )
+      populateBeacons(carrier, activeDeck)
+      scene.add(carrier.root)
+
+      const rivalShip = rivalShipForCarrier(nextId)
+      targetShip = createShip(rivalShip)
+      targetShip.root.traverse((c) => c.layers.enable(1))
+      collectSharedMaterials(targetShip.root, sharedMaterials)
+      scene.add(targetShip.root)
+      targetBoat.ship = rivalShip
+
+      // Reset sortie & navigation neatly to (0, 0, yaw = 0)
+      phase = 'ready'
+      phaseTime = 0
+      liftY = activeDeck.hangarY
+      prevLiftY = activeDeck.hangarY
+      liftMoving = false
+      maintProgress = 0
+      lastResult = null
+      attackReleased = false
+      touchdownFired = [false, false]
+      targetHp = TARGET_MAX_HP
+
+      carrierBoat.x = 0
+      carrierBoat.z = 0
+      carrierBoat.yaw = 0
+      carrierBoat.yawRate = 0
+      carrierBoat.goal = null
+      carrierBoat.speed = THROTTLE_SPEEDS[1]
+      throttleStep = 1
+      rudder = 0
+      keyRudder = 0
+      headwindAssist = false
+      prevCarrierX = 0
+      prevCarrierZ = 0
+
+      targetOrbitCenterX = TARGET_ORBIT_DEFAULT_X
+      targetOrbitCenterZ = TARGET_ORBIT_DEFAULT_Z
+      targetAngle = 0.2
+      targetBoat.x = targetOrbitCenterX + Math.cos(targetAngle) * TARGET_ORBIT_R
+      targetBoat.z = targetOrbitCenterZ + Math.sin(targetAngle) * TARGET_ORBIT_R
+
+      createPlanesForKind(currentKind)
+      applyCutaway(false)
+      selectCamMode('overview', false)
+      setInitialCamera()
+
+      const spec = CARRIER_SPECS[nextId]
+      setNotice(
+        nextId === 'wasp'
+          ? `${spec.name}(${spec.code} · A팀) 전환 완료! 좌현 선측 승강기 · 위치 초기화`
+          : `${spec.name}(B팀) 전환 완료! 중앙 장갑 승강기 · 위치 초기화`,
+        'perfect',
+        3.0,
+      )
     }
 
     function startSortie() {
@@ -1210,13 +1675,20 @@ export default function Carrier({
       strikeHits = 0
       strikePoints = 0
       strikeResolvedCount = 0
+      for (const p of planes) {
+        p.liftedOff = false
+      }
       audio.liftHum()
+      const headwindBonusCue =
+        Math.cos(carrierBoat.yaw - HEADWIND_YAW) > 0.88
+          ? ' (맞바람 이함 유리!)'
+          : ''
       setNotice(
-        currentKind === 'torpedo'
+        (currentKind === 'torpedo'
           ? '뇌격기 편대 출격 절차 개시!'
-          : '급강하 폭격기 편대 출격 절차 개시!',
+          : '급강하 폭격기 편대 출격 절차 개시!') + headwindBonusCue,
         'good',
-        2.5,
+        2.6,
       )
       if (!cutaway) {
         selectCamMode('deck', false)
@@ -1338,7 +1810,6 @@ export default function Carrier({
         setNotice('조준이 약간 벗어났어요! 무장 투하!', 'warn', 2.0)
       }
 
-      // Store base points on strike state to accumulate upon impact
       strikePoints = basePts
       phase = 'strike'
       phaseTime = 0
@@ -1402,13 +1873,11 @@ export default function Carrier({
         blastLight.intensity = 90
         audio.hit(grade === 'perfect')
 
-        // Persistent damage smoke attached to target ship local coords
         const localHit = pos.clone()
         targetShip.root.worldToLocal(localHit)
         localHit.y = Math.max(1.6, localHit.y)
         damageSmokes.push({ local: localHit, life: 22, acc: 0 })
 
-        // Fireballs + dark smoke + tall torpedo water plume
         for (let i = 0; i < 18; i++) {
           const ang = (i / 18) * Math.PI * 2 + Math.random() * 0.4
           const spd = 2.5 + Math.random() * 6.5
@@ -1486,6 +1955,7 @@ export default function Carrier({
 
     // Bind React control bridge
     ctrlRef.current = {
+      setCarrier: switchCarrier,
       setKind(k: PlaneKind) {
         audio.unlock()
         if (phase !== 'ready' || k === currentKind) return
@@ -1550,11 +2020,107 @@ export default function Carrier({
       syncWeather(w: Weather) {
         activeWeather = w
       },
+      setRudder(r: RudderCmd) {
+        audio.unlock()
+        rudder = r
+        carrierBoat.goal = null
+        headwindAssist = false
+      },
+      setThrottle(s: ThrottleStep) {
+        audio.unlock()
+        throttleStep = s
+        if (s === 0) {
+          carrierBoat.goal = null
+          headwindAssist = false
+        }
+      },
+      turnIntoWind() {
+        audio.unlock()
+        carrierBoat.goal = null
+        rudder = 0
+        headwindAssist = true
+        if (throttleStep === 0) throttleStep = 1
+        setNotice('맞바람 변침 개시! 바람을 정면으로 향합니다', 'good', 2.2)
+      },
+      clearGoal() {
+        audio.unlock()
+        carrierBoat.goal = null
+      },
+    }
+
+    // Helper: 5-point seaHeight buoyancy transform
+    function applyHullBuoyancy(
+      root: T.Object3D,
+      boat: Boat,
+      halfSampleL: number,
+      halfSampleB: number,
+      waveDamp: number,
+      extraRoll: number,
+      extraY: number,
+    ) {
+      const cs = Math.cos(boat.yaw)
+      const sn = Math.sin(boat.yaw)
+      const hC = seaHeight(boat.x, boat.z, waterTime, activeWeather, 'training')
+      const hBow = seaHeight(
+        boat.x + halfSampleL * cs,
+        boat.z + halfSampleL * sn,
+        waterTime,
+        activeWeather,
+        'training',
+      )
+      const hStern = seaHeight(
+        boat.x - halfSampleL * cs,
+        boat.z - halfSampleL * sn,
+        waterTime,
+        activeWeather,
+        'training',
+      )
+      const hStbd = seaHeight(
+        boat.x - halfSampleB * sn,
+        boat.z + halfSampleB * cs,
+        waterTime,
+        activeWeather,
+        'training',
+      )
+      const hPort = seaHeight(
+        boat.x + halfSampleB * sn,
+        boat.z - halfSampleB * cs,
+        waterTime,
+        activeWeather,
+        'training',
+      )
+
+      const heave = clamp(
+        (hC * 0.44 + (hBow + hStern) * 0.16 + (hStbd + hPort) * 0.12) *
+          waveDamp,
+        -2.2,
+        2.2,
+      )
+      const wavePitch = clamp(
+        Math.atan2(hBow - hStern, halfSampleL * 2) * 0.65 * waveDamp,
+        -0.115,
+        0.115,
+      )
+      const waveRoll = clamp(
+        -Math.atan2(hStbd - hPort, halfSampleB * 2) * 0.46 * waveDamp,
+        -0.145,
+        0.145,
+      )
+      const heel = -0.095 * boat.yawRate * (boat.speed / 7.2) * waveDamp
+      const totalRoll = clamp(waveRoll + heel + extraRoll, -0.22, 0.22)
+
+      root.position.set(boat.x, heave + extraY, boat.z)
+      root.rotation.set(totalRoll, -boat.yaw, wavePitch, 'YXZ')
+      root.updateMatrixWorld(true)
     }
 
     // Main simulation step
     function stepSimulation(dt: number) {
       const wr = WEATHER_RULES[activeWeather]
+      const wp = weatherParams(activeWeather)
+      const deck = activeDeck
+      const isDeckEdge = deck.elevatorMode === 'deck-edge'
+
       simTime += dt
       waterTime += dt
       if (noticeTimer > 0) {
@@ -1563,45 +2129,217 @@ export default function Carrier({
       }
       if (liftSoundCooldown > 0) liftSoundCooldown -= dt
 
-      // 1. Update Taiho gentle sea motion
-      const mScale = wr.waveMotion
-      taiho.root.position.set(0, 0.045 * mScale * Math.sin(waterTime * 1.15), 0)
-      taiho.root.rotation.set(
-        0.008 * mScale * Math.cos(waterTime * 0.92),
-        0,
-        0.004 * mScale * Math.sin(waterTime * 0.8),
-        'YXZ',
-      )
-      taiho.root.updateMatrixWorld(true)
+      // 1. Real Carrier Movement & Steering (Taiho & Wasp)
+      const baseMaxSpeed = THROTTLE_SPEEDS[throttleStep] * wp.speedMult
+      const speedRatio = clamp(carrierBoat.speed / 7.2, 0, 1)
+      const turnLimit =
+        (0.18 + 0.17 * Math.min(1, Math.max(0.28, carrierBoat.speed / 2.6))) *
+        (1 - 0.18 * speedRatio * speedRatio) *
+        wp.turnMult
 
-      // 2. Update Target Battleship patrol loop
+      let requestedSpeed = baseMaxSpeed
+      let requestedTurn = 0
+      const activeRudder: RudderCmd = keyRudder !== 0 ? keyRudder : rudder
+
+      if (carrierBoat.goal) {
+        const dx = carrierBoat.goal[0] - carrierBoat.x
+        const dz = carrierBoat.goal[1] - carrierBoat.z
+        const dist = Math.hypot(dx, dz)
+        if (dist <= 4.5) {
+          carrierBoat.goal = null
+          throttleStep = 0
+          requestedSpeed = 0
+          requestedTurn = 0
+          setNotice('지정 해역 도착! 정지합니다', 'good', 2.0)
+        } else {
+          const err = wrapAngle(Math.atan2(dz, dx) - carrierBoat.yaw)
+          requestedTurn = clamp(err * 1.15, -turnLimit, turnLimit)
+          const bend = Math.min(1, Math.abs(err) / 1.45)
+          const approach = Math.sqrt(2 * 2.1 * Math.max(0, dist - 2.0))
+          requestedSpeed = Math.min(baseMaxSpeed * (1 - 0.32 * bend), approach)
+        }
+      } else if (headwindAssist) {
+        const err = wrapAngle(HEADWIND_YAW - carrierBoat.yaw)
+        requestedTurn = clamp(err * 1.35, -turnLimit, turnLimit)
+        requestedSpeed = Math.max(baseMaxSpeed, 1.8 * wp.speedMult)
+        if (Math.abs(err) < 0.025 && Math.abs(carrierBoat.yawRate) < 0.03) {
+          headwindAssist = false
+          setNotice('맞바람 정렬 완료! 이함에 가장 유리해요!', 'perfect', 2.5)
+        }
+      } else {
+        requestedTurn = activeRudder * turnLimit
+      }
+
+      const oldSpeed = carrierBoat.speed
+      const oldRate = carrierBoat.yawRate
+      const accelStep =
+        requestedSpeed >= oldSpeed ? 1.65 * dt : 2.35 * dt
+      carrierBoat.speed =
+        oldSpeed + clamp(requestedSpeed - oldSpeed, -accelStep, accelStep)
+      carrierBoat.yawRate =
+        oldRate + (requestedTurn - oldRate) * (1 - Math.exp(-dt / 0.55))
+      if (
+        !carrierBoat.goal &&
+        !headwindAssist &&
+        activeRudder === 0 &&
+        Math.abs(carrierBoat.yawRate) < 0.0005
+      ) {
+        carrierBoat.yawRate = 0
+      }
+
+      const turn = (oldRate + carrierBoat.yawRate) * dt * 0.5
+      const travel = (oldSpeed + carrierBoat.speed) * dt * 0.5
+      let nx = carrierBoat.x + travel * Math.cos(carrierBoat.yaw + turn * 0.5)
+      let nz = carrierBoat.z + travel * Math.sin(carrierBoat.yaw + turn * 0.5)
+      if (wp.driftX !== 0 || wp.driftZ !== 0) {
+        const surge = 0.72 + 0.48 * Math.sin(waterTime * 0.95)
+        nx += wp.driftX * surge * dt
+        nz += wp.driftZ * surge * dt
+      }
+      carrierBoat.x = clamp(nx, -ARENA_BOUND, ARENA_BOUND)
+      carrierBoat.z = clamp(nz, -ARENA_BOUND, ARENA_BOUND)
+      carrierBoat.yaw = wrapAngle(carrierBoat.yaw + turn)
+
+      // 2. Update Target Battleship patrol loop (world-anchored, gently keeps comfortable sortie distance in ready)
+      if (phase === 'ready') {
+        const toOrbitX = targetOrbitCenterX - carrierBoat.x
+        const toOrbitZ = targetOrbitCenterZ - carrierBoat.z
+        const orbitDist = Math.hypot(toOrbitX, toOrbitZ)
+        if (orbitDist > 165) {
+          const pull = Math.min(4.0 * dt, orbitDist - 140)
+          targetOrbitCenterX = clamp(
+            targetOrbitCenterX - (toOrbitX / orbitDist) * pull,
+            -145,
+            145,
+          )
+          targetOrbitCenterZ = clamp(
+            targetOrbitCenterZ - (toOrbitZ / orbitDist) * pull,
+            -145,
+            145,
+          )
+        }
+      }
+
       targetAngle += dt * 0.065
       const prevTx = targetBoat.x
       const prevTz = targetBoat.z
-      targetBoat.x = TARGET_ORBIT_CX + Math.cos(targetAngle) * TARGET_ORBIT_R
-      targetBoat.z = TARGET_ORBIT_CZ + Math.sin(targetAngle) * TARGET_ORBIT_R
-      targetBoat.yaw = Math.atan2(targetBoat.z - prevTz, targetBoat.x - prevTx)
+      targetBoat.x = clamp(
+        targetOrbitCenterX + Math.cos(targetAngle) * TARGET_ORBIT_R,
+        -ARENA_BOUND,
+        ARENA_BOUND,
+      )
+      targetBoat.z = clamp(
+        targetOrbitCenterZ + Math.sin(targetAngle) * TARGET_ORBIT_R,
+        -ARENA_BOUND,
+        ARENA_BOUND,
+      )
+
+      // Gentle hull separation so player carrier never clips into target battleship
+      const sepX = carrierBoat.x - targetBoat.x
+      const sepZ = carrierBoat.z - targetBoat.z
+      const sepDist = Math.hypot(sepX, sepZ)
+      if (sepDist < MIN_SHIP_SEPARATION && sepDist > 0.001) {
+        const push = MIN_SHIP_SEPARATION - sepDist
+        const ux = sepX / sepDist
+        const uz = sepZ / sepDist
+        carrierBoat.x = clamp(
+          carrierBoat.x + ux * push * 0.65,
+          -ARENA_BOUND,
+          ARENA_BOUND,
+        )
+        carrierBoat.z = clamp(
+          carrierBoat.z + uz * push * 0.65,
+          -ARENA_BOUND,
+          ARENA_BOUND,
+        )
+        targetBoat.x = clamp(
+          targetBoat.x - ux * push * 0.35,
+          -ARENA_BOUND,
+          ARENA_BOUND,
+        )
+        targetBoat.z = clamp(
+          targetBoat.z - uz * push * 0.35,
+          -ARENA_BOUND,
+          ARENA_BOUND,
+        )
+      }
+
+      const dtx = targetBoat.x - prevTx
+      const dtz = targetBoat.z - prevTz
+      if (dtx * dtx + dtz * dtz > 1e-6) {
+        targetBoat.yaw = Math.atan2(dtz, dtx)
+      }
       targetBoat.hp = Math.max(1, targetHp)
+
+      // Apply 5-point seaHeight buoyancy to both carrier (damped in cutaway/hangar) & target ship
+      const carrierWaveDamp = cutaway || camMode === 'hangar' ? 0.15 : 1.0
+      applyHullBuoyancy(
+        carrier.root,
+        carrierBoat,
+        11.5,
+        deck.beamWater + 1.4,
+        carrierWaveDamp,
+        0,
+        0,
+      )
+
       const sinkList = targetHp <= 0 ? 0.14 : 0
-      targetShip.root.position.set(
+      applyHullBuoyancy(
+        targetShip.root,
+        targetBoat,
+        10.5,
+        3.0,
+        1.0,
+        sinkList,
+        targetHp <= 0 ? -0.35 : 0,
+      )
+
+      // Float target ring above live ocean surface
+      const targetSeaY = seaHeight(
         targetBoat.x,
-        0.07 * mScale * Math.sin(waterTime * 1.2 + 1.1) -
-          (targetHp <= 0 ? 0.35 : 0),
         targetBoat.z,
+        waterTime,
+        activeWeather,
+        'training',
       )
-      targetShip.root.rotation.set(
-        0.015 * mScale * Math.cos(waterTime * 1.05) + sinkList,
-        -targetBoat.yaw,
-        0.007 * mScale * Math.sin(waterTime * 0.9),
-        'YXZ',
-      )
-      targetShip.root.updateMatrixWorld(true)
-      targetRing.position.set(targetBoat.x, 0.42, targetBoat.z)
+      targetRing.position.set(targetBoat.x, targetSeaY + 0.45, targetBoat.z)
       targetRing.visible =
         phase === 'transit' || phase === 'attack' || phase === 'strike'
       if (targetRing.visible) {
         const pulse = 1 + 0.05 * Math.sin(waterTime * 4.5)
         targetRing.scale.setScalar(pulse)
+      }
+
+      // Float ocean destination ring & dashed course line above live ocean surface
+      if (carrierBoat.goal) {
+        const [gx, gz] = carrierBoat.goal
+        const gSeaY = seaHeight(gx, gz, waterTime, activeWeather, 'training')
+        goalGroup.visible = true
+        goalGroup.position.set(gx, gSeaY + 0.45, gz)
+        const gp = 1 + 0.08 * Math.sin(waterTime * 5.2)
+        goalRingOuter.scale.setScalar(gp)
+        goalRingInner.scale.setScalar(1.08 - 0.08 * Math.sin(waterTime * 5.2))
+
+        courseLine.visible = true
+        const cAttr = courseGeo.getAttribute('position') as T.BufferAttribute
+        const arr = cAttr.array as Float32Array
+        const bowX = carrierBoat.x + Math.cos(carrierBoat.yaw) * deck.halfL
+        const bowZ = carrierBoat.z + Math.sin(carrierBoat.yaw) * deck.halfL
+        for (let i = 0; i <= COURSE_SEGMENTS; i++) {
+          const u = i / COURSE_SEGMENTS
+          const px = lerp(bowX, gx, u)
+          const pz = lerp(bowZ, gz, u)
+          const py =
+            seaHeight(px, pz, waterTime, activeWeather, 'training') + 0.45
+          arr[i * 3] = px
+          arr[i * 3 + 1] = py
+          arr[i * 3 + 2] = pz
+        }
+        cAttr.needsUpdate = true
+        courseLine.computeLineDistances()
+      } else {
+        goalGroup.visible = false
+        courseLine.visible = false
       }
 
       // Gently animate target ship turrets toward approaching planes
@@ -1628,15 +2366,45 @@ export default function Carrier({
       let maxPropLevel = 0
       let diveAudioPitch = 0
 
-      // 3. Mission Phase Choreography
-      if (phase === 'ready') {
-        liftY = HANGAR_Y
-        maintProgress = 0
-        deckToWorld(LIFT_X, HANGAR_Y, 0, 1, 0, 0, planes[0].pos, planes[0].dir)
+      // Helper: record live bow liftoff frame for moving/turning carrier climb
+      const captureLiftoff = (p: PlaneActor) => {
+        if (p.liftedOff) return
+        p.liftedOff = true
         deckToWorld(
-          HANGAR_WAIT_X,
-          HANGAR_Y,
+          deck.bowLiftoffX,
+          deck.deckY + 0.22,
           0,
+          Math.cos(0.16),
+          Math.sin(0.16),
+          0,
+          p.liftoffPos,
+          tmpV1,
+        )
+        const cs = Math.cos(carrierBoat.yaw)
+        const sn = Math.sin(carrierBoat.yaw)
+        p.liftoffFwd.set(cs, 0, sn)
+        p.liftoffSide.set(-sn, 0, cs)
+        p.liftoffCarrierSpeed = carrierBoat.speed
+      }
+
+      // 3. Mission Phase Choreography (All 8 Phases Synced to Live Moving Carrier!)
+      if (phase === 'ready') {
+        liftY = deck.hangarY
+        maintProgress = 0
+        deckToWorld(
+          deck.liftX,
+          deck.hangarY,
+          deck.liftZ,
+          1,
+          0,
+          0,
+          planes[0].pos,
+          planes[0].dir,
+        )
+        deckToWorld(
+          deck.hangarWaitX,
+          deck.hangarY,
+          deck.hangarWaitZ,
           1,
           0,
           0,
@@ -1649,173 +2417,467 @@ export default function Carrier({
           p.propRpm = 0
           p.bank = 0
         }
-        planes[0].status = '격납고 대기 (승강기)'
-        planes[1].status = '격납고 대기'
+        planes[0].status = isDeckEdge
+          ? '격납고 대기 (선측 승강기)'
+          : '격납고 대기 (중앙 승강기)'
+        planes[1].status = isDeckEdge ? '개방 격납고 대기' : '격납고 대기'
       } else if (phase === 'launch') {
         phaseTime += dt
         const t = phaseTime
 
-        // If sortie began in cutaway, restore roof and switch to deck as first plane exits lift.
-        if (!launchCutawayAutoDone && t >= 2.1) {
-          launchCutawayAutoDone = true
-          if (cutaway && !userCamOverride) {
-            applyCutaway(false)
-            selectCamMode('deck', false)
+        if (isDeckEdge) {
+          // =================================================================
+          // USS WASP (CV-18) — PORT DECK-EDGE CANTILEVER ELEVATOR CHOREOGRAPHY
+          // Plane 0 rises outside port deck (-Z) -> lateral taxi onto unbroken runway (z -> 0) -> unfold -> takeoff
+          // Elevator lowers -> Plane 1 rolls laterally from open hangar (0.2 -> -2.79) -> rises -> taxis onto runway -> takeoff
+          // =================================================================
+          if (!launchCutawayAutoDone && t >= 2.0) {
+            launchCutawayAutoDone = true
+            if (cutaway && !userCamOverride) {
+              applyCutaway(false)
+              selectCamMode('deck', false)
+            }
           }
-        }
 
-        // Elevator schedule: rises for Plane 0 (0..2.1), lowers (3.3..4.9), rises for Plane 1 (6.3..8.4)
-        if (t < 2.1) {
-          liftY = lerp(HANGAR_Y, DECK_Y, smoothstep(t / 2.1))
-        } else if (t < 3.3) {
-          liftY = DECK_Y
-        } else if (t < 4.9) {
-          liftY = lerp(DECK_Y, HANGAR_Y, smoothstep((t - 3.3) / 1.6))
-        } else if (t < 6.3) {
-          liftY = HANGAR_Y
-        } else if (t < 8.4) {
-          if (t - dt < 6.3 && liftSoundCooldown <= 0) {
-            audio.liftHum()
-            liftSoundCooldown = 1.5
+          // Elevator schedule
+          if (t < 2.0) {
+            liftY = lerp(deck.hangarY, deck.deckY, smoothstep(t / 2.0))
+          } else if (t < 3.6) {
+            liftY = deck.deckY
+          } else if (t < 5.0) {
+            liftY = lerp(deck.deckY, deck.hangarY, smoothstep((t - 3.6) / 1.4))
+          } else if (t < 6.4) {
+            liftY = deck.hangarY
+          } else if (t < 8.4) {
+            if (t - dt < 6.4 && liftSoundCooldown <= 0) {
+              audio.liftHum()
+              liftSoundCooldown = 1.5
+            }
+            liftY = lerp(deck.hangarY, deck.deckY, smoothstep((t - 6.4) / 2.0))
+          } else {
+            liftY = deck.deckY
           }
-          liftY = lerp(HANGAR_Y, DECK_Y, smoothstep((t - 6.3) / 2.1))
+
+          // Plane 0 (Wasp deck-edge launch)
+          const p0 = planes[0]
+          if (t < 2.0) {
+            deckToWorld(deck.liftX, liftY, deck.liftZ, 1, 0, 0, p0.pos, p0.dir)
+            p0.foldAmt = 1
+            p0.gearDown = true
+            p0.propRpm = 0
+            p0.bank = 0
+            p0.status = '좌현 선측 승강기 상승'
+          } else if (t < 3.8) {
+            // Lateral taxi off port cantilever elevator onto unbroken centerline runway
+            const u = clamp((t - 2.0) / 1.8, 0, 1)
+            const su = smoothstep(u)
+            const lx = lerp(deck.liftX, deck.takeoffStartX, su)
+            const lz = lerp(deck.liftZ, 0, su)
+            const yawLoc = Math.sin(u * Math.PI) * 0.62
+            deckToWorld(
+              lx,
+              deck.deckY,
+              lz,
+              Math.cos(yawLoc),
+              0,
+              Math.sin(yawLoc),
+              p0.pos,
+              p0.dir,
+            )
+            // Keep wings folded while clearing port deck edge, then unfold on runway centerline!
+            p0.foldAmt = 1 - smoothstep((u - 0.42) / 0.56)
+            p0.gearDown = true
+            p0.propRpm = lerp(8, 44, u)
+            p0.bank = 0
+            p0.status =
+              u < 0.48 ? '선측 승강기 → 활주로 진입' : '날개 전개 · 활주 준비'
+          } else if (t < 6.2) {
+            const u = (t - 3.8) / 2.4
+            const lx = lerp(
+              deck.takeoffStartX,
+              deck.bowLiftoffX,
+              easeInQuad(u),
+            )
+            const pitchUp =
+              u > 0.72 ? smoothstep((u - 0.72) / 0.28) * 0.16 : 0
+            deckToWorld(
+              lx,
+              deck.deckY + (u > 0.85 ? smoothstep((u - 0.85) / 0.15) * 0.22 : 0),
+              0,
+              Math.cos(pitchUp),
+              Math.sin(pitchUp),
+              0,
+              p0.pos,
+              p0.dir,
+            )
+            p0.foldAmt = 0
+            p0.gearDown = true
+            p0.propRpm = 56
+            p0.bank = 0
+            p0.status = '비행갑판 이함 활주!'
+          } else {
+            captureLiftoff(p0)
+            const ct = t - 6.2
+            const u = clamp(ct / 6.8, 0, 1)
+            const fwdSpeed = 8.0 + p0.liftoffCarrierSpeed * 0.6
+            const fwdDist = ct * fwdSpeed
+            const sideOff = -6.5 * smoothstep(u)
+            const y = p0.liftoffPos.y + 12.2 * easeOutCubic(u)
+            const dy = (12.2 / 6.8) * 3 * Math.pow(1 - u, 2)
+            const dSide = (-6.5 / 6.8) * 6 * u * (1 - u)
+            p0.pos
+              .copy(p0.liftoffPos)
+              .addScaledVector(p0.liftoffFwd, fwdDist)
+              .addScaledVector(p0.liftoffSide, sideOff)
+            p0.pos.y = y
+            p0.dir
+              .copy(p0.liftoffFwd)
+              .multiplyScalar(fwdSpeed)
+              .addScaledVector(p0.liftoffSide, dSide)
+            p0.dir.y = dy
+            p0.dir.normalize()
+            p0.bank = -0.18 * Math.sin(u * Math.PI)
+            p0.foldAmt = 0
+            p0.gearDown = ct < 0.7
+            p0.propRpm = 58
+            p0.status = '상승 · 2번기 합류 대기'
+          }
+
+          // Plane 1 (Wasp deck-edge launch)
+          const p1 = planes[1]
+          if (t < 5.0) {
+            deckToWorld(
+              deck.hangarWaitX,
+              deck.hangarY,
+              deck.hangarWaitZ,
+              1,
+              0,
+              0,
+              p1.pos,
+              p1.dir,
+            )
+            p1.foldAmt = 1
+            p1.gearDown = true
+            p1.propRpm = 0
+            p1.bank = 0
+            p1.status = '개방 격납고 출격 대기'
+          } else if (t < 6.4) {
+            // Lateral tow out of open hangar onto port cantilever elevator
+            const u = clamp((t - 5.0) / 1.4, 0, 1)
+            const su = smoothstep(u)
+            const lx = lerp(deck.hangarWaitX, deck.liftX, su)
+            const lz = lerp(deck.hangarWaitZ, deck.liftZ, su)
+            const yawLoc = -Math.sin(u * Math.PI) * 0.2
+            deckToWorld(
+              lx,
+              deck.hangarY,
+              lz,
+              Math.cos(yawLoc),
+              0,
+              Math.sin(yawLoc),
+              p1.pos,
+              p1.dir,
+            )
+            p1.foldAmt = 1
+            p1.gearDown = true
+            p1.propRpm = 0
+            p1.bank = 0
+            p1.status = '좌현 선측 승강기 이동 중'
+          } else if (t < 8.4) {
+            deckToWorld(deck.liftX, liftY, deck.liftZ, 1, 0, 0, p1.pos, p1.dir)
+            p1.foldAmt = 1
+            p1.gearDown = true
+            p1.propRpm = 0
+            p1.bank = 0
+            p1.status = '좌현 선측 승강기 상승'
+          } else if (t < 10.2) {
+            const u = clamp((t - 8.4) / 1.8, 0, 1)
+            const su = smoothstep(u)
+            const lx = lerp(deck.liftX, deck.takeoffStartX, su)
+            const lz = lerp(deck.liftZ, 0, su)
+            const yawLoc = Math.sin(u * Math.PI) * 0.62
+            deckToWorld(
+              lx,
+              deck.deckY,
+              lz,
+              Math.cos(yawLoc),
+              0,
+              Math.sin(yawLoc),
+              p1.pos,
+              p1.dir,
+            )
+            p1.foldAmt = 1 - smoothstep((u - 0.42) / 0.56)
+            p1.gearDown = true
+            p1.propRpm = lerp(8, 44, u)
+            p1.bank = 0
+            p1.status =
+              u < 0.48 ? '선측 승강기 → 활주로 진입' : '날개 전개 · 활주 준비'
+          } else if (t < 12.6) {
+            const u = (t - 10.2) / 2.4
+            const lx = lerp(
+              deck.takeoffStartX,
+              deck.bowLiftoffX,
+              easeInQuad(u),
+            )
+            const pitchUp =
+              u > 0.72 ? smoothstep((u - 0.72) / 0.28) * 0.16 : 0
+            deckToWorld(
+              lx,
+              deck.deckY + (u > 0.85 ? smoothstep((u - 0.85) / 0.15) * 0.22 : 0),
+              0,
+              Math.cos(pitchUp),
+              Math.sin(pitchUp),
+              0,
+              p1.pos,
+              p1.dir,
+            )
+            p1.foldAmt = 0
+            p1.gearDown = true
+            p1.propRpm = 56
+            p1.bank = 0
+            p1.status = '비행갑판 이함 활주!'
+          } else {
+            captureLiftoff(p1)
+            const ct = t - 12.6
+            const fwdSpeed = 11.5 + p1.liftoffCarrierSpeed * 0.6
+            p1.pos
+              .copy(p1.liftoffPos)
+              .addScaledVector(p1.liftoffFwd, ct * fwdSpeed)
+              .addScaledVector(p1.liftoffSide, ct * 0.4)
+            p1.pos.y = p1.liftoffPos.y + ct * 4.5
+            p1.dir
+              .copy(p1.liftoffFwd)
+              .multiplyScalar(fwdSpeed)
+              .addScaledVector(p1.liftoffSide, 0.4)
+            p1.dir.y = 4.5
+            p1.dir.normalize()
+            p1.foldAmt = 0
+            p1.gearDown = false
+            p1.propRpm = 58
+            p1.bank = 0
+            p1.status = '이함 완료 · 상승 중'
+          }
+
+          maxPropLevel = Math.max(p0.propRpm, p1.propRpm) / 58
+
+          if (t >= 13.0) {
+            for (const p of planes) {
+              p.snapPos.copy(p.pos)
+              p.snapDir.copy(p.dir)
+            }
+            transitOrigin.set(carrierBoat.x, 0, carrierBoat.z)
+            phase = 'transit'
+            phaseTime = 0
+            if (!cutaway && !userCamOverride) {
+              selectCamMode('follow', false)
+            }
+            setNotice('편대 합류 완료 · 목표 전함으로 접근 중!', 'good', 2.4)
+          }
         } else {
-          liftY = DECK_Y
-        }
-
-        // Plane 0 launch sequence
-        const p0 = planes[0]
-        if (t < 2.1) {
-          deckToWorld(LIFT_X, liftY, 0, 1, 0, 0, p0.pos, p0.dir)
-          p0.foldAmt = 1
-          p0.gearDown = true
-          p0.propRpm = 0
-          p0.bank = 0
-          p0.status = '승강기 상승 중'
-        } else if (t < 3.7) {
-          const u = smoothstep((t - 2.1) / 1.6)
-          const lx = lerp(LIFT_X, TAKEOFF_START_X, u)
-          deckToWorld(lx, DECK_Y, 0, 1, 0, 0, p0.pos, p0.dir)
-          p0.foldAmt = 1 - smoothstep((t - 2.4) / 1.1)
-          p0.gearDown = true
-          p0.propRpm = lerp(8, 42, u)
-          p0.bank = 0
-          p0.status = '날개 전개 · 활주 준비'
-        } else if (t < 6.1) {
-          const u = (t - 3.7) / 2.4
-          const lx = lerp(TAKEOFF_START_X, BOW_LIFTOFF_X, easeInQuad(u))
-          const pitchUp = u > 0.72 ? smoothstep((u - 0.72) / 0.28) * 0.16 : 0
-          deckToWorld(
-            lx,
-            DECK_Y + (u > 0.85 ? smoothstep((u - 0.85) / 0.15) * 0.22 : 0),
-            0,
-            Math.cos(pitchUp),
-            Math.sin(pitchUp),
-            0,
-            p0.pos,
-            p0.dir,
-          )
-          p0.foldAmt = 0
-          p0.gearDown = true
-          p0.propRpm = 56
-          p0.bank = 0
-          p0.status = '비행갑판 이함 활주!'
-        } else {
-          // Plane 0 climbs smoothly ahead while waiting for Plane 1
-          const ct = t - 6.1
-          const u = clamp(ct / 6.5, 0, 1)
-          const x = BOW_LIFTOFF_X + ct * 7.8
-          const y = 2.52 + 12.2 * easeOutCubic(u)
-          const z = -6.5 * smoothstep(u)
-          const dx = 7.8
-          const dy = (12.2 / 6.5) * 3 * Math.pow(1 - u, 2)
-          const dz = (-6.5 / 6.5) * 6 * u * (1 - u)
-          p0.pos.set(x, y, z)
-          p0.dir.set(dx, dy, dz).normalize()
-          p0.bank = -0.18 * Math.sin(u * Math.PI)
-          p0.foldAmt = 0
-          p0.gearDown = ct < 0.7
-          p0.propRpm = 58
-          p0.status = '상승 · 2번기 합류 대기'
-        }
-
-        // Plane 1 launch sequence
-        const p1 = planes[1]
-        if (t < 4.9) {
-          deckToWorld(HANGAR_WAIT_X, HANGAR_Y, 0, 1, 0, 0, p1.pos, p1.dir)
-          p1.foldAmt = 1
-          p1.gearDown = true
-          p1.propRpm = 0
-          p1.bank = 0
-          p1.status = '격납고 출격 대기'
-        } else if (t < 6.3) {
-          const u = smoothstep((t - 4.9) / 1.4)
-          const lx = lerp(HANGAR_WAIT_X, LIFT_X, u)
-          deckToWorld(lx, HANGAR_Y, 0, 1, 0, 0, p1.pos, p1.dir)
-          p1.foldAmt = 1
-          p1.gearDown = true
-          p1.propRpm = 0
-          p1.bank = 0
-          p1.status = '승강기 이동 중'
-        } else if (t < 8.4) {
-          deckToWorld(LIFT_X, liftY, 0, 1, 0, 0, p1.pos, p1.dir)
-          p1.foldAmt = 1
-          p1.gearDown = true
-          p1.propRpm = 0
-          p1.bank = 0
-          p1.status = '승강기 상승 중'
-        } else if (t < 10.0) {
-          const u = smoothstep((t - 8.4) / 1.6)
-          const lx = lerp(LIFT_X, TAKEOFF_START_X, u)
-          deckToWorld(lx, DECK_Y, 0, 1, 0, 0, p1.pos, p1.dir)
-          p1.foldAmt = 1 - smoothstep((t - 8.7) / 1.1)
-          p1.gearDown = true
-          p1.propRpm = lerp(8, 42, u)
-          p1.bank = 0
-          p1.status = '날개 전개 · 활주 준비'
-        } else if (t < 12.4) {
-          const u = (t - 10.0) / 2.4
-          const lx = lerp(TAKEOFF_START_X, BOW_LIFTOFF_X, easeInQuad(u))
-          const pitchUp = u > 0.72 ? smoothstep((u - 0.72) / 0.28) * 0.16 : 0
-          deckToWorld(
-            lx,
-            DECK_Y + (u > 0.85 ? smoothstep((u - 0.85) / 0.15) * 0.22 : 0),
-            0,
-            Math.cos(pitchUp),
-            Math.sin(pitchUp),
-            0,
-            p1.pos,
-            p1.dir,
-          )
-          p1.foldAmt = 0
-          p1.gearDown = true
-          p1.propRpm = 56
-          p1.bank = 0
-          p1.status = '비행갑판 이함 활주!'
-        } else {
-          const ct = t - 12.4
-          p1.pos.set(BOW_LIFTOFF_X + ct * 11.5, 2.52 + ct * 4.5, ct * 0.4)
-          p1.dir.set(11.5, 4.5, 0.4).normalize()
-          p1.foldAmt = 0
-          p1.gearDown = false
-          p1.propRpm = 58
-          p1.bank = 0
-          p1.status = '이함 완료 · 상승 중'
-        }
-
-        maxPropLevel = Math.max(p0.propRpm, p1.propRpm) / 58
-
-        if (t >= 12.6) {
-          for (const p of planes) {
-            p.snapPos.copy(p.pos)
-            p.snapDir.copy(p.dir)
+          // =================================================================
+          // TAIHO — CENTERLINE ARMORED DECK ELEVATOR CHOREOGRAPHY
+          // =================================================================
+          if (!launchCutawayAutoDone && t >= 2.1) {
+            launchCutawayAutoDone = true
+            if (cutaway && !userCamOverride) {
+              applyCutaway(false)
+              selectCamMode('deck', false)
+            }
           }
-          phase = 'transit'
-          phaseTime = 0
-          if (!cutaway && !userCamOverride) {
-            selectCamMode('follow', false)
+
+          if (t < 2.1) {
+            liftY = lerp(deck.hangarY, deck.deckY, smoothstep(t / 2.1))
+          } else if (t < 3.3) {
+            liftY = deck.deckY
+          } else if (t < 4.9) {
+            liftY = lerp(deck.deckY, deck.hangarY, smoothstep((t - 3.3) / 1.6))
+          } else if (t < 6.3) {
+            liftY = deck.hangarY
+          } else if (t < 8.4) {
+            if (t - dt < 6.3 && liftSoundCooldown <= 0) {
+              audio.liftHum()
+              liftSoundCooldown = 1.5
+            }
+            liftY = lerp(deck.hangarY, deck.deckY, smoothstep((t - 6.3) / 2.1))
+          } else {
+            liftY = deck.deckY
           }
-          setNotice('편대 합류 완료 · 목표 전함으로 접근 중!', 'good', 2.4)
+
+          // Plane 0 launch sequence
+          const p0 = planes[0]
+          if (t < 2.1) {
+            deckToWorld(deck.liftX, liftY, deck.liftZ, 1, 0, 0, p0.pos, p0.dir)
+            p0.foldAmt = 1
+            p0.gearDown = true
+            p0.propRpm = 0
+            p0.bank = 0
+            p0.status = '중앙 승강기 상승 중'
+          } else if (t < 3.7) {
+            const u = smoothstep((t - 2.1) / 1.6)
+            const lx = lerp(deck.liftX, deck.takeoffStartX, u)
+            deckToWorld(lx, deck.deckY, 0, 1, 0, 0, p0.pos, p0.dir)
+            p0.foldAmt = 1 - smoothstep((t - 2.4) / 1.1)
+            p0.gearDown = true
+            p0.propRpm = lerp(8, 42, u)
+            p0.bank = 0
+            p0.status = '날개 전개 · 활주 준비'
+          } else if (t < 6.1) {
+            const u = (t - 3.7) / 2.4
+            const lx = lerp(
+              deck.takeoffStartX,
+              deck.bowLiftoffX,
+              easeInQuad(u),
+            )
+            const pitchUp =
+              u > 0.72 ? smoothstep((u - 0.72) / 0.28) * 0.16 : 0
+            deckToWorld(
+              lx,
+              deck.deckY + (u > 0.85 ? smoothstep((u - 0.85) / 0.15) * 0.22 : 0),
+              0,
+              Math.cos(pitchUp),
+              Math.sin(pitchUp),
+              0,
+              p0.pos,
+              p0.dir,
+            )
+            p0.foldAmt = 0
+            p0.gearDown = true
+            p0.propRpm = 56
+            p0.bank = 0
+            p0.status = '비행갑판 이함 활주!'
+          } else {
+            captureLiftoff(p0)
+            const ct = t - 6.1
+            const u = clamp(ct / 6.5, 0, 1)
+            const fwdSpeed = 7.8 + p0.liftoffCarrierSpeed * 0.6
+            const fwdDist = ct * fwdSpeed
+            const sideOff = -6.5 * smoothstep(u)
+            const y = p0.liftoffPos.y + 12.2 * easeOutCubic(u)
+            const dy = (12.2 / 6.5) * 3 * Math.pow(1 - u, 2)
+            const dSide = (-6.5 / 6.5) * 6 * u * (1 - u)
+            p0.pos
+              .copy(p0.liftoffPos)
+              .addScaledVector(p0.liftoffFwd, fwdDist)
+              .addScaledVector(p0.liftoffSide, sideOff)
+            p0.pos.y = y
+            p0.dir
+              .copy(p0.liftoffFwd)
+              .multiplyScalar(fwdSpeed)
+              .addScaledVector(p0.liftoffSide, dSide)
+            p0.dir.y = dy
+            p0.dir.normalize()
+            p0.bank = -0.18 * Math.sin(u * Math.PI)
+            p0.foldAmt = 0
+            p0.gearDown = ct < 0.7
+            p0.propRpm = 58
+            p0.status = '상승 · 2번기 합류 대기'
+          }
+
+          // Plane 1 launch sequence
+          const p1 = planes[1]
+          if (t < 4.9) {
+            deckToWorld(
+              deck.hangarWaitX,
+              deck.hangarY,
+              deck.hangarWaitZ,
+              1,
+              0,
+              0,
+              p1.pos,
+              p1.dir,
+            )
+            p1.foldAmt = 1
+            p1.gearDown = true
+            p1.propRpm = 0
+            p1.bank = 0
+            p1.status = '격납고 출격 대기'
+          } else if (t < 6.3) {
+            const u = smoothstep((t - 4.9) / 1.4)
+            const lx = lerp(deck.hangarWaitX, deck.liftX, u)
+            const lz = lerp(deck.hangarWaitZ, deck.liftZ, u)
+            deckToWorld(lx, deck.hangarY, lz, 1, 0, 0, p1.pos, p1.dir)
+            p1.foldAmt = 1
+            p1.gearDown = true
+            p1.propRpm = 0
+            p1.bank = 0
+            p1.status = '승강기 이동 중'
+          } else if (t < 8.4) {
+            deckToWorld(deck.liftX, liftY, deck.liftZ, 1, 0, 0, p1.pos, p1.dir)
+            p1.foldAmt = 1
+            p1.gearDown = true
+            p1.propRpm = 0
+            p1.bank = 0
+            p1.status = '중앙 승강기 상승 중'
+          } else if (t < 10.0) {
+            const u = smoothstep((t - 8.4) / 1.6)
+            const lx = lerp(deck.liftX, deck.takeoffStartX, u)
+            deckToWorld(lx, deck.deckY, 0, 1, 0, 0, p1.pos, p1.dir)
+            p1.foldAmt = 1 - smoothstep((t - 8.7) / 1.1)
+            p1.gearDown = true
+            p1.propRpm = lerp(8, 42, u)
+            p1.bank = 0
+            p1.status = '날개 전개 · 활주 준비'
+          } else if (t < 12.4) {
+            const u = (t - 10.0) / 2.4
+            const lx = lerp(
+              deck.takeoffStartX,
+              deck.bowLiftoffX,
+              easeInQuad(u),
+            )
+            const pitchUp =
+              u > 0.72 ? smoothstep((u - 0.72) / 0.28) * 0.16 : 0
+            deckToWorld(
+              lx,
+              deck.deckY + (u > 0.85 ? smoothstep((u - 0.85) / 0.15) * 0.22 : 0),
+              0,
+              Math.cos(pitchUp),
+              Math.sin(pitchUp),
+              0,
+              p1.pos,
+              p1.dir,
+            )
+            p1.foldAmt = 0
+            p1.gearDown = true
+            p1.propRpm = 56
+            p1.bank = 0
+            p1.status = '비행갑판 이함 활주!'
+          } else {
+            captureLiftoff(p1)
+            const ct = t - 12.4
+            const fwdSpeed = 11.5 + p1.liftoffCarrierSpeed * 0.6
+            p1.pos
+              .copy(p1.liftoffPos)
+              .addScaledVector(p1.liftoffFwd, ct * fwdSpeed)
+              .addScaledVector(p1.liftoffSide, ct * 0.4)
+            p1.pos.y = p1.liftoffPos.y + ct * 4.5
+            p1.dir
+              .copy(p1.liftoffFwd)
+              .multiplyScalar(fwdSpeed)
+              .addScaledVector(p1.liftoffSide, 0.4)
+            p1.dir.y = 4.5
+            p1.dir.normalize()
+            p1.foldAmt = 0
+            p1.gearDown = false
+            p1.propRpm = 58
+            p1.bank = 0
+            p1.status = '이함 완료 · 상승 중'
+          }
+
+          maxPropLevel = Math.max(p0.propRpm, p1.propRpm) / 58
+
+          if (t >= 12.6) {
+            for (const p of planes) {
+              p.snapPos.copy(p.pos)
+              p.snapDir.copy(p.dir)
+            }
+            transitOrigin.set(carrierBoat.x, 0, carrierBoat.z)
+            phase = 'transit'
+            phaseTime = 0
+            if (!cutaway && !userCamOverride) {
+              selectCamMode('follow', false)
+            }
+            setNotice('편대 합류 완료 · 목표 전함으로 접근 중!', 'good', 2.4)
+          }
         }
       } else if (phase === 'transit') {
         phaseTime += dt
@@ -1824,7 +2886,6 @@ export default function Carrier({
         const su = smoothstep(u)
         getTargetFrame()
 
-        // Desired attack entry point relative to live target ship
         const entryDist = currentKind === 'torpedo' ? 46 : 36
         const entryAlt = currentKind === 'torpedo' ? 3.5 : 27.5
         const entryPos = tmpV1
@@ -1833,7 +2894,6 @@ export default function Carrier({
           .addScaledVector(tmpAxisV, currentKind === 'torpedo' ? 12 : 4)
         entryPos.y = entryAlt
 
-        // Smooth cubic Bezier from snapPos -> entryPos for each plane
         for (const p of planes) {
           const wingOffU =
             p.id === 0 ? 0 : currentKind === 'torpedo' ? -3.4 : -3.8
@@ -1848,17 +2908,16 @@ export default function Carrier({
           endPos.y += wingOffY
 
           const p0Pos = p.snapPos
-          const ctrl1 = p0Pos.clone().addScaledVector(p.snapDir, 18)
+          const ctrl1 = tmpV4.copy(p0Pos).addScaledVector(p.snapDir, 18)
           ctrl1.y = Math.max(ctrl1.y, currentKind === 'dive' ? 19 : 11)
           const approachDir = tmpV3
             .copy(tmpTargetPos)
             .sub(entryPos)
             .setY(0)
             .normalize()
-          const ctrl2 = endPos.clone().addScaledVector(approachDir, -16)
+          const ctrl2 = tmpV5.copy(endPos).addScaledVector(approachDir, -16)
           ctrl2.y = currentKind === 'dive' ? entryAlt + 1.5 : entryAlt + 3.5
 
-          // Evaluate cubic Bezier & derivative
           const omt = 1 - su
           const x =
             omt * omt * omt * p0Pos.x +
@@ -1901,7 +2960,6 @@ export default function Carrier({
             currentKind === 'torpedo' ? '저고도 뇌격 접근' : '고고도 폭격 상승'
         }
 
-        // AA tracers begin in second half of transit
         if (u > 0.55) {
           aaTimer -= dt
           if (aaTimer <= 0) {
@@ -1954,13 +3012,11 @@ export default function Carrier({
           }
         }
       } else if (phase === 'attack') {
-        // Keep attack timing comfortable even if user enabled 2x speed
         const atkDt = dt / speedMult
         phaseTime += atkDt
         const u = clamp(phaseTime / ATTACK_WINDOW, 0, 1)
         getTargetFrame()
 
-        // Oscillating timing needle influenced by weather speed & turbulence
         attackPhaseAcc += atkDt * wr.cursorSpeed * 2.55
         const jitterVal =
           wr.jitter > 0
@@ -1970,7 +3026,6 @@ export default function Carrier({
         attackCursor = clamp(Math.sin(attackPhaseAcc) + jitterVal, -0.96, 0.96)
 
         if (currentKind === 'torpedo') {
-          // Low-level torpedo run skimming over the waves toward target broadside
           const runDist = lerp(46, 15.5, u)
           const runSide = lerp(12, 3.5, u)
           const runAlt = lerp(3.5, 1.85, smoothstep(u))
@@ -2005,7 +3060,6 @@ export default function Carrier({
             p.status = '어뢰 투하 조준!'
           }
         } else {
-          // Steep ~60° dive bombing plunge toward target ship
           const runDist = lerp(36, 9.5, u)
           const runSide = lerp(4, 0.5, u)
           const runAlt = lerp(27.5, 8.2, Math.pow(u, 1.06))
@@ -2044,7 +3098,6 @@ export default function Carrier({
           diveAudioPitch = 0.85
         }
 
-        // Heavy AA tracers & flak bursts during attack run!
         aaTimer -= atkDt
         if (aaTimer <= 0) {
           aaTimer = 0.16 + Math.random() * 0.14
@@ -2083,7 +3136,6 @@ export default function Carrier({
 
         maxPropLevel = 1.0
 
-        // Auto-assist if player didn't press within the window
         if (phaseTime >= ATTACK_WINDOW) {
           executeAttackRelease(true)
         }
@@ -2093,16 +3145,14 @@ export default function Carrier({
         const u = clamp(phaseTime / dur, 0, 1)
         getTargetFrame()
 
-        // Pull-out & egress flight path for both planes (continuous from snapPos at u=0)
         for (const p of planes) {
           if (currentKind === 'torpedo') {
-            // Bank hard right/upward to climb over/around enemy ship safely
             const turn = smoothstep(u)
             const fwdRun = u * 48
             const sideSwing = Math.pow(turn, 1.35) * (28 + p.id * 4.0)
             const climbY =
               p.snapPos.y + Math.pow(turn, 1.25) * (13.5 + p.id * 1.1)
-            const prevPos = p.pos.clone()
+            const prevPos = tmpV4.copy(p.pos)
             p.pos
               .copy(p.snapPos)
               .addScaledVector(tmpAxisU, fwdRun * (1 - 0.35 * turn))
@@ -2114,10 +3164,9 @@ export default function Carrier({
             p.bank = 0.62 * Math.sin(u * Math.PI)
             p.status = '어뢰 투하 · 회피 상승!'
           } else {
-            // Dramatic steep dive pull-out right above enemy masts -> zoom climb!
             const pull = smoothstep(clamp(u / 0.45, 0, 1))
             const climb = smoothstep(clamp((u - 0.32) / 0.68, 0, 1))
-            const prevPos = p.pos.clone()
+            const prevPos = tmpV4.copy(p.pos)
             const dipDepth = Math.min(
               7.2,
               Math.max(2.1, (p.snapPos.y - 6.8) * 0.55),
@@ -2137,11 +3186,10 @@ export default function Carrier({
             p.bank = 0.55 * Math.sin(climb * Math.PI)
             p.status = '폭탄 투하 · 급상승 이탈!'
 
-            // Wingtip condensation vapor during high-G pull-out
             if (u > 0.12 && u < 0.58 && Math.random() < 0.7) {
-              const wingR = new T.Vector3(0, 0, 0.9).applyQuaternion(
-                p.rig.root.quaternion,
-              )
+              const wingR = tmpV5
+                .set(0, 0, 0.9)
+                .applyQuaternion(p.rig.root.quaternion)
               for (const s of [-1, 1]) {
                 spawnParticle(
                   p.pos.x + wingR.x * s,
@@ -2163,10 +3211,9 @@ export default function Carrier({
           p.propRpm = 64
         }
 
-        // Step live torpedoes & bombs!
+        // Step live torpedoes & bombs
         for (const o of ordnances) {
           if (!o.active || o.impacted) continue
-          // Keep targetPos synced to live moving battleship
           o.targetPos.copy(o.aimLocal).applyMatrix4(targetShip.root.matrixWorld)
           if (o.kind === 'torpedo') o.targetPos.y = 0
           if (!o.launched) {
@@ -2183,7 +3230,6 @@ export default function Carrier({
               o.vel.copy(horiz).multiplyScalar(17.5)
               o.vel.y = -4.2
             } else {
-              // Exact ballistic velocity to reach targetPos in ~0.95s
               const flightT = 0.92
               const g = -18
               o.vel.set(
@@ -2203,7 +3249,6 @@ export default function Carrier({
                 o.inWater = true
                 o.pos.y = -0.04
                 audio.splash()
-                // Torpedo water-entry splash
                 for (let k = 0; k < 10; k++) {
                   const a = Math.random() * Math.PI * 2
                   spawnParticle(
@@ -2222,7 +3267,6 @@ export default function Carrier({
                 }
               }
             } else {
-              // Steer steadily toward live updated target point if willHit
               const dest = o.targetPos
               const toDest = tmpV1.copy(dest).sub(o.pos).setY(0)
               const dist = toDest.length()
@@ -2243,7 +3287,6 @@ export default function Carrier({
               o.pos.addScaledVector(o.vel, dt)
               o.pos.y = -0.04
 
-              // Highly visible bubbling underwater torpedo wake!
               o.wakeAcc += dt
               if (o.wakeAcc >= 0.028) {
                 o.wakeAcc = 0
@@ -2274,7 +3317,6 @@ export default function Carrier({
               tmpMat,
             )
           } else {
-            // Dive bomb ballistic plunge
             o.vel.y -= 18 * dt
             o.pos.addScaledVector(o.vel, dt)
             o.mesh.position.copy(o.pos)
@@ -2289,7 +3331,6 @@ export default function Carrier({
               tmpBankUp,
               tmpMat,
             )
-            // Faint bomb fall trail
             o.wakeAcc += dt
             if (o.wakeAcc >= 0.04) {
               o.wakeAcc = 0
@@ -2320,7 +3361,6 @@ export default function Carrier({
           }
         }
 
-        // Remaining sporadic AA as planes pull out
         if (u < 0.45) {
           aaTimer -= dt
           if (aaTimer <= 0) {
@@ -2341,7 +3381,6 @@ export default function Carrier({
 
         maxPropLevel = 0.95
         if (phaseTime >= dur) {
-          // Ensure score finalized if any ordnance still flying
           if (strikeResolvedCount < ordnances.length) {
             for (const o of ordnances) {
               if (!o.impacted) {
@@ -2363,9 +3402,19 @@ export default function Carrier({
             p.snapPos.copy(p.pos)
             p.snapDir.copy(p.dir)
           }
+          // Pick downwind return side based on which side of the live moving carrier the planes are on
+          const relX = planes[0].snapPos.x - carrierBoat.x
+          const relZ = planes[0].snapPos.z - carrierBoat.z
+          const sideDot =
+            relX * -Math.sin(carrierBoat.yaw) + relZ * Math.cos(carrierBoat.yaw)
+          returnTurnSide = sideDot >= 0 ? 1 : -1
           phase = 'return'
           phaseTime = 0
-          setNotice('공격 완료 · 모함 다이호로 복귀 비행 중', 'good', 2.4)
+          setNotice(
+            `공격 완료 · 모함 ${CARRIER_SPECS[activeCarrierId].name}로 복귀 비행 중`,
+            'good',
+            2.4,
+          )
         }
       } else if (phase === 'return') {
         phaseTime += dt
@@ -2373,20 +3422,27 @@ export default function Carrier({
         const u = clamp(phaseTime / dur, 0, 1)
         const su = smoothstep(u)
 
-        // Wide graceful return arc lining up astern of Taiho along z = 0!
-        // Plane 0 lines up at (-58, 11.2, 0); Plane 1 spaced behind at (-88, 16.5, 0)
+        // Dynamic live carrier-frame return arc!
+        // Endpoints & final turn control point track the moving, turning carrier every frame.
         for (const p of planes) {
-          const endPos =
-            p.id === 0
-              ? new T.Vector3(-58, 11.2, 0)
-              : new T.Vector3(-88, 16.5, 0)
+          const endLocalX = p.id === 0 ? -58 : -88
+          const endAlt = p.id === 0 ? 11.2 : 16.5
+          const endPos = tmpV1
+          carrierHeadingToWorld(endLocalX, endAlt, 0, endPos)
+
           const p0Pos = p.snapPos
-          const ctrl1 = new T.Vector3(
-            p0Pos.x - 10,
-            Math.max(16, p0Pos.y + 4),
-            Math.max(42, p0Pos.z + 36),
+          const ctrl1 = tmpV2.copy(p0Pos).addScaledVector(p.snapDir, 24)
+          ctrl1.y = Math.max(16, p0Pos.y + 4)
+
+          const ctrl2 = tmpV3
+          carrierHeadingToWorld(
+            endLocalX - 18,
+            endAlt + 4,
+            returnTurnSide * 26,
+            ctrl2,
           )
-          const ctrl2 = new T.Vector3(endPos.x - 18, endPos.y + 4, 24)
+
+          const prevPos = tmpV4.copy(p.pos)
           const omt = 1 - su
           const x =
             omt * omt * omt * p0Pos.x +
@@ -2404,22 +3460,28 @@ export default function Carrier({
             3 * omt * su * su * ctrl2.z +
             su * su * su * endPos.z
 
-          const tx =
-            3 * omt * omt * (ctrl1.x - p0Pos.x) +
-            6 * omt * su * (ctrl2.x - ctrl1.x) +
-            3 * su * su * (endPos.x - ctrl2.x)
-          const ty =
-            3 * omt * omt * (ctrl1.y - p0Pos.y) +
-            6 * omt * su * (ctrl2.y - ctrl1.y) +
-            3 * su * su * (endPos.y - ctrl2.y)
-          const tz =
-            3 * omt * omt * (ctrl1.z - p0Pos.z) +
-            6 * omt * su * (ctrl2.z - ctrl1.z) +
-            3 * su * su * (endPos.z - ctrl2.z)
-
           p.pos.set(x, y, z)
-          p.dir.set(tx, ty, tz).normalize()
-          p.bank = 0.45 * Math.sin(u * Math.PI)
+          if (phaseTime > dt) {
+            tmpV5.copy(p.pos).sub(prevPos)
+            if (tmpV5.lengthSq() > 1e-6) {
+              p.dir.copy(tmpV5).normalize()
+            }
+          } else {
+            const tx =
+              3 * omt * omt * (ctrl1.x - p0Pos.x) +
+              6 * omt * su * (ctrl2.x - ctrl1.x) +
+              3 * su * su * (endPos.x - ctrl2.x)
+            const ty =
+              3 * omt * omt * (ctrl1.y - p0Pos.y) +
+              6 * omt * su * (ctrl2.y - ctrl1.y) +
+              3 * su * su * (endPos.y - ctrl2.y)
+            const tz =
+              3 * omt * omt * (ctrl1.z - p0Pos.z) +
+              6 * omt * su * (ctrl2.z - ctrl1.z) +
+              3 * su * su * (endPos.z - ctrl2.z)
+            p.dir.set(tx, ty, tz).normalize()
+          }
+          p.bank = returnTurnSide * 0.45 * Math.sin(u * Math.PI)
           p.foldAmt = 0
           p.gearDown = false
           p.propRpm = 54
@@ -2440,9 +3502,9 @@ export default function Carrier({
       } else if (phase === 'landing') {
         phaseTime += dt
         const t = phaseTime
-        liftY = DECK_Y
+        liftY = deck.deckY
 
-        // Helper for smooth final approach & deck rollout
+        // 100% live carrier-frame final approach, arrested touchdown, rollout & parking!
         const updateLandingPlane = (
           p: PlaneActor,
           localT: number,
@@ -2451,12 +3513,11 @@ export default function Carrier({
           idx: 0 | 1,
         ) => {
           if (localT < 0) {
-            // Plane 1 still approaching from (-88, 16.5, 0) -> (-58, 11.2, 0)
             const preU = clamp((localT + 3.6) / 3.6, 0, 1)
-            const x = lerp(-88, -58, preU)
-            const y = lerp(16.5, 11.2, preU)
-            p.pos.set(x, y, 0)
-            p.dir.set(30, -5.3, 0).normalize()
+            const lx = lerp(-88, -58, preU)
+            const ly = lerp(16.5, 11.2, preU)
+            carrierHeadingToWorld(lx, ly, 0, p.pos)
+            carrierHeadingDirToWorld(30, -5.3, 0, p.dir)
             p.bank = wr.isRough ? Math.sin(simTime * 3.5) * 0.08 : 0
             p.gearDown = preU > 0.72
             p.foldAmt = 0
@@ -2466,52 +3527,67 @@ export default function Carrier({
           }
 
           if (localT < 3.4) {
-            // Final glide slope (-58, 11.2, 0) -> touchdown (-12.6, DECK_Y, 0)
             const u = localT / 3.4
-            const x = lerp(-58, LAND_TOUCH_X, u)
-            const glideY = lerp(11.2, DECK_Y, Math.pow(u, 0.86))
+            const lx = lerp(-58, deck.landTouchX, u)
+            const glideY = lerp(11.2, deck.deckY, Math.pow(u, 0.86))
             const flare = u > 0.78 ? smoothstep((u - 0.78) / 0.22) * 0.14 : 0
             const pitch = -0.14 * (1 - u) + flare
             const rock = wr.isRough
               ? Math.sin(simTime * 4.2 + idx * 2) * 0.09 * (1 - u)
               : 0
-            // Blend smoothly into carrier deck frame near touchdown
-            const deckBlend = smoothstep((u - 0.72) / 0.28)
+
+            // Blend smoothly from carrier horizontal heading frame into pitching/heaving deck frame near touchdown!
+            const deckBlend = smoothstep((u - 0.65) / 0.35)
+            carrierHeadingToWorld(lx, glideY, 0, tmpV1)
+            carrierHeadingDirToWorld(
+              Math.cos(pitch),
+              Math.sin(pitch),
+              0,
+              tmpV2,
+            )
             deckToWorld(
-              x,
+              lx,
               glideY,
               0,
               Math.cos(pitch),
               Math.sin(pitch),
               0,
-              tmpV1,
-              tmpV2,
+              tmpV3,
+              tmpV4,
             )
-            p.pos.set(x, glideY, 0).lerp(tmpV1, deckBlend)
-            p.dir
-              .set(Math.cos(pitch), Math.sin(pitch), 0)
-              .normalize()
-              .lerp(tmpV2, deckBlend)
-              .normalize()
+            p.pos.copy(tmpV1).lerp(tmpV3, deckBlend)
+            p.dir.copy(tmpV2).lerp(tmpV4, deckBlend).normalize()
             p.bank = rock
             p.gearDown = true
             p.foldAmt = 0
             p.propRpm = lerp(48, 34, u)
             p.status = '최종 착함 접근!'
           } else if (localT < 5.7) {
-            // Touchdown & arresting wire rapid deceleration + taxi to park spot
             if (!touchdownFired[idx]) {
               touchdownFired[idx] = true
               audio.touchdown()
-              deckToWorld(LAND_TOUCH_X, DECK_Y + 0.08, 0, 1, 0, 0, tmpV1, tmpV2)
+              deckToWorld(
+                deck.landTouchX,
+                deck.deckY + 0.08,
+                0,
+                1,
+                0,
+                0,
+                tmpV1,
+                tmpV2,
+              )
+              const cs = Math.cos(carrierBoat.yaw)
+              const sn = Math.sin(carrierBoat.yaw)
               for (let k = 0; k < 8; k++) {
+                const back = -1.8 - Math.random() * 1.4
+                const side = (Math.random() - 0.5) * 1.2
                 spawnParticle(
                   tmpV1.x + (Math.random() - 0.5) * 0.4,
                   tmpV1.y,
                   tmpV1.z + (Math.random() - 0.5) * 0.5,
-                  -1.8 - Math.random() * 1.4,
+                  back * cs - side * sn,
                   0.45 + Math.random() * 0.6,
-                  (Math.random() - 0.5) * 1.2,
+                  back * sn + side * cs,
                   0.65,
                   0.28,
                   0.95,
@@ -2521,7 +3597,7 @@ export default function Carrier({
             }
             const u = (localT - 3.4) / 2.3
             const decel = easeOutCubic(u)
-            const lx = lerp(LAND_TOUCH_X, parkX, decel)
+            const lx = lerp(deck.landTouchX, parkX, decel)
             const lz = lerp(
               0,
               parkZ,
@@ -2533,7 +3609,7 @@ export default function Carrier({
                 : 0
             deckToWorld(
               lx,
-              DECK_Y,
+              deck.deckY,
               lz,
               Math.cos(yawShift),
               0,
@@ -2547,9 +3623,8 @@ export default function Carrier({
             p.propRpm = lerp(34, 16, u)
             p.status = u < 0.5 ? '착함 성공 · 감속 중!' : '갑판 주기장 이동'
           } else {
-            // Fold wings on deck
             const u = smoothstep((localT - 5.7) / 1.4)
-            deckToWorld(parkX, DECK_Y, parkZ, 1, 0, 0, p.pos, p.dir)
+            deckToWorld(parkX, deck.deckY, parkZ, 1, 0, 0, p.pos, p.dir)
             p.bank = 0
             p.gearDown = true
             p.foldAmt = u
@@ -2558,8 +3633,8 @@ export default function Carrier({
           }
         }
 
-        updateLandingPlane(planes[0], t, PARK_0_X, PARK_0_Z, 0)
-        updateLandingPlane(planes[1], t - 3.6, PARK_1_X, 0, 1)
+        updateLandingPlane(planes[0], t, deck.park0X, deck.park0Z, 0)
+        updateLandingPlane(planes[1], t - 3.6, deck.park1X, deck.park1Z, 1)
 
         maxPropLevel = Math.max(planes[0].propRpm, planes[1].propRpm) / 58
         if (t >= 10.9) {
@@ -2574,138 +3649,442 @@ export default function Carrier({
         const p0 = planes[0]
         const p1 = planes[1]
 
-        // Plane 1 rolls onto elevator (0..1.5), descends (1.5..3.3), rolls into hangar (3.3..4.7)
-        // Elevator rises empty (4.7..6.2)
-        // Plane 0 rolls onto elevator (6.2..7.9), descends (7.9..9.6)
-        // Maintenance & rearming (9.6..11.4)
-        if (t < 1.5) {
-          liftY = DECK_Y
-          const u = smoothstep(t / 1.5)
-          deckToWorld(
-            lerp(PARK_1_X, LIFT_X, u),
-            DECK_Y,
-            0,
-            1,
-            0,
-            0,
-            p1.pos,
-            p1.dir,
-          )
-          deckToWorld(PARK_0_X, DECK_Y, PARK_0_Z, 1, 0, 0, p0.pos, p0.dir)
-          p1.propRpm = lerp(8, 0, u)
-          p0.propRpm = 6
-          p1.status = '승강기 진입 중'
-          p0.status = '격납 대기 (갑판)'
-        } else if (t < 3.3) {
-          if (t - dt < 1.5 && liftSoundCooldown <= 0) {
-            audio.liftHum()
-            liftSoundCooldown = 1.4
+        if (isDeckEdge) {
+          // =================================================================
+          // USS WASP (CV-18) — DECK-EDGE LATERAL STOW CHOREOGRAPHY
+          // Plane 1 taxis laterally off unbroken deck onto port lift -> lowers -> rolls into open hangar
+          // Lift rises empty -> Plane 0 taxis laterally onto port lift -> lowers alongside hull -> ready!
+          // =================================================================
+          const totalDur = 11.8
+          if (t < 1.8) {
+            liftY = deck.deckY
+            const u = clamp(t / 1.8, 0, 1)
+            const su = smoothstep(u)
+            const lx = lerp(deck.park1X, deck.liftX, su)
+            const lz = lerp(
+              deck.park1Z,
+              deck.liftZ,
+              smoothstep(clamp((u - 0.25) / 0.75, 0, 1)),
+            )
+            const yawLoc = -Math.sin(u * Math.PI) * 0.52
+            deckToWorld(
+              lx,
+              deck.deckY,
+              lz,
+              Math.cos(yawLoc),
+              0,
+              Math.sin(yawLoc),
+              p1.pos,
+              p1.dir,
+            )
+            deckToWorld(
+              deck.park0X,
+              deck.deckY,
+              deck.park0Z,
+              1,
+              0,
+              0,
+              p0.pos,
+              p0.dir,
+            )
+            p1.propRpm = lerp(8, 0, u)
+            p0.propRpm = 6
+            p1.status = '좌현 선측 승강기 진입'
+            p0.status = '격납 대기 (갑판)'
+          } else if (t < 3.5) {
+            if (t - dt < 1.8 && liftSoundCooldown <= 0) {
+              audio.liftHum()
+              liftSoundCooldown = 1.4
+            }
+            liftY = lerp(deck.deckY, deck.hangarY, smoothstep((t - 1.8) / 1.7))
+            deckToWorld(deck.liftX, liftY, deck.liftZ, 1, 0, 0, p1.pos, p1.dir)
+            deckToWorld(
+              deck.park0X,
+              deck.deckY,
+              deck.park0Z,
+              1,
+              0,
+              0,
+              p0.pos,
+              p0.dir,
+            )
+            p1.propRpm = 0
+            p0.propRpm = 5
+            p1.status = '선측 승강기 하강 중'
+            p0.status = '격납 대기 (갑판)'
+          } else if (t < 4.9) {
+            liftY = deck.hangarY
+            const u = smoothstep((t - 3.5) / 1.4)
+            deckToWorld(
+              lerp(deck.liftX, deck.hangarWaitX, u),
+              deck.hangarY,
+              lerp(deck.liftZ, deck.hangarWaitZ, u),
+              1,
+              0,
+              0,
+              p1.pos,
+              p1.dir,
+            )
+            deckToWorld(
+              deck.park0X,
+              deck.deckY,
+              deck.park0Z,
+              1,
+              0,
+              0,
+              p0.pos,
+              p0.dir,
+            )
+            p1.propRpm = 0
+            p0.propRpm = 5
+            p1.status = '개방 격납고 입고 이동'
+            p0.status = '격납 대기 (갑판)'
+          } else if (t < 6.4) {
+            liftY = lerp(deck.hangarY, deck.deckY, smoothstep((t - 4.9) / 1.5))
+            deckToWorld(
+              deck.hangarWaitX,
+              deck.hangarY,
+              deck.hangarWaitZ,
+              1,
+              0,
+              0,
+              p1.pos,
+              p1.dir,
+            )
+            deckToWorld(
+              deck.park0X,
+              deck.deckY,
+              deck.park0Z,
+              1,
+              0,
+              0,
+              p0.pos,
+              p0.dir,
+            )
+            p1.propRpm = 0
+            p0.propRpm = 4
+            p1.status = '정비·재무장 진행'
+            p0.status = '선측 승강기 대기'
+          } else if (t < 8.3) {
+            liftY = deck.deckY
+            const u = clamp((t - 6.4) / 1.9, 0, 1)
+            const su = smoothstep(u)
+            const lx = lerp(deck.park0X, deck.liftX, su)
+            const lz = lerp(
+              deck.park0Z,
+              deck.liftZ,
+              smoothstep(clamp((u - 0.35) / 0.65, 0, 1)),
+            )
+            const yawLoc = -Math.sin(u * Math.PI) * 0.45
+            deckToWorld(
+              deck.hangarWaitX,
+              deck.hangarY,
+              deck.hangarWaitZ,
+              1,
+              0,
+              0,
+              p1.pos,
+              p1.dir,
+            )
+            deckToWorld(
+              lx,
+              deck.deckY,
+              lz,
+              Math.cos(yawLoc),
+              0,
+              Math.sin(yawLoc),
+              p0.pos,
+              p0.dir,
+            )
+            p1.propRpm = 0
+            p0.propRpm = lerp(4, 0, u)
+            p1.status = '정비·재무장 진행'
+            p0.status = '좌현 선측 승강기 진입'
+          } else if (t < 10.0) {
+            if (t - dt < 8.3 && liftSoundCooldown <= 0) {
+              audio.liftHum()
+              liftSoundCooldown = 1.4
+            }
+            liftY = lerp(deck.deckY, deck.hangarY, smoothstep((t - 8.3) / 1.7))
+            deckToWorld(
+              deck.hangarWaitX,
+              deck.hangarY,
+              deck.hangarWaitZ,
+              1,
+              0,
+              0,
+              p1.pos,
+              p1.dir,
+            )
+            deckToWorld(deck.liftX, liftY, deck.liftZ, 1, 0, 0, p0.pos, p0.dir)
+            p1.propRpm = 0
+            p0.propRpm = 0
+            p1.status = '정비·재무장 진행'
+            p0.status = '선측 승강기 하강 중'
+          } else {
+            liftY = deck.hangarY
+            deckToWorld(
+              deck.hangarWaitX,
+              deck.hangarY,
+              deck.hangarWaitZ,
+              1,
+              0,
+              0,
+              p1.pos,
+              p1.dir,
+            )
+            deckToWorld(
+              deck.liftX,
+              deck.hangarY,
+              deck.liftZ,
+              1,
+              0,
+              0,
+              p0.pos,
+              p0.dir,
+            )
+            p1.propRpm = 0
+            p0.propRpm = 0
+            p1.status = '재무장 완료!'
+            p0.status = '정비·재무장 중'
           }
-          liftY = lerp(DECK_Y, HANGAR_Y, smoothstep((t - 1.5) / 1.8))
-          deckToWorld(LIFT_X, liftY, 0, 1, 0, 0, p1.pos, p1.dir)
-          deckToWorld(PARK_0_X, DECK_Y, PARK_0_Z, 1, 0, 0, p0.pos, p0.dir)
-          p1.propRpm = 0
-          p0.propRpm = 5
-          p1.status = '격납고 하강 중'
-          p0.status = '격납 대기 (갑판)'
-        } else if (t < 4.7) {
-          liftY = HANGAR_Y
-          const u = smoothstep((t - 3.3) / 1.4)
-          deckToWorld(
-            lerp(LIFT_X, HANGAR_WAIT_X, u),
-            HANGAR_Y,
-            0,
-            1,
-            0,
-            0,
-            p1.pos,
-            p1.dir,
-          )
-          deckToWorld(PARK_0_X, DECK_Y, PARK_0_Z, 1, 0, 0, p0.pos, p0.dir)
-          p1.propRpm = 0
-          p0.propRpm = 5
-          p1.status = '격납고 정비 구역 이동'
-          p0.status = '격납 대기 (갑판)'
-        } else if (t < 6.2) {
-          liftY = lerp(HANGAR_Y, DECK_Y, smoothstep((t - 4.7) / 1.5))
-          deckToWorld(HANGAR_WAIT_X, HANGAR_Y, 0, 1, 0, 0, p1.pos, p1.dir)
-          deckToWorld(PARK_0_X, DECK_Y, PARK_0_Z, 1, 0, 0, p0.pos, p0.dir)
-          p1.propRpm = 0
-          p0.propRpm = 4
-          p1.status = '정비·재무장 진행'
-          p0.status = '승강기 대기'
-        } else if (t < 7.9) {
-          liftY = DECK_Y
-          const u = smoothstep((t - 6.2) / 1.7)
-          deckToWorld(HANGAR_WAIT_X, HANGAR_Y, 0, 1, 0, 0, p1.pos, p1.dir)
-          deckToWorld(
-            lerp(PARK_0_X, LIFT_X, u),
-            DECK_Y,
-            lerp(PARK_0_Z, 0, u),
-            1,
-            0,
-            0,
-            p0.pos,
-            p0.dir,
-          )
-          p1.propRpm = 0
-          p0.propRpm = lerp(4, 0, u)
-          p1.status = '정비·재무장 진행'
-          p0.status = '승강기 진입 중'
-        } else if (t < 9.6) {
-          if (t - dt < 7.9 && liftSoundCooldown <= 0) {
-            audio.liftHum()
-            liftSoundCooldown = 1.4
+
+          for (const p of planes) {
+            p.foldAmt = 1
+            p.gearDown = true
+            p.bank = 0
           }
-          liftY = lerp(DECK_Y, HANGAR_Y, smoothstep((t - 7.9) / 1.7))
-          deckToWorld(HANGAR_WAIT_X, HANGAR_Y, 0, 1, 0, 0, p1.pos, p1.dir)
-          deckToWorld(LIFT_X, liftY, 0, 1, 0, 0, p0.pos, p0.dir)
-          p1.propRpm = 0
-          p0.propRpm = 0
-          p1.status = '정비·재무장 진행'
-          p0.status = '격납고 하강 중'
+          maintProgress = clamp(t / totalDur, 0, 1)
+
+          if (t >= totalDur) {
+            phase = 'ready'
+            phaseTime = 0
+            maintProgress = 1
+            if (targetHp <= 0) {
+              targetHp = TARGET_MAX_HP
+              damageSmokes.length = 0
+            }
+            audio.readyChime()
+            setNotice('정비·재무장 완료! 다음 출격 준비 끝!', 'perfect', 2.8)
+            if (!cutaway && !userCamOverride) {
+              selectCamMode('overview', false)
+            }
+          }
         } else {
-          liftY = HANGAR_Y
-          deckToWorld(HANGAR_WAIT_X, HANGAR_Y, 0, 1, 0, 0, p1.pos, p1.dir)
-          deckToWorld(LIFT_X, HANGAR_Y, 0, 1, 0, 0, p0.pos, p0.dir)
-          p1.propRpm = 0
-          p0.propRpm = 0
-          p1.status = '재무장 완료!'
-          p0.status = '정비·재무장 중'
-        }
-
-        for (const p of planes) {
-          p.foldAmt = 1
-          p.gearDown = true
-          p.bank = 0
-        }
-        maintProgress = clamp(t / 11.4, 0, 1)
-
-        if (t >= 11.4) {
-          phase = 'ready'
-          phaseTime = 0
-          maintProgress = 1
-          if (targetHp <= 0) {
-            targetHp = TARGET_MAX_HP
-            damageSmokes.length = 0
+          // =================================================================
+          // TAIHO — CENTERLINE ELEVATOR STOW CHOREOGRAPHY
+          // =================================================================
+          const totalDur = 11.4
+          if (t < 1.5) {
+            liftY = deck.deckY
+            const u = smoothstep(t / 1.5)
+            deckToWorld(
+              lerp(deck.park1X, deck.liftX, u),
+              deck.deckY,
+              lerp(deck.park1Z, deck.liftZ, u),
+              1,
+              0,
+              0,
+              p1.pos,
+              p1.dir,
+            )
+            deckToWorld(
+              deck.park0X,
+              deck.deckY,
+              deck.park0Z,
+              1,
+              0,
+              0,
+              p0.pos,
+              p0.dir,
+            )
+            p1.propRpm = lerp(8, 0, u)
+            p0.propRpm = 6
+            p1.status = '중앙 승강기 진입 중'
+            p0.status = '격납 대기 (갑판)'
+          } else if (t < 3.3) {
+            if (t - dt < 1.5 && liftSoundCooldown <= 0) {
+              audio.liftHum()
+              liftSoundCooldown = 1.4
+            }
+            liftY = lerp(deck.deckY, deck.hangarY, smoothstep((t - 1.5) / 1.8))
+            deckToWorld(deck.liftX, liftY, deck.liftZ, 1, 0, 0, p1.pos, p1.dir)
+            deckToWorld(
+              deck.park0X,
+              deck.deckY,
+              deck.park0Z,
+              1,
+              0,
+              0,
+              p0.pos,
+              p0.dir,
+            )
+            p1.propRpm = 0
+            p0.propRpm = 5
+            p1.status = '격납고 하강 중'
+            p0.status = '격납 대기 (갑판)'
+          } else if (t < 4.7) {
+            liftY = deck.hangarY
+            const u = smoothstep((t - 3.3) / 1.4)
+            deckToWorld(
+              lerp(deck.liftX, deck.hangarWaitX, u),
+              deck.hangarY,
+              lerp(deck.liftZ, deck.hangarWaitZ, u),
+              1,
+              0,
+              0,
+              p1.pos,
+              p1.dir,
+            )
+            deckToWorld(
+              deck.park0X,
+              deck.deckY,
+              deck.park0Z,
+              1,
+              0,
+              0,
+              p0.pos,
+              p0.dir,
+            )
+            p1.propRpm = 0
+            p0.propRpm = 5
+            p1.status = '격납고 정비 구역 이동'
+            p0.status = '격납 대기 (갑판)'
+          } else if (t < 6.2) {
+            liftY = lerp(deck.hangarY, deck.deckY, smoothstep((t - 4.7) / 1.5))
+            deckToWorld(
+              deck.hangarWaitX,
+              deck.hangarY,
+              deck.hangarWaitZ,
+              1,
+              0,
+              0,
+              p1.pos,
+              p1.dir,
+            )
+            deckToWorld(
+              deck.park0X,
+              deck.deckY,
+              deck.park0Z,
+              1,
+              0,
+              0,
+              p0.pos,
+              p0.dir,
+            )
+            p1.propRpm = 0
+            p0.propRpm = 4
+            p1.status = '정비·재무장 진행'
+            p0.status = '승강기 대기'
+          } else if (t < 7.9) {
+            liftY = deck.deckY
+            const u = smoothstep((t - 6.2) / 1.7)
+            deckToWorld(
+              deck.hangarWaitX,
+              deck.hangarY,
+              deck.hangarWaitZ,
+              1,
+              0,
+              0,
+              p1.pos,
+              p1.dir,
+            )
+            deckToWorld(
+              lerp(deck.park0X, deck.liftX, u),
+              deck.deckY,
+              lerp(deck.park0Z, deck.liftZ, u),
+              1,
+              0,
+              0,
+              p0.pos,
+              p0.dir,
+            )
+            p1.propRpm = 0
+            p0.propRpm = lerp(4, 0, u)
+            p1.status = '정비·재무장 진행'
+            p0.status = '중앙 승강기 진입 중'
+          } else if (t < 9.6) {
+            if (t - dt < 7.9 && liftSoundCooldown <= 0) {
+              audio.liftHum()
+              liftSoundCooldown = 1.4
+            }
+            liftY = lerp(deck.deckY, deck.hangarY, smoothstep((t - 7.9) / 1.7))
+            deckToWorld(
+              deck.hangarWaitX,
+              deck.hangarY,
+              deck.hangarWaitZ,
+              1,
+              0,
+              0,
+              p1.pos,
+              p1.dir,
+            )
+            deckToWorld(deck.liftX, liftY, deck.liftZ, 1, 0, 0, p0.pos, p0.dir)
+            p1.propRpm = 0
+            p0.propRpm = 0
+            p1.status = '정비·재무장 진행'
+            p0.status = '격납고 하강 중'
+          } else {
+            liftY = deck.hangarY
+            deckToWorld(
+              deck.hangarWaitX,
+              deck.hangarY,
+              deck.hangarWaitZ,
+              1,
+              0,
+              0,
+              p1.pos,
+              p1.dir,
+            )
+            deckToWorld(
+              deck.liftX,
+              deck.hangarY,
+              deck.liftZ,
+              1,
+              0,
+              0,
+              p0.pos,
+              p0.dir,
+            )
+            p1.propRpm = 0
+            p0.propRpm = 0
+            p1.status = '재무장 완료!'
+            p0.status = '정비·재무장 중'
           }
-          audio.readyChime()
-          setNotice('정비·재무장 완료! 다음 출격 준비 끝!', 'perfect', 2.8)
-          if (!cutaway && !userCamOverride) {
-            selectCamMode('overview', false)
+
+          for (const p of planes) {
+            p.foldAmt = 1
+            p.gearDown = true
+            p.bank = 0
+          }
+          maintProgress = clamp(t / totalDur, 0, 1)
+
+          if (t >= totalDur) {
+            phase = 'ready'
+            phaseTime = 0
+            maintProgress = 1
+            if (targetHp <= 0) {
+              targetHp = TARGET_MAX_HP
+              damageSmokes.length = 0
+            }
+            audio.readyChime()
+            setNotice('정비·재무장 완료! 다음 출격 준비 끝!', 'perfect', 2.8)
+            if (!cutaway && !userCamOverride) {
+              selectCamMode('overview', false)
+            }
           }
         }
       }
 
       // 4. Apply elevator height & beacon colors
-      taiho.lift.position.y = liftY
+      carrier.lift.position.set(deck.liftX, liftY, deck.liftZ)
       liftMoving = Math.abs(liftY - prevLiftY) > 0.0006
       beaconMat.color.setHex(
         liftMoving
           ? Math.sin(waterTime * 14) > 0
             ? 0xffb833
             : 0xff6233
-          : liftY > DECK_Y - 0.05
+          : liftY > deck.deckY - 0.05
             ? 0x5ff2be
             : 0xff8040,
       )
@@ -2753,11 +4132,13 @@ export default function Carrier({
         ds.acc += dt
         if (ds.acc >= 0.16) {
           ds.acc = 0
-          const wp = ds.local.clone().applyMatrix4(targetShip.root.matrixWorld)
+          const wpPos = ds.local
+            .clone()
+            .applyMatrix4(targetShip.root.matrixWorld)
           spawnParticle(
-            wp.x + (Math.random() - 0.5) * 0.7,
-            wp.y,
-            wp.z + (Math.random() - 0.5) * 0.7,
+            wpPos.x + (Math.random() - 0.5) * 0.7,
+            wpPos.y,
+            wpPos.z + (Math.random() - 0.5) * 0.7,
             -0.9 + (Math.random() - 0.5) * 0.6,
             2.4 + Math.random() * 1.4,
             0.3 + (Math.random() - 0.5) * 0.6,
@@ -2834,7 +4215,6 @@ export default function Carrier({
             mat.opacity = (1 - u) * 0.72
           }
         } else {
-          // vapor
           mat.color.setHex(0xf2faff)
           mat.opacity = (1 - u) * 0.42
         }
@@ -2859,6 +4239,18 @@ export default function Carrier({
     function updateCamera(dt: number) {
       const r = Math.max(1, 1.52 / Math.max(0.55, camera.aspect))
 
+      // Seamless carrier delta tracking when not following airborne squadron
+      const dcx = carrierBoat.x - prevCarrierX
+      const dcz = carrierBoat.z - prevCarrierZ
+      prevCarrierX = carrierBoat.x
+      prevCarrierZ = carrierBoat.z
+      if (camMode !== 'follow' && (dcx !== 0 || dcz !== 0)) {
+        camera.position.x += dcx
+        camera.position.z += dcz
+        orbit.target.x += dcx
+        orbit.target.z += dcz
+      }
+
       if (camMode === 'follow') {
         const focus = tmpV1
           .copy(planes[0].pos)
@@ -2869,7 +4261,6 @@ export default function Carrier({
           phase === 'strike' &&
           ordnances.some((o) => o.launched && !o.impacted)
         ) {
-          // Blend focus toward target ship so torpedoes/bombs & impacts stay beautifully framed!
           focus.lerp(tmpV2.set(targetBoat.x, 3.5, targetBoat.z), 0.42)
         }
 
@@ -2887,7 +4278,6 @@ export default function Carrier({
           const followAlt =
             currentKind === 'dive' && phase === 'attack' ? 7.5 : 5.2
           desiredCamTarget.copy(focus)
-          // Leave the lower part of the frame clear for the release gauge.
           if (currentKind === 'dive' && phase === 'attack') {
             desiredCamTarget.y -= 2.4
           }
@@ -2900,7 +4290,6 @@ export default function Carrier({
           orbit.target.lerp(desiredCamTarget, blend)
           camTransition = Math.max(0, camTransition - dt * 0.45)
         } else {
-          // Keep user's chosen orbit offset while tracking the moving squadron!
           const delta = tmpV3.copy(focus).sub(followPrevFocus)
           camera.position.add(delta)
           orbit.target.add(delta)
@@ -2910,19 +4299,16 @@ export default function Carrier({
         if (camMode === 'overview') {
           setOverviewVectors(desiredCamPos, desiredCamTarget)
         } else if (camMode === 'deck') {
-          desiredCamPos.set(-17.8 * r, 6.5 * r, -9.5 * r)
-          desiredCamTarget.set(1.5, 2.4, 0)
+          setDeckCamVectors(desiredCamPos, desiredCamTarget)
         } else {
-          // hangar cutaway close inspection (starboard side +Z)
-          desiredCamPos.set(-3.2 * r, 4.3 * r, 12.2 * r)
-          desiredCamTarget.set(-4.6, 1.75, 0)
+          setHangarCamVectors(desiredCamPos, desiredCamTarget)
         }
         const blend = 1 - Math.exp(-dt * 5.2)
         camera.position.lerp(desiredCamPos, blend)
         orbit.target.lerp(desiredCamTarget, blend)
         if (
-          camera.position.distanceTo(desiredCamPos) < 0.12 &&
-          orbit.target.distanceTo(desiredCamTarget) < 0.12
+          camera.position.distanceTo(desiredCamPos) < 0.14 &&
+          orbit.target.distanceTo(desiredCamTarget) < 0.14
         ) {
           camTransition = 0
         }
@@ -2994,7 +4380,10 @@ export default function Carrier({
       if (phase === 'attack' || hudAcc >= 0.055) {
         hudAcc = 0
         const wr = WEATHER_RULES[activeWeather]
+        const effRudder: RudderCmd = keyRudder !== 0 ? keyRudder : rudder
+        const relWindRad = wrapAngle(WIND_FLOW_YAW - carrierBoat.yaw)
         setHud({
+          carrierId: activeCarrierId,
           phase,
           kind: currentKind,
           weather: activeWeather,
@@ -3019,6 +4408,14 @@ export default function Carrier({
           lastResult,
           noticeText,
           noticeTone,
+          speedKnots: Math.round(carrierBoat.speed * 4.58),
+          headingDeg: yawToHeadingDeg(carrierBoat.yaw),
+          rudder: effRudder,
+          throttleStep,
+          hasGoal: carrierBoat.goal !== null,
+          headwindAssist,
+          headwindFavorable: Math.cos(carrierBoat.yaw - HEADWIND_YAW) > 0.88,
+          windRelDeg: Math.round((relWindRad * 180) / Math.PI),
         })
       }
 
@@ -3032,6 +4429,11 @@ export default function Carrier({
       ctrlRef.current = null
       cancelAnimationFrame(rafId)
       window.removeEventListener('resize', resize)
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      canvas.removeEventListener('pointerdown', onPointerDown)
+      canvas.removeEventListener('pointerup', onPointerUp)
+      canvas.removeEventListener('pointercancel', onPointerCancel)
       orbit.removeEventListener('start', onOrbitStart)
       orbit.dispose()
       audio.dispose()
@@ -3042,6 +4444,12 @@ export default function Carrier({
       }
       planes.length = 0
       damageSmokes.length = 0
+      // Dispose local beacon resources on unmount (not shared outside Carrier.tsx)
+      sharedMaterials.delete(beaconMat)
+      sharedMaterials.delete(sternLightMat)
+      beaconGeo.dispose()
+      beaconMat.dispose()
+      sternLightMat.dispose()
       disposeObject3D(scene, sharedMaterials)
       spriteTex.dispose()
       scene.clear()
@@ -3051,12 +4459,22 @@ export default function Carrier({
   }, [])
 
   const wr = WEATHER_RULES[hud.weather]
+  const activeDeck = CARRIER_DECKS[hud.carrierId]
+  const activeSpec = CARRIER_SPECS[hud.carrierId]
+  const isWasp = hud.carrierId === 'wasp'
   const liftPct = clamp(
-    ((hud.liftY - HANGAR_Y) / (DECK_Y - HANGAR_Y)) * 100,
+    ((hud.liftY - activeDeck.hangarY) /
+      (activeDeck.deckY - activeDeck.hangarY)) *
+      100,
     0,
     100,
   )
   const curPhaseRank = PHASE_ORDER[hud.phase]
+  const elevatorShortLabel = isWasp ? '선측 승강기' : '중앙 승강기'
+  const headingStr = String(hud.headingDeg).padStart(3, '0')
+  // Wind arrow icon starts pointing UP (+Y screen = bow forward); rotate clockwise by windRelDeg
+  // When bow points into wind, wind blows straight from bow toward stern -> relWindRad = ±180° (arrow points straight down!).
+  const windArrowCssDeg = hud.windRelDeg
 
   return (
     <div className="carrier-ops">
@@ -3072,9 +4490,36 @@ export default function Carrier({
                 <Anchor size={24} />
               </div>
               <div className="carrier-title-text">
-                <h1>다이호 항공모함 출격 훈련</h1>
-                <span>항공모함 발함 · 착함 훈련</span>
+                <h1>{activeSpec.name} 항공모함 출격 훈련</h1>
+                <span>
+                  {isWasp
+                    ? 'USS Wasp (CV-18 · A팀) · 좌현 선측 승강기'
+                    : '장갑항모 다이호 (B팀) · 중앙 승강기'}
+                </span>
               </div>
+            </div>
+
+            <div
+              className="carrier-ship-switch"
+              role="group"
+              aria-label="항공모함 선택"
+            >
+              <button
+                type="button"
+                className={isWasp ? 'is-active is-team-a' : ''}
+                onClick={() => ctrlRef.current?.setCarrier('wasp')}
+              >
+                <span className="sw-full">와스프 (CV-18 · A팀)</span>
+                <span className="sw-short">와스프 A</span>
+              </button>
+              <button
+                type="button"
+                className={!isWasp ? 'is-active is-team-b' : ''}
+                onClick={() => ctrlRef.current?.setCarrier('taiho')}
+              >
+                <span className="sw-full">다이호 (B팀)</span>
+                <span className="sw-short">다이호 B</span>
+              </button>
             </div>
 
             <button
@@ -3148,7 +4593,7 @@ export default function Carrier({
           </div>
         </div>
 
-        {/* Middle Layer: Camera Controls (Left), Notices (Center), Live Telemetry (Right) */}
+        {/* Middle Layer: Camera Controls (Left), Notices (Center), Telemetry & Helm (Right) */}
         <div className="carrier-middle">
           <div className="carrier-cam-stack">
             <button
@@ -3166,7 +4611,7 @@ export default function Carrier({
               onClick={() => ctrlRef.current?.setCamMode('deck')}
             >
               <Eye size={20} />
-              <span>비행갑판</span>
+              <span>{isWasp ? '선측 · 갑판' : '비행갑판'}</span>
             </button>
 
             <button
@@ -3175,7 +4620,13 @@ export default function Carrier({
               onClick={() => ctrlRef.current?.toggleCutaway()}
             >
               <Layers size={20} />
-              <span>{hud.cutaway ? '격납고 닫기' : '격납고 단면'}</span>
+              <span>
+                {hud.cutaway
+                  ? '격납고 닫기'
+                  : isWasp
+                    ? '개방 격납고'
+                    : '격납고 단면'}
+              </span>
             </button>
 
             <button
@@ -3189,13 +4640,13 @@ export default function Carrier({
 
             {hud.cutaway && (
               <div className="carrier-cutaway-badge">
-                격납고 개방 중
+                {isWasp ? '개방형 격납고 · 좌현 선측' : '밀폐형 격납고 · 중앙'}
                 <br />
                 {hud.liftMoving
-                  ? '승강기 작동 중!'
+                  ? `${elevatorShortLabel} 작동 중!`
                   : liftPct > 85
-                    ? '승강기: 갑판 위치'
-                    : '승강기: 격납고 위치'}
+                    ? `${elevatorShortLabel}: 갑판`
+                    : `${elevatorShortLabel}: 격납고`}
               </div>
             )}
           </div>
@@ -3229,87 +4680,203 @@ export default function Carrier({
               )}
           </div>
 
-          <div className="carrier-telemetry">
-            <div className="carrier-phase-head">
-              <span className="carrier-phase-tag">작전 단계</span>
-              <span className="carrier-phase-name">
-                {PHASE_LABELS[hud.phase]}
-              </span>
-            </div>
-
-            <div className="carrier-plane-list">
-              <div className="carrier-plane-row">
-                <span className="p-name">1번기</span>
-                <span className="p-state">{hud.planeStates[0]}</span>
-              </div>
-              <div className="carrier-plane-row">
-                <span className="p-name">2번기</span>
-                <span className="p-state">{hud.planeStates[1]}</span>
-              </div>
-            </div>
-
-            <div className="carrier-meter">
-              <div className="carrier-meter-head">
-                <span>승강기 높이</span>
-                <em>
-                  {hud.liftMoving
-                    ? '작동 중'
-                    : liftPct > 85
-                      ? '갑판'
-                      : '격납고'}
-                </em>
-              </div>
-              <div className="carrier-bar-track">
-                <div
-                  className="carrier-bar-fill lift"
-                  style={{ width: `${liftPct}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="carrier-meter">
-              <div className="carrier-meter-head enemy">
-                <span>
-                  <Ship
-                    size={14}
-                    style={{ verticalAlign: '-2px', marginRight: 4 }}
-                  />
-                  표적 전함
+          <div className="carrier-right-col">
+            <div className="carrier-telemetry">
+              <div className="carrier-phase-head">
+                <span className="carrier-phase-tag">작전 단계</span>
+                <span className="carrier-phase-name">
+                  {PHASE_LABELS[hud.phase]}
                 </span>
-                <em>
-                  {hud.targetHp} / {hud.targetMaxHp}
-                </em>
               </div>
-              <div className="carrier-bar-track">
-                <div
-                  className="carrier-bar-fill enemy"
-                  style={{
-                    width: `${(hud.targetHp / hud.targetMaxHp) * 100}%`,
-                  }}
-                />
-              </div>
-            </div>
 
-            {hud.phase === 'maintenance' && (
+              <div className="carrier-plane-list">
+                <div className="carrier-plane-row">
+                  <span className="p-name">1번기</span>
+                  <span className="p-state">{hud.planeStates[0]}</span>
+                </div>
+                <div className="carrier-plane-row">
+                  <span className="p-name">2번기</span>
+                  <span className="p-state">{hud.planeStates[1]}</span>
+                </div>
+              </div>
+
               <div className="carrier-meter">
                 <div className="carrier-meter-head">
-                  <span>
-                    <Wrench
-                      size={14}
-                      style={{ verticalAlign: '-2px', marginRight: 4 }}
-                    />
-                    정비 · 재무장
-                  </span>
-                  <em>{Math.round(hud.maintProgress * 100)}%</em>
+                  <span>{elevatorShortLabel}</span>
+                  <em>
+                    {hud.liftMoving
+                      ? '작동 중'
+                      : liftPct > 85
+                        ? '갑판'
+                        : '격납고'}
+                  </em>
                 </div>
                 <div className="carrier-bar-track">
                   <div
-                    className="carrier-bar-fill maint"
-                    style={{ width: `${hud.maintProgress * 100}%` }}
+                    className="carrier-bar-fill lift"
+                    style={{ width: `${liftPct}%` }}
                   />
                 </div>
               </div>
-            )}
+
+              <div className="carrier-meter">
+                <div className="carrier-meter-head enemy">
+                  <span>
+                    <Ship
+                      size={14}
+                      style={{ verticalAlign: '-2px', marginRight: 4 }}
+                    />
+                    {rivalShipLabel(hud.carrierId)}
+                  </span>
+                  <em>
+                    {hud.targetHp} / {hud.targetMaxHp}
+                  </em>
+                </div>
+                <div className="carrier-bar-track">
+                  <div
+                    className="carrier-bar-fill enemy"
+                    style={{
+                      width: `${(hud.targetHp / hud.targetMaxHp) * 100}%`,
+                    }}
+                  />
+                </div>
+              </div>
+
+              {hud.phase === 'maintenance' && (
+                <div className="carrier-meter">
+                  <div className="carrier-meter-head">
+                    <span>
+                      <Wrench
+                        size={14}
+                        style={{ verticalAlign: '-2px', marginRight: 4 }}
+                      />
+                      정비 · 재무장
+                    </span>
+                    <em>{Math.round(hud.maintProgress * 100)}%</em>
+                  </div>
+                  <div className="carrier-bar-track">
+                    <div
+                      className="carrier-bar-fill maint"
+                      style={{ width: `${hud.maintProgress * 100}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Compact Carrier Helm & Navigation Cluster */}
+            <div className="carrier-helm-panel" aria-label="항공모함 항해 조타">
+              <div className="carrier-helm-readout">
+                <div className="helm-stat">
+                  <span className="helm-k">속력</span>
+                  <strong>{hud.speedKnots} kn</strong>
+                </div>
+                <div className="helm-stat">
+                  <span className="helm-k">침로</span>
+                  <strong>{headingStr}°</strong>
+                </div>
+                <div
+                  className="helm-wind-dial"
+                  title="모함 선수 기준 풍향 (화살표가 아래를 향하면 정면 맞바람)"
+                >
+                  <Wind size={13} />
+                  <span
+                    className="helm-wind-arrow"
+                    style={{ transform: `rotate(${windArrowCssDeg}deg)` }}
+                  >
+                    <ArrowUp size={13} />
+                  </span>
+                </div>
+                {hud.headwindFavorable && (
+                  <span className="helm-headwind-badge">맞바람 이함 유리!</span>
+                )}
+              </div>
+
+              <div className="carrier-helm-row">
+                <div className="helm-rudder-group">
+                  <button
+                    type="button"
+                    className={
+                      !hud.hasGoal && !hud.headwindAssist && hud.rudder === -1
+                        ? 'is-active'
+                        : ''
+                    }
+                    title="좌현 변침 (A / ←)"
+                    onClick={() => ctrlRef.current?.setRudder(-1)}
+                  >
+                    <RotateCcw size={14} />
+                    <span>좌현</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={
+                      !hud.hasGoal && !hud.headwindAssist && hud.rudder === 0
+                        ? 'is-active'
+                        : ''
+                    }
+                    title="직진 유지"
+                    onClick={() => ctrlRef.current?.setRudder(0)}
+                  >
+                    <span>직진</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={
+                      !hud.hasGoal && !hud.headwindAssist && hud.rudder === 1
+                        ? 'is-active'
+                        : ''
+                    }
+                    title="우현 변침 (D / →)"
+                    onClick={() => ctrlRef.current?.setRudder(1)}
+                  >
+                    <span>우현</span>
+                    <RotateCw size={14} />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className={`helm-wind-btn ${hud.headwindAssist ? 'is-active' : ''} ${hud.headwindFavorable ? 'is-aligned' : ''}`}
+                  title="이함에 유리한 맞바람 방향으로 자동 변침"
+                  onClick={() => ctrlRef.current?.turnIntoWind()}
+                >
+                  <Wind size={14} />
+                  <span>맞바람</span>
+                </button>
+              </div>
+
+              <div className="carrier-helm-throttle" role="group" aria-label="기관 출력">
+                {THROTTLE_LABELS.map((label, idx) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className={hud.throttleStep === idx ? 'is-active' : ''}
+                    title={`기관 ${label} (W/S 또는 ↑/↓)`}
+                    onClick={() =>
+                      ctrlRef.current?.setThrottle(idx as ThrottleStep)
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="carrier-helm-foot">
+                {hud.hasGoal ? (
+                  <button
+                    type="button"
+                    className="helm-goal-cancel"
+                    onClick={() => ctrlRef.current?.clearGoal()}
+                  >
+                    지정 항로 항해 중 · 취소
+                  </button>
+                ) : (
+                  <span className="helm-tip">
+                    바다 탭으로 항로 지정 · WASD/방향키 조타
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -3318,7 +4885,7 @@ export default function Carrier({
           {hud.phase === 'ready' && (
             <>
               <div className="carrier-hint-chip">
-                화면을 드래그해 회전 · 두 손가락으로 확대/이동 · 함재기를 고르고
+                바다를 클릭해 항모 항로 지정 · 드래그 회전 · 함재기를 고르고
                 출격하세요!
               </div>
               <div className="carrier-launch-dock">

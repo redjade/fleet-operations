@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { archipelago, oceanSpan } from './islands'
+import { HULL_PROFILES } from './ship'
 import { FULL_SPEED, type Boat, type Mode, type Weather } from './sim'
 
 export type { Weather }
@@ -328,8 +329,9 @@ function sternTrail(count: number) {
       }
       return
     }
-    const sx = b.x - 14.5 * Math.cos(b.yaw)
-    const sz = b.z - 14.5 * Math.sin(b.yaw)
+    const sternOff = Math.max(4, HULL_PROFILES[b.ship].halfLength - 1.5)
+    const sx = b.x - sternOff * Math.cos(b.yaw)
+    const sz = b.z - sternOff * Math.sin(b.yaw)
     const sr = b.speed / FULL_SPEED
     if (
       owner !== b.slot ||
@@ -395,7 +397,7 @@ function waveGrid(resolution: number) {
 
 function trailFunc(name: string, count: number, arrName: string) {
   return `
-vec2 ${name}(vec2 p){
+vec2 ${name}(vec2 p,float scale){
   float foam=0.;
   float turq=0.;
   for(int i=1;i<${count};i++){
@@ -407,9 +409,9 @@ vec2 ${name}(vec2 p){
     float age=clamp((t-sp.w)/9.0,0.,1.);
     float d=length(p-sp.xy);
     float fade=sp.z*(1.-smoothstep(.08,1.,age));
-    float core=(1.-smoothstep(.45,2.45+age*4.8,d))*fade;
-    float armR=1.65+age*14.5;
-    float arm=(1.-smoothstep(.15,1.25+age*2.3,abs(d-armR)))*fade*(.88-.36*age);
+    float core=(1.-smoothstep(.45*scale,(2.45+age*4.8)*scale,d))*fade;
+    float armR=(1.65+age*14.5)*scale;
+    float arm=(1.-smoothstep(.15*scale,(1.25+age*2.3)*scale,abs(d-armR)))*fade*(.88-.36*age);
     turq=max(turq,max(core*.92,arm*.62));
     foam=max(foam,max(core*.95,arm*.82));
   }
@@ -508,7 +510,8 @@ export function sea(
     gridSnap: { value: gridSnap },
     ship0: { value: new T.Vector4() },
     ship1: { value: new T.Vector4() },
-    shipBeam: { value: new T.Vector2(1.83, 0) },
+    shipBeam: { value: new T.Vector2(1.8, 0) },
+    shipHalfL: { value: new T.Vector2(16, 16) },
     trail0: { value: trail0.samples },
     trail1: { value: trail1.samples },
     shore: { value: terrain.shoreTraining },
@@ -563,7 +566,7 @@ export function sea(
  uniform vec4 waveBands;
  uniform vec3 waveMeta;
  uniform vec4 ship0,ship1,impact;
- uniform vec2 shipBeam;
+ uniform vec2 shipBeam,shipHalfL;
  #ifdef HAS_VERTEX_SHORE
  uniform sampler2D shore;
  #endif
@@ -599,19 +602,20 @@ export function sea(
    B+=vec3(-dir.x*kv.y*h*sn, kv.y*a*cs, -dir.y*kv.y*h*sn);
  }
 
- void bowWave(vec4 sh,float beam){
+ void bowWave(vec4 sh,float beam,float halfL){
    if(beam<.01||sh.w<.01)return;
    mat2 rot=mat2(cos(sh.z),-sin(sh.z),sin(sh.z),cos(sh.z));
    vec2 q=rot*(pos.xz-sh.xy);
    if(dot(q,q)>1600.)return;
-   float run=15.8-q.x;
+   float sc=clamp(halfL/16.,0.42,1.);
+   float run=(halfL-.2*sc)-q.x;
    float sideBeam=abs(q.y);
    float crest=sideBeam-(beam*.42+run*.28);
-   float phase=crest*2.5+.35*sin(pos.x*.65+pos.z*.65+t*2.1);
-   float strength=sh.w*smoothstep(-1.,1.,run)*(1.-smoothstep(3.,16.,run));
-   float fold=exp(-crest*crest*.38);
-   pos.y+=strength*.30*fold*cos(phase);
-   slope+=vec2(.28,sign(q.y))*rot*(-.75*sin(phase)*fold*strength);
+   float phase=crest*(2.5/max(.55,sc))+.35*sin(pos.x*.65+pos.z*.65+t*2.1);
+   float strength=sh.w*smoothstep(-1.*sc,1.*sc,run)*(1.-smoothstep(3.*sc,16.*sc,run));
+   float fold=exp(-crest*crest*(.38/max(.45,sc*sc)));
+   pos.y+=strength*.30*(.55+.45*sc)*fold*cos(phase);
+   slope+=vec2(.28,sign(q.y))*rot*(-.75*(.6+.4*sc)*sin(phase)*fold*strength);
  }
 
  void main(){
@@ -651,8 +655,8 @@ ${buildGerstnerCalls()}
    vCrest=clamp(disp.y/max(0.15,waveMeta.y)*0.65+pinch*1.45,-1.2,1.8);
    vGroup=env.x;
 
-   bowWave(ship0,shipBeam.x);
-   bowWave(ship1,shipBeam.y);
+   bowWave(ship0,shipBeam.x,shipHalfL.x);
+   bowWave(ship1,shipBeam.y,shipHalfL.y);
    float band=length(pos.xz-impact.xz)-impact.y*14.;
    pos.y+=impact.w*(1.-smoothstep(.45,1.2,impact.y))*exp(-band*band*.5)*.64;
    gl_Position=projectionMatrix*viewMatrix*vec4(pos,1.);
@@ -666,7 +670,7 @@ ${buildGerstnerCalls()}
  varying float vGroup;
  uniform float t,dusk,storm,typhoon,flash,fogAmt;
  uniform vec4 ship0,ship1;
- uniform vec2 shipBeam;
+ uniform vec2 shipBeam,shipHalfL;
  uniform vec4 trail0[${TRAIL_0}];
  uniform vec4 trail1[${TRAIL_1}];
  uniform sampler2D reflection,shore;
@@ -730,25 +734,28 @@ ${buildGerstnerCalls()}
    return g1*r1+g2*r2;
  }
 
- void shipWater(vec2 p,vec4 sh,float beam,float h,float bubbles,float turb,inout float ao,inout float foam,inout float turq){
+ void shipWater(vec2 p,vec4 sh,float beam,float halfL,float h,float bubbles,float turb,inout float ao,inout float foam,inout float turq){
    if(beam<.01)return;
    vec2 q=mat2(cos(sh.z),-sin(sh.z),sin(sh.z),cos(sh.z))*(p-sh.xy);
    if(dot(q,q)>1800.)return;
-   float hullWidth=beam-.06*max(-q.x-7.,0.)-.12*max(-q.x-12.,0.)-.07*max(q.x-6.,0.)-.12*max(q.x-9.,0.)-.06*max(q.x-11.,0.);
-   float gap=max(abs(q.y)-hullWidth,abs(q.x)-15.9);
-   float dHull=max(.0,gap+.13*(h-.5));
-   ao=max(ao,.50*exp(-dHull*1.55));
-   float action=sh.w*(.52+.48*smoothstep(6.,15.,q.x));
-   float lap=exp(-dHull*(3.2-action*1.6))*smoothstep(.30,.72,h+.12*sin(p.x*.85+p.y*.65+t));
+   float sc=clamp(halfL/16.,0.42,1.);
+   float u=q.x/sc;
+   float taper=(.06*max(-u-7.,0.)+.12*max(-u-12.,0.)+.07*max(u-6.,0.)+.12*max(u-9.,0.)+.06*max(u-11.,0.))*(beam/1.83);
+   float hullWidth=max(.05,beam-taper);
+   float gap=max(abs(q.y)-hullWidth,abs(q.x)-(halfL-.1*sc));
+   float dHull=max(.0,gap+.13*(.6+.4*sc)*(h-.5));
+   ao=max(ao,.50*exp(-dHull*(1.55/max(.5,sc))));
+   float action=sh.w*(.52+.48*smoothstep(6.*sc,15.*sc,q.x));
+   float lap=exp(-dHull*(3.2-action*1.6)/max(.55,sc))*smoothstep(.30,.72,h+.12*sin(p.x*.85+p.y*.65+t));
    lap*=.58+.52*n(mat2(.81,-.58,.58,.81)*p*1.65+vec2(.18,-.12)*t);
    foam=max(foam,lap*(.52+.36*sh.w));
-   float bowMask=smoothstep(-6.,11.,q.x)*(1.-smoothstep(15.2,16.5,q.x));
-   float run=max(0.,15.8-q.x);
+   float bowMask=smoothstep(-6.*sc,11.*sc,q.x)*(1.-smoothstep(15.2*sc,16.5*sc,q.x));
+   float run=max(0.,(halfL-.2*sc)-q.x);
    float edge=abs(q.y)-(beam*.42+run*.28);
-   float broken=abs(edge+min(2.6,run*.14)*turb+.42*(bubbles-.55));
-   float bow=(1.-smoothstep(.04,.55+min(.95,run*.05),broken))*bowMask*sh.w;
-   float shoulder=(1.-smoothstep(.15,1.45,abs(abs(q.y)-(beam*.4+run*.19))))*bowMask*sh.w;
-   float drag=exp(-dHull*1.25)*smoothstep(-18.,-12.,q.x)*sh.w;
+   float broken=abs(edge+min(2.6*sc,run*.14)*turb+.42*sc*(bubbles-.55));
+   float bow=(1.-smoothstep(.04*sc,(.55+min(.95,(run/sc)*.05))*sc,broken))*bowMask*sh.w;
+   float shoulder=(1.-smoothstep(.15*sc,1.45*sc,abs(abs(q.y)-(beam*.4+run*.19))))*bowMask*sh.w;
+   float drag=exp(-dHull*(1.25/max(.55,sc)))*smoothstep(-18.*sc,-12.*sc,q.x)*sh.w;
    float localFoam=max(.62*drag,bow+.32*shoulder);
    turq=max(turq,.58*localFoam);
    foam=max(foam,localFoam*.72);
@@ -827,13 +834,15 @@ ${buildGerstnerCalls()}
    vec2 worldDrift=p*.42+vec2(.18,-.11)*t;
    float bubbles=fbm(worldDrift+h*.95);
    float turb=fbm(worldDrift*.42+1.8*bubbles)-.5;
-   vec2 w0=propWash0(p+1.5*(vec2(h,bubbles)-.5));
-   vec2 w1=shipBeam.y>.01?propWash1(p+1.5*(vec2(h,bubbles)-.5)):vec2(0.);
+   float sc0=clamp(shipHalfL.x/16.,0.42,1.);
+   float sc1=clamp(shipHalfL.y/16.,0.42,1.);
+   vec2 w0=propWash0(p+1.5*sc0*(vec2(h,bubbles)-.5),sc0);
+   vec2 w1=shipBeam.y>.01?propWash1(p+1.5*sc1*(vec2(h,bubbles)-.5),sc1):vec2(0.);
    float ao=0.;
    float foam=max(w0.x,w1.x);
    float turq=max(w0.y,w1.y);
-   shipWater(p,ship0,shipBeam.x,h,bubbles,turb,ao,foam,turq);
-   shipWater(p,ship1,shipBeam.y,h,bubbles,turb,ao,foam,turq);
+   shipWater(p,ship0,shipBeam.x,shipHalfL.x,h,bubbles,turb,ao,foam,turq);
+   shipWater(p,ship1,shipBeam.y,shipHalfL.y,h,bubbles,turb,ao,foam,turq);
    c*=1.-ao;
    c=mix(c,vec3(.19,.71,.74),.55*turq);
    float churn=clamp(.52*bubbles+.30*h+.20*n(mat2(.73,-.68,.68,.73)*p*2.8-vec2(.24,.14)*t)+turb*.25,0.,1.);
@@ -934,7 +943,9 @@ ${buildGerstnerCalls()}
   const fog = new T.FogExp2(0xc6deec, 0.0021)
   scene.fog = fog
   const beamOf = (b: Boat | null) =>
-    !b || b.hp <= 0 ? 0 : b.ship === 'bismarck' ? 2.12 : 1.83
+    !b || b.hp <= 0 ? 0 : HULL_PROFILES[b.ship].waterlineHalfBeam
+  const halfLOf = (b: Boat | null) =>
+    !b || b.hp <= 0 ? 16 : HULL_PROFILES[b.ship].halfLength
 
   return (
     t: number,
@@ -1010,6 +1021,7 @@ ${buildGerstnerCalls()}
       uniforms.ship1.value.set(0, 0, 0, 0)
     }
     uniforms.shipBeam.value.set(beamOf(b), beamOf(other))
+    uniforms.shipHalfL.value.set(halfLOf(b), halfLOf(other))
     uniforms.dusk.value = terrain.fog.value = dusk ? 1 : 0
     fog.density =
       cam.position.y > 185

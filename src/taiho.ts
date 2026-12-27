@@ -14,6 +14,150 @@ export interface TaihoModel {
   side: T.Group
 }
 
+export type CarrierId = 'taiho' | 'wasp'
+export type CarrierModel = TaihoModel
+export type WarplaneFaction = 'ijn' | 'usn'
+
+export interface CarrierDeckConfig {
+  id: CarrierId
+  elevatorMode: 'centerline' | 'deck-edge'
+  deckY: number
+  hangarY: number
+  liftX: number
+  liftZ: number
+  hangarWaitX: number
+  hangarWaitZ: number
+  takeoffStartX: number
+  bowLiftoffX: number
+  landTouchX: number
+  park0X: number
+  park0Z: number
+  park1X: number
+  park1Z: number
+  halfL: number
+  halfB: number
+  beamWater: number
+}
+
+export interface CarrierSpec {
+  id: CarrierId
+  team: 'A' | 'B'
+  name: string
+  code: string
+  era: string
+  lengthM: number
+  beamM: number
+  flightDeckM: string
+  deckType: string
+  elevatorType: string
+  summary: string
+  compareNote: string
+  historicalNote: string
+  sources: { label: string; url: string }[]
+}
+
+export const CARRIER_DECKS: Record<CarrierId, CarrierDeckConfig> = {
+  taiho: {
+    id: 'taiho',
+    elevatorMode: 'centerline',
+    deckY: 2.3,
+    hangarY: 1.25,
+    liftX: -6.0,
+    liftZ: 0,
+    hangarWaitX: -2.75,
+    hangarWaitZ: 0,
+    takeoffStartX: -3.15,
+    bowLiftoffX: 15.65,
+    landTouchX: -12.6,
+    park0X: 8.1,
+    park0Z: -0.34,
+    park1X: 2.15,
+    park1Z: 0,
+    halfL: 16.0,
+    halfB: 1.9,
+    beamWater: 1.72,
+  },
+  wasp: {
+    id: 'wasp',
+    elevatorMode: 'deck-edge',
+    deckY: 2.3,
+    hangarY: 1.25,
+    liftX: -2.2,
+    liftZ: -2.79,
+    hangarWaitX: -2.2,
+    hangarWaitZ: 0.2,
+    takeoffStartX: -1.8,
+    bowLiftoffX: 15.35,
+    landTouchX: -12.4,
+    park0X: 8.0,
+    park0Z: -0.32,
+    park1X: 2.4,
+    park1Z: 0,
+    halfL: 15.73,
+    halfB: 1.88,
+    beamWater: 1.68,
+  },
+}
+
+export const CARRIER_SPECS: Record<CarrierId, CarrierSpec> = {
+  taiho: {
+    id: 'taiho',
+    team: 'B',
+    name: '다이호',
+    code: '1944',
+    era: '1944년 취역 (장갑항공모함)',
+    lengthM: 260.6,
+    beamM: 27.7,
+    flightDeckM: '약 257.5m × 30.0m (강철 장갑 갑판)',
+    deckType: '밀폐형 격납고 · 75mm 장갑 비행갑판',
+    elevatorType: '갑판 중앙(센터라인) 승강기',
+    summary:
+      '폭격에 버틸 수 있도록 두꺼운 강철 비행갑판과 뱃머리까지 닫힌 밀폐형 격납고, 바깥으로 기울어진 일체형 굴뚝 함교를 갖춘 장갑항공모함이에요.',
+    compareNote:
+      '폭탄을 막기 위해 두꺼운 강철 비행갑판과 완전히 닫힌 격납고를 만들었고, 갑판 한가운데 승강기로 비행기를 올려요!',
+    historicalNote:
+      '역사상 다이호는 전후 2기의 센터라인 승강기와 2층 밀폐 격납고, 10cm 2연장 고각포 6기를 갖췄어요. 게임에서는 출격 동선과 단면 내부가 한눈에 보이도록 후방 승강기 1기와 단층 격납고, 2기 편대 출격으로 단순화했어요.',
+    sources: [
+      {
+        label: 'Japanese Aircraft Carrier Taiho — Wikipedia',
+        url: 'https://en.wikipedia.org/wiki/Japanese_aircraft_carrier_Taih%C5%8D',
+      },
+      {
+        label: 'Battle of the Philippine Sea — NHHC',
+        url: 'https://www.history.navy.mil/browse-by-topic/wars-conflicts-and-operations/world-war-ii/1944/philippine-sea.html',
+      },
+    ],
+  },
+  wasp: {
+    id: 'wasp',
+    team: 'A',
+    name: '와스프',
+    code: 'CV-18',
+    era: '1943년 취역 (에식스급)',
+    lengthM: 265.8,
+    beamM: 28.3,
+    flightDeckM: '약 262.7m × 29.3m (목재 비행갑판)',
+    deckType: '개방형 격납고 · 목재 비행갑판',
+    elevatorType: '좌현 갑판 외측(데크-에지) 승강기',
+    summary:
+      '바람이 잘 통하는 셔터식 개방형 격납고와 목재 비행갑판, 그리고 배 왼쪽 옆면에 매달린 데크-에지 승강기로 빠르고 유연하게 함재기를 운용한 미국 에식스급 항공모함이에요.',
+    compareNote:
+      '갑판에 큰 구멍을 뚫지 않고 배 옆쪽 승강기로 비행기를 올려 활주로가 매끈해요!',
+    historicalNote:
+      '역사상 USS 와스프(CV-18)는 중앙 승강기 2기와 좌현 데크-에지 승강기 1기, 약 90~100대의 함재기를 운용했어요. 게임에서는 에식스급의 핵심 특징인 좌현 외측 승강기와 끊김 없는 활주로가 뚜렷하게 보이도록 좌현 외측 승강기와 2기 편대 출격으로 단순화했어요.',
+    sources: [
+      {
+        label: 'US Navy DANFS (USS Wasp CV-18)',
+        url: 'https://www.history.navy.mil/research/histories/ship-histories/danfs/w/wasp-ix.html',
+      },
+      {
+        label: 'USS Wasp (CV-18) — Wikipedia',
+        url: 'https://en.wikipedia.org/wiki/USS_Wasp_(CV-18)',
+      },
+    ],
+  },
+}
+
 export interface WarplaneModel {
   root: T.Group
   fold: (amount: number) => void
@@ -289,6 +433,14 @@ interface SharedAssets {
   planeCanopyFrameMat: T.MeshStandardMaterial
   planeRubberMat: T.MeshStandardMaterial
   payloadMat: T.MeshStandardMaterial
+  waspFlightDeckMat: T.MeshStandardMaterial
+  waspHangarFloorMat: T.MeshStandardMaterial
+  waspHullSteelMat: T.MeshStandardMaterial
+  waspLiftDeckMat: T.MeshStandardMaterial
+  usnTorpedoMat: T.MeshStandardMaterial
+  usnDiveMat: T.MeshStandardMaterial
+  usnUnderMat: T.MeshStandardMaterial
+  usnCanopyFrameMat: T.MeshStandardMaterial
 }
 
 let cachedAssets: SharedAssets | null = null
@@ -890,6 +1042,518 @@ function buildAircraftSkinTexture(kind: WarplaneKind): {
   return { map, bumpMap }
 }
 
+function buildWaspFlightDeckTextures(): {
+  map: T.CanvasTexture | null
+  roughnessMap: T.CanvasTexture | null
+  bumpMap: T.CanvasTexture | null
+} {
+  const W = 2048
+  const H = 512
+  const albedo = createCanvas(W, H)
+  const rough = createCanvas(W, H)
+  const bump = createCanvas(W, H)
+  if (!albedo || !rough || !bump) {
+    return { map: null, roughnessMap: null, bumpMap: null }
+  }
+
+  const rand = mulberry32(19431124)
+  const { ctx } = albedo
+  const rctx = rough.ctx
+  const bctx = bump.ctx
+
+  // Base US Navy 20-B Deck Blue stained teak wood planking
+  ctx.fillStyle = '#2d3c4c'
+  ctx.fillRect(0, 0, W, H)
+  rctx.fillStyle = '#c4c4c4'
+  rctx.fillRect(0, 0, W, H)
+  bctx.fillStyle = '#808080'
+  bctx.fillRect(0, 0, W, H)
+
+  // Longitudinal teak plank courses (authentic wooden flight deck feel!)
+  const plankRows = 44
+  const plankH = H / plankRows
+  for (let r = 0; r < plankRows; r++) {
+    const py = r * plankH
+    let px = -Math.floor(rand() * 90)
+    while (px < W) {
+      const len = 110 + Math.floor(rand() * 140)
+      const d = Math.floor((rand() - 0.5) * 18)
+      const warmWood = Math.floor(rand() * 7)
+      ctx.fillStyle = `rgb(${43 + d + warmWood},${58 + d + Math.floor(warmWood * 0.6)},${73 + d})`
+      ctx.fillRect(px, py, len, plankH)
+
+      const rv = 186 + Math.floor((rand() - 0.5) * 32)
+      rctx.fillStyle = `rgb(${rv},${rv},${rv})`
+      rctx.fillRect(px, py, len, plankH)
+
+      const bv = 128 + Math.floor((rand() - 0.5) * 16)
+      bctx.fillStyle = `rgb(${bv},${bv},${bv})`
+      bctx.fillRect(px, py, len, plankH)
+
+      // Butt joint seam
+      ctx.fillStyle = 'rgba(18,24,31,0.45)'
+      ctx.fillRect(px, py, 1.5, plankH)
+      bctx.fillStyle = '#484848'
+      bctx.fillRect(px, py, 1.5, plankH)
+
+      px += len
+    }
+    // Caulking groove between teak planks
+    ctx.fillStyle = 'rgba(17,24,32,0.52)'
+    ctx.fillRect(0, py, W, 1.3)
+    bctx.fillStyle = '#464646'
+    bctx.fillRect(0, py, W, 1.4)
+  }
+
+  // Subtle wood grain & deck-blue wear streaks
+  for (let i = 0; i < 620; i++) {
+    const gx = rand() * W
+    const gy = rand() * H
+    const glen = 40 + rand() * 160
+    const alpha = 0.03 + rand() * 0.055
+    ctx.fillStyle =
+      rand() > 0.45
+        ? `rgba(128,144,158,${alpha})`
+        : `rgba(18,24,30,${alpha})`
+    ctx.fillRect(gx, gy, glen, 1 + rand() * 1.8)
+  }
+
+  // World coordinate mapping for Wasp flight deck: x in [-15.55, +15.54] (span 31.09), z in [-1.88, +1.88] (span 3.76)
+  // buildUVSlab maps uv.y = 1 - (z - vMin)/vSpan and CanvasTexture defaults to flipY = true,
+  // so canvas y = 0 is port (z = -1.88) and canvas y = H is starboard (z = +1.88).
+  const worldToU = (wx: number) => ((wx + 15.55) / 31.09) * W
+  const worldToV = (wz: number) => ((wz + 1.88) / 3.76) * H
+
+  // Heavy steel transverse expansion joints across wooden deck
+  for (const jx of [-10.8, -5.2, 0.6, 6.2, 11.4]) {
+    const px = worldToU(jx)
+    ctx.fillStyle = 'rgba(20,27,34,0.68)'
+    ctx.fillRect(px - 2, 0, 4, H)
+    bctx.fillStyle = '#3c3c3c'
+    bctx.fillRect(px - 2, 0, 4, H)
+  }
+
+  // Steel tie-down strip tracks
+  for (const tz of [-1.45, -0.96, -0.48, 0.48, 0.96, 1.45]) {
+    const py = worldToV(tz)
+    ctx.fillStyle = 'rgba(25,33,42,0.42)'
+    ctx.fillRect(0, py - 1.2, W, 2.4)
+  }
+
+  // Operational tire skid marks in aft arresting zone
+  for (let i = 0; i < 90; i++) {
+    const sx = worldToU(-14.6 + rand() * 8.4)
+    const sy = worldToV((rand() - 0.5) * 1.2)
+    const len = 32 + rand() * 130
+    const h = 2 + rand() * 4
+    ctx.fillStyle = `rgba(14,17,22,${0.14 + rand() * 0.2})`
+    ctx.fillRect(sx, sy, len, h)
+  }
+
+  // Twin H4-1 bow hydraulic catapult track grooves (x in [9.6, 14.9], z = +/-0.58)
+  for (const cz of [-0.58, 0.58]) {
+    const py = worldToV(cz)
+    const cx0 = worldToU(9.6)
+    const cx1 = worldToU(14.9)
+    ctx.fillStyle = 'rgba(18,22,28,0.88)'
+    ctx.fillRect(cx0, py - 5, cx1 - cx0, 10)
+    ctx.fillStyle = 'rgba(136,148,160,0.52)'
+    ctx.fillRect(cx0, py - 7, cx1 - cx0, 2)
+    ctx.fillRect(cx0, py + 5, cx1 - cx0, 2)
+    // Catapult shuttle block near launch end
+    ctx.fillStyle = 'rgba(218,176,56,0.9)'
+    ctx.fillRect(worldToU(9.95), py - 5.5, 16, 11)
+    bctx.fillStyle = '#2e2e2e'
+    bctx.fillRect(cx0, py - 4, cx1 - cx0, 8)
+  }
+
+  // Crisp US Navy painted flight deck markings (100% UNBROKEN RUNWAY — NO centerline elevator cutout!)
+  const paintWhite = 'rgba(234,238,240,0.88)'
+  const paintSoft = 'rgba(222,228,232,0.55)'
+  const paintWarn = 'rgba(232,184,52,0.92)'
+  const paintDark = 'rgba(22,26,32,0.92)'
+
+  // Runway edge lines (z = +/-1.56)
+  ctx.fillStyle = paintWhite
+  for (const ez of [-1.56, 1.56]) {
+    const py = worldToV(ez)
+    ctx.fillRect(worldToU(-15.2), py - 3.5, worldToU(11.8) - worldToU(-15.2), 7)
+  }
+  // Tapered bow edge lines converging neatly toward clipper bow deck
+  ctx.strokeStyle = paintWhite
+  ctx.lineWidth = 6.5
+  for (const sgn of [-1, 1]) {
+    ctx.beginPath()
+    ctx.moveTo(worldToU(11.8), worldToV(sgn * 1.56))
+    ctx.lineTo(worldToU(15.25), worldToV(sgn * 1.12))
+    ctx.stroke()
+  }
+
+  // Unbroken crisp white dashed runway centerline (z = 0, full length!)
+  const midY = worldToV(0)
+  ctx.fillStyle = paintWhite
+  for (let wx = -15.1; wx < 15.1; wx += 1.2) {
+    // Pause dashes cleanly around bow/stern "18" numbers
+    if ((wx > 12.1 && wx < 14.7) || (wx > -14.7 && wx < -12.3)) continue
+    const x0 = worldToU(wx)
+    const x1 = worldToU(Math.min(wx + 0.72, 15.2))
+    ctx.fillRect(x0, midY - 4.5, x1 - x0, 9)
+  }
+
+  // Aft landing ramp threshold bars (x = -15.35 to -14.75)
+  ctx.fillStyle = paintWhite
+  for (const gz of [-1.2, -0.78, -0.36, 0.36, 0.78, 1.2]) {
+    const py = worldToV(gz)
+    ctx.fillRect(
+      worldToU(-15.35),
+      py - 4.5,
+      worldToU(-14.72) - worldToU(-15.35),
+      9,
+    )
+  }
+
+  // Transverse spotting / foul lines
+  ctx.fillStyle = paintSoft
+  for (const sx of [-11.4, -7.2, -4.0, 0.2, 4.6, 8.8]) {
+    const px = worldToU(sx)
+    ctx.fillRect(px - 2.5, worldToV(-1.5), 5, worldToV(1.5) - worldToV(-1.5))
+  }
+
+  // Bold USN hull number "18" painted cleanly near bow (x = +13.45) and stern (x = -13.45)
+  const drawDeckNumber = (wx: number, fontSize: number) => {
+    const cx = worldToU(wx)
+    const cy = worldToV(0)
+    ctx.save()
+    ctx.translate(cx, cy)
+    // +PI/2 puts the top of "18" toward bow (+X) so landing pilots read "18" upright!
+    ctx.rotate(Math.PI / 2)
+    ctx.font = `900 ${fontSize}px "Arial Black", Impact, sans-serif`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    // Subtle dark drop outline for crisp contrast on deck blue
+    ctx.lineWidth = 6
+    ctx.strokeStyle = 'rgba(18,24,32,0.55)'
+    ctx.strokeText('18', 0, 0)
+    ctx.fillStyle = 'rgba(240,244,246,0.92)'
+    ctx.fillText('18', 0, 0)
+    ctx.restore()
+  }
+  drawDeckNumber(13.45, 118)
+  drawDeckNumber(-13.45, 108)
+
+  // Port Deck-Edge Elevator safety hazard border & inward taxi guide stripe (x in [-3.42, -0.98], port edge z = -1.88 -> canvas y = 0!)
+  const elX0 = worldToU(-3.42)
+  const elX1 = worldToU(-0.98)
+  const bandH = 18
+  ctx.fillStyle = paintWarn
+  ctx.fillRect(elX0, 0, elX1 - elX0, bandH)
+  ctx.strokeStyle = paintDark
+  ctx.lineWidth = 7
+  for (let hx = elX0 - 10; hx < elX1 + 12; hx += 24) {
+    ctx.beginPath()
+    ctx.moveTo(hx, 0)
+    ctx.lineTo(hx + 12, bandH)
+    ctx.stroke()
+  }
+  // Curved yellow taxi guide line from port elevator (-2.2, -1.88) onto centerline (-1.4, 0)
+  ctx.save()
+  ctx.strokeStyle = 'rgba(232,188,62,0.78)'
+  ctx.lineWidth = 6
+  ctx.setLineDash([14, 10])
+  ctx.beginPath()
+  ctx.moveTo(worldToU(-2.2), worldToV(-1.75))
+  ctx.quadraticCurveTo(
+    worldToU(-2.2),
+    worldToV(-0.65),
+    worldToU(-1.4),
+    worldToV(0),
+  )
+  ctx.stroke()
+  ctx.restore()
+
+  // Subtle plank wear over paint so markings feel organically weathered
+  for (let i = 0; i < 220; i++) {
+    const sx = rand() * W
+    const sy = rand() * H
+    ctx.fillStyle = `rgba(44,58,72,${0.12 + rand() * 0.24})`
+    ctx.fillRect(sx, sy, 4 + rand() * 14, 1.5 + rand() * 3)
+  }
+
+  const map = new T.CanvasTexture(albedo.canvas)
+  map.colorSpace = T.SRGBColorSpace
+  map.anisotropy = 8
+
+  const roughnessMap = new T.CanvasTexture(rough.canvas)
+  roughnessMap.anisotropy = 4
+
+  const bumpMap = new T.CanvasTexture(bump.canvas)
+  bumpMap.anisotropy = 4
+
+  return { map, roughnessMap, bumpMap }
+}
+
+function buildWaspLiftDeckTextures(): {
+  map: T.CanvasTexture | null
+  roughnessMap: T.CanvasTexture | null
+} {
+  const W = 512
+  const H = 512
+  const albedo = createCanvas(W, H)
+  const rough = createCanvas(W, H)
+  if (!albedo || !rough) return { map: null, roughnessMap: null }
+
+  const rand = mulberry32(19431802)
+  const { ctx } = albedo
+  const rctx = rough.ctx
+
+  // Steel-framed wood/nonskid deck-edge elevator platform (matches 20-B Deck Blue!)
+  ctx.fillStyle = '#2f4052'
+  ctx.fillRect(0, 0, W, H)
+  rctx.fillStyle = '#b0b0b0'
+  rctx.fillRect(0, 0, W, H)
+
+  const planks = 24
+  const ph = H / planks
+  for (let i = 0; i < planks; i++) {
+    const d = Math.floor((rand() - 0.5) * 16)
+    ctx.fillStyle = `rgb(${46 + d},${62 + d},${78 + d})`
+    ctx.fillRect(0, i * ph, W, ph - 1.5)
+    ctx.fillStyle = 'rgba(18,24,32,0.55)'
+    ctx.fillRect(0, i * ph + ph - 1.5, W, 1.5)
+  }
+
+  // Heavy outer yellow-black safety border around fore, aft & outboard port edges
+  // With flipY = true and buildUVSlab, canvas y = 0 is outer port edge (local z = -0.90) and y = H is inner edge next to flight deck (local z = +0.90)!
+  const bw = 22
+  ctx.fillStyle = 'rgba(232,184,52,0.92)'
+  ctx.fillRect(0, 0, W, bw) // outer port edge
+  ctx.fillRect(0, 0, bw, H) // aft edge
+  ctx.fillRect(W - bw, 0, bw, H) // fore edge
+
+  ctx.strokeStyle = 'rgba(22,26,32,0.92)'
+  ctx.lineWidth = 10
+  for (let i = -20; i < W + 20; i += 34) {
+    ctx.beginPath()
+    ctx.moveTo(i, 0)
+    ctx.lineTo(i + 14, bw)
+    ctx.stroke()
+  }
+
+  // White aircraft centering frame & directional arrow pointing inboard (+Z, toward canvas y = H / flight deck)
+  ctx.strokeStyle = 'rgba(236,240,242,0.85)'
+  ctx.lineWidth = 8
+  ctx.strokeRect(bw + 24, bw + 20, W - (bw + 24) * 2, H - bw - 44)
+  ctx.beginPath()
+  ctx.moveTo(W * 0.5, H * 0.28)
+  ctx.lineTo(W * 0.5, H * 0.78)
+  ctx.moveTo(W * 0.42, H * 0.64)
+  ctx.lineTo(W * 0.5, H * 0.78)
+  ctx.lineTo(W * 0.58, H * 0.64)
+  ctx.stroke()
+
+  const map = new T.CanvasTexture(albedo.canvas)
+  map.colorSpace = T.SRGBColorSpace
+  map.anisotropy = 8
+
+  const roughnessMap = new T.CanvasTexture(rough.canvas)
+  roughnessMap.anisotropy = 4
+
+  return { map, roughnessMap }
+}
+
+function buildWaspHangarFloorTextures(): {
+  map: T.CanvasTexture | null
+  roughnessMap: T.CanvasTexture | null
+} {
+  const W = 1024
+  const H = 256
+  const albedo = createCanvas(W, H)
+  const rough = createCanvas(W, H)
+  if (!albedo || !rough) return { map: null, roughnessMap: null }
+
+  const rand = mulberry32(19431803)
+  const { ctx } = albedo
+  const rctx = rough.ctx
+
+  // Brighter USN steel nonskid hangar floor (x in [-11.6, +10.6] len 22.2, z in [-1.72, +1.72] w 3.44)
+  ctx.fillStyle = '#535e69'
+  ctx.fillRect(0, 0, W, H)
+  rctx.fillStyle = '#929292'
+  rctx.fillRect(0, 0, W, H)
+
+  const cols = 30
+  const rows = 10
+  const pw = W / cols
+  const ph = H / rows
+  for (let c = 0; c < cols; c++) {
+    for (let r = 0; r < rows; r++) {
+      const d = Math.floor((rand() - 0.5) * 14)
+      ctx.fillStyle = `rgb(${80 + d},${90 + d},${100 + d})`
+      ctx.fillRect(c * pw, r * ph, pw, ph)
+    }
+  }
+
+  ctx.strokeStyle = 'rgba(26,32,38,0.42)'
+  ctx.lineWidth = 1
+  for (let c = 0; c <= cols; c++) {
+    ctx.beginPath()
+    ctx.moveTo(c * pw, 0)
+    ctx.lineTo(c * pw, H)
+    ctx.stroke()
+  }
+  for (let r = 0; r <= rows; r++) {
+    ctx.beginPath()
+    ctx.moveTo(0, r * ph)
+    ctx.lineTo(W, r * ph)
+    ctx.stroke()
+  }
+
+  const worldToU = (wx: number) => ((wx + 11.6) / 22.2) * W
+  const worldToV = (wz: number) => ((wz + 1.72) / 3.44) * H
+
+  // Central transit corridor & bright yellow staging lane straight out the port elevator portal (x = -2.2)
+  ctx.fillStyle = 'rgba(232,188,62,0.86)'
+  for (const lz of [-0.9, 0.9]) {
+    ctx.fillRect(0, worldToV(lz) - 2, W, 4)
+  }
+  for (let wx = -11.2; wx < 10.2; wx += 1.1) {
+    ctx.fillRect(
+      worldToU(wx),
+      worldToV(0) - 2.5,
+      worldToU(wx + 0.55) - worldToU(wx),
+      5,
+    )
+  }
+
+  // Port deck-edge elevator bay threshold hazard band (x in [-3.45, -0.95], port edge z = -1.72 -> canvas y = 0)
+  const px0 = worldToU(-3.45)
+  const px1 = worldToU(-0.95)
+  ctx.fillStyle = 'rgba(232,184,52,0.92)'
+  ctx.fillRect(px0, 0, px1 - px0, 14)
+  ctx.fillStyle = 'rgba(24,28,34,0.88)'
+  for (let hx = px0; hx < px1; hx += 18) {
+    ctx.fillRect(hx, 0, 8, 14)
+  }
+  // Yellow staging guide at (hangarWaitX = -2.2, hangarWaitZ = 0.2) leading straight to port doorway (y = 14)
+  ctx.strokeStyle = 'rgba(232,188,62,0.88)'
+  ctx.lineWidth = 5
+  ctx.beginPath()
+  ctx.moveTo(worldToU(-2.2), worldToV(0.45))
+  ctx.lineTo(worldToU(-2.2), 14)
+  ctx.stroke()
+
+  // White parking bay dividers
+  ctx.fillStyle = 'rgba(232,236,240,0.58)'
+  for (const bx of [-8.6, -5.6, 1.0, 4.2, 7.2]) {
+    const px = worldToU(bx)
+    ctx.fillRect(px - 1.5, 4, 3, worldToV(-0.92) - 4)
+    ctx.fillRect(px - 1.5, worldToV(0.92), 3, H - worldToV(0.92) - 4)
+  }
+
+  const map = new T.CanvasTexture(albedo.canvas)
+  map.colorSpace = T.SRGBColorSpace
+  map.anisotropy = 8
+
+  const roughnessMap = new T.CanvasTexture(rough.canvas)
+  roughnessMap.anisotropy = 4
+
+  return { map, roughnessMap }
+}
+
+function buildUsnAircraftSkinTexture(kind: WarplaneKind): {
+  map: T.CanvasTexture | null
+  bumpMap: T.CanvasTexture | null
+} {
+  const S = 512
+  const albedo = createCanvas(S, S)
+  const bump = createCanvas(S, S)
+  if (!albedo || !bump) return { map: null, bumpMap: null }
+
+  const rand = mulberry32(kind === 'torpedo' ? 1943181 : 1943182)
+  const { ctx } = albedo
+  const bctx = bump.ctx
+
+  // 1944 US Navy Sea Blue / Intermediate Blue riveted aluminum skin
+  // Torpedo (TBF Avenger): Deep Gloss/Intermediate Sea Blue; Dive (SB2C Helldiver): Rich Dark Sea Blue
+  ctx.fillStyle = kind === 'torpedo' ? '#253f5e' : '#1d324d'
+  ctx.fillRect(0, 0, S, S)
+  bctx.fillStyle = '#808080'
+  bctx.fillRect(0, 0, S, S)
+
+  const grid = 8
+  const step = S / grid
+  for (let gx = 0; gx < grid; gx++) {
+    for (let gy = 0; gy < grid; gy++) {
+      const d = Math.floor((rand() - 0.5) * 15)
+      if (kind === 'torpedo') {
+        ctx.fillStyle = `rgb(${36 + d},${63 + d},${94 + d})`
+      } else {
+        ctx.fillStyle = `rgb(${28 + d},${50 + d},${78 + d})`
+      }
+      ctx.fillRect(gx * step, gy * step, step, step)
+    }
+  }
+
+  // Crisp riveted aluminum seams
+  ctx.strokeStyle = 'rgba(10,18,28,0.52)'
+  ctx.lineWidth = 1.4
+  bctx.strokeStyle = 'rgba(42,42,42,0.75)'
+  bctx.lineWidth = 1.6
+  for (let i = 0; i <= grid; i++) {
+    const p = i * step
+    ctx.beginPath()
+    ctx.moveTo(p, 0)
+    ctx.lineTo(p, S)
+    ctx.moveTo(0, p)
+    ctx.lineTo(S, p)
+    ctx.stroke()
+
+    bctx.beginPath()
+    bctx.moveTo(p, 0)
+    bctx.lineTo(p, S)
+    bctx.moveTo(0, p)
+    bctx.lineTo(S, p)
+    bctx.stroke()
+  }
+
+  // Rivet rows & subtle bare-aluminum edge glint
+  bctx.fillStyle = 'rgba(190,190,190,0.45)'
+  ctx.fillStyle = 'rgba(176,194,212,0.16)'
+  for (let i = 0; i < grid; i++) {
+    const seam = i * step + 4
+    for (let t = 6; t < S; t += 10) {
+      bctx.fillRect(seam, t, 1.5, 1.5)
+      bctx.fillRect(t, seam, 1.5, 1.5)
+      ctx.fillRect(seam, t, 1.2, 1.2)
+    }
+  }
+
+  for (let i = 0; i < 85; i++) {
+    const px = Math.floor(rand() * grid) * step + (rand() - 0.5) * 6
+    const py = rand() * S
+    ctx.fillStyle = `rgba(192,206,220,${0.12 + rand() * 0.22})`
+    ctx.fillRect(px, py, 2 + rand() * 5, 1.5 + rand() * 3)
+  }
+
+  const map = new T.CanvasTexture(albedo.canvas)
+  map.colorSpace = T.SRGBColorSpace
+  map.wrapS = T.RepeatWrapping
+  map.wrapT = T.RepeatWrapping
+  map.anisotropy = 8
+
+  const bumpMap = new T.CanvasTexture(bump.canvas)
+  bumpMap.wrapS = T.RepeatWrapping
+  bumpMap.wrapT = T.RepeatWrapping
+  bumpMap.anisotropy = 4
+
+  return { map, bumpMap }
+}
+
+function tagSharedMaterial<M extends T.Material>(mat: M, key: string): M {
+  mat.customProgramCacheKey = () => `naval-carrier-${key}`
+  return mat
+}
+
 function getAssets(): SharedAssets {
   if (cachedAssets) return cachedAssets
 
@@ -898,121 +1562,259 @@ function getAssets(): SharedAssets {
   const hullTex = buildHullPlateTextures()
   const torpTex = buildAircraftSkinTexture('torpedo')
   const diveTex = buildAircraftSkinTexture('dive')
+  const waspDeckTex = buildWaspFlightDeckTextures()
+  const waspLiftTex = buildWaspLiftDeckTextures()
+  const waspHangarTex = buildWaspHangarFloorTextures()
+  const usnTorpTex = buildUsnAircraftSkinTexture('torpedo')
+  const usnDiveTex = buildUsnAircraftSkinTexture('dive')
 
   cachedAssets = {
-    flightDeckMat: new T.MeshStandardMaterial({
-      color: 0xffffff,
-      map: deckTex.map,
-      roughnessMap: deckTex.roughnessMap,
-      bumpMap: deckTex.bumpMap,
-      bumpScale: 0.012,
-      roughness: 0.84,
-      metalness: 0.24,
-    }),
-    hangarFloorMat: new T.MeshStandardMaterial({
-      color: 0xffffff,
-      map: hangarTex.map,
-      roughnessMap: hangarTex.roughnessMap,
-      roughness: 0.72,
-      metalness: 0.32,
-    }),
-    hullSteelMat: new T.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      map: hullTex.map,
-      bumpMap: hullTex.bumpMap,
-      bumpScale: 0.014,
-      roughness: 0.64,
-      metalness: 0.42,
-    }),
-    steelVCMat: new T.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      roughness: 0.58,
-      metalness: 0.48,
-    }),
-    hangarWallMat: new T.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      roughness: 0.7,
-      metalness: 0.34,
-    }),
-    warmLampMat: new T.MeshStandardMaterial({
-      color: 0xffe4ad,
-      emissive: new T.Color(0xffb85c),
-      emissiveIntensity: 2.1,
-      roughness: 0.25,
-      metalness: 0.1,
-    }),
-    bridgeGlassMat: new T.MeshStandardMaterial({
-      color: 0x1e3442,
-      emissive: new T.Color(0x162630),
-      emissiveIntensity: 0.35,
-      roughness: 0.12,
-      metalness: 0.85,
-    }),
-    navLightRedMat: new T.MeshStandardMaterial({
-      color: 0xff453a,
-      emissive: new T.Color(0xe62e24),
-      emissiveIntensity: 1.6,
-      roughness: 0.2,
-    }),
-    navLightGreenMat: new T.MeshStandardMaterial({
-      color: 0x34e070,
-      emissive: new T.Color(0x20b854),
-      emissiveIntensity: 1.6,
-      roughness: 0.2,
-    }),
-    planeTorpedoMat: new T.MeshStandardMaterial({
-      color: 0xffffff,
-      map: torpTex.map,
-      bumpMap: torpTex.bumpMap,
-      bumpScale: 0.006,
-      roughness: 0.54,
-      metalness: 0.34,
-    }),
-    planeDiveMat: new T.MeshStandardMaterial({
-      color: 0xffffff,
-      map: diveTex.map,
-      bumpMap: diveTex.bumpMap,
-      bumpScale: 0.006,
-      roughness: 0.5,
-      metalness: 0.38,
-    }),
-    planeUnderMat: new T.MeshStandardMaterial({
-      color: 0x9aa49c,
-      roughness: 0.6,
-      metalness: 0.28,
-    }),
-    planeMetalVCMat: new T.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      roughness: 0.44,
-      metalness: 0.58,
-    }),
-    planeCanopyGlassMat: new T.MeshStandardMaterial({
-      color: 0x3c6472,
-      roughness: 0.08,
-      metalness: 0.42,
-      transparent: true,
-      opacity: 0.46,
-    }),
-    planeCanopyFrameMat: new T.MeshStandardMaterial({
-      color: 0x222c24,
-      roughness: 0.48,
-      metalness: 0.46,
-    }),
-    planeRubberMat: new T.MeshStandardMaterial({
-      color: 0x1b1d20,
-      roughness: 0.88,
-      metalness: 0.08,
-    }),
-    payloadMat: new T.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      roughness: 0.42,
-      metalness: 0.62,
-    }),
+    flightDeckMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        map: deckTex.map,
+        roughnessMap: deckTex.roughnessMap,
+        bumpMap: deckTex.bumpMap,
+        bumpScale: 0.012,
+        roughness: 0.84,
+        metalness: 0.24,
+      }),
+      'taiho-flight-deck',
+    ),
+    hangarFloorMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        map: hangarTex.map,
+        roughnessMap: hangarTex.roughnessMap,
+        roughness: 0.72,
+        metalness: 0.32,
+      }),
+      'taiho-hangar-floor',
+    ),
+    hullSteelMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        map: hullTex.map,
+        bumpMap: hullTex.bumpMap,
+        bumpScale: 0.014,
+        roughness: 0.64,
+        metalness: 0.42,
+      }),
+      'hull-steel',
+    ),
+    steelVCMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.58,
+        metalness: 0.48,
+      }),
+      'steel-vc',
+    ),
+    hangarWallMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.7,
+        metalness: 0.34,
+      }),
+      'hangar-wall',
+    ),
+    warmLampMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffe4ad,
+        emissive: new T.Color(0xffb85c),
+        emissiveIntensity: 2.1,
+        roughness: 0.25,
+        metalness: 0.1,
+      }),
+      'warm-lamp',
+    ),
+    bridgeGlassMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0x1e3442,
+        emissive: new T.Color(0x162630),
+        emissiveIntensity: 0.35,
+        roughness: 0.12,
+        metalness: 0.85,
+      }),
+      'bridge-glass',
+    ),
+    navLightRedMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xff453a,
+        emissive: new T.Color(0xe62e24),
+        emissiveIntensity: 1.6,
+        roughness: 0.2,
+      }),
+      'nav-red',
+    ),
+    navLightGreenMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0x34e070,
+        emissive: new T.Color(0x20b854),
+        emissiveIntensity: 1.6,
+        roughness: 0.2,
+      }),
+      'nav-green',
+    ),
+    planeTorpedoMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        map: torpTex.map,
+        bumpMap: torpTex.bumpMap,
+        bumpScale: 0.006,
+        roughness: 0.54,
+        metalness: 0.34,
+      }),
+      'ijn-torpedo',
+    ),
+    planeDiveMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        map: diveTex.map,
+        bumpMap: diveTex.bumpMap,
+        bumpScale: 0.006,
+        roughness: 0.5,
+        metalness: 0.38,
+      }),
+      'ijn-dive',
+    ),
+    planeUnderMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0x9aa49c,
+        roughness: 0.6,
+        metalness: 0.28,
+      }),
+      'ijn-under',
+    ),
+    planeMetalVCMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.44,
+        metalness: 0.58,
+      }),
+      'plane-metal-vc',
+    ),
+    planeCanopyGlassMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0x3c6472,
+        roughness: 0.08,
+        metalness: 0.42,
+        transparent: true,
+        opacity: 0.46,
+      }),
+      'plane-canopy-glass',
+    ),
+    planeCanopyFrameMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0x222c24,
+        roughness: 0.48,
+        metalness: 0.46,
+      }),
+      'ijn-canopy-frame',
+    ),
+    planeRubberMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0x1b1d20,
+        roughness: 0.88,
+        metalness: 0.08,
+      }),
+      'plane-rubber',
+    ),
+    payloadMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.42,
+        metalness: 0.62,
+      }),
+      'plane-payload',
+    ),
+    waspFlightDeckMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        map: waspDeckTex.map,
+        roughnessMap: waspDeckTex.roughnessMap,
+        bumpMap: waspDeckTex.bumpMap,
+        bumpScale: 0.015,
+        roughness: 0.88,
+        metalness: 0.14,
+      }),
+      'wasp-flight-deck',
+    ),
+    waspHangarFloorMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        map: waspHangarTex.map,
+        roughnessMap: waspHangarTex.roughnessMap,
+        roughness: 0.7,
+        metalness: 0.34,
+      }),
+      'wasp-hangar-floor',
+    ),
+    waspHullSteelMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        map: hullTex.map,
+        bumpMap: hullTex.bumpMap,
+        bumpScale: 0.014,
+        roughness: 0.62,
+        metalness: 0.4,
+      }),
+      'wasp-hull-steel',
+    ),
+    waspLiftDeckMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        map: waspLiftTex.map,
+        roughnessMap: waspLiftTex.roughnessMap,
+        roughness: 0.84,
+        metalness: 0.22,
+      }),
+      'wasp-lift-deck',
+    ),
+    usnTorpedoMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        map: usnTorpTex.map,
+        bumpMap: usnTorpTex.bumpMap,
+        bumpScale: 0.006,
+        roughness: 0.42,
+        metalness: 0.36,
+      }),
+      'usn-torpedo',
+    ),
+    usnDiveMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        map: usnDiveTex.map,
+        bumpMap: usnDiveTex.bumpMap,
+        bumpScale: 0.006,
+        roughness: 0.4,
+        metalness: 0.38,
+      }),
+      'usn-dive',
+    ),
+    usnUnderMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xe6ebf0,
+        roughness: 0.56,
+        metalness: 0.16,
+      }),
+      'usn-under',
+    ),
+    usnCanopyFrameMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0x1b2f47,
+        roughness: 0.44,
+        metalness: 0.44,
+      }),
+      'usn-canopy-frame',
+    ),
   }
 
   return cachedAssets
@@ -1448,7 +2250,854 @@ function addPayloadMesh(
   root.add(payloadMesh)
 }
 
-export function createWarplane(kind: WarplaneKind): WarplaneModel {
+function addUsnBarInsignia(
+  batch: MeshBatcher,
+  assets: SharedAssets,
+  matrix: T.Matrix4,
+  scale = 1,
+): void {
+  // Crisp kid-friendly geometric 1944 US Navy bar-insignia (navy border, white side bars, navy disc + crisp inner white diamond/circle)
+  // Built in local X-Z plane facing +Y (thickness along local Y)
+  const add = (g: T.BufferGeometry, m: T.Matrix4, color: number) => {
+    batch.add(
+      'usnInsignia',
+      assets.planeMetalVCMat,
+      g,
+      matrix.clone().multiply(m),
+      { color, castShadow: false },
+    )
+  }
+  const s = scale
+  // Dark navy backing bar
+  add(
+    new T.BoxGeometry(0.115 * s, 0.004, 0.038 * s),
+    mat4TRS(0, 0.001, 0),
+    0x13243b,
+  )
+  // White horizontal side bars
+  add(
+    new T.BoxGeometry(0.104 * s, 0.0045, 0.025 * s),
+    mat4TRS(0, 0.0022, 0),
+    0xf2f5f8,
+  )
+  // Central navy disc
+  add(
+    new T.CylinderGeometry(0.032 * s, 0.032 * s, 0.005, 14),
+    mat4TRS(0, 0.003, 0),
+    0x13243b,
+  )
+  // Crisp central white geometric emblem (rotated square + small core disc)
+  add(
+    new T.BoxGeometry(0.032 * s, 0.0052, 0.032 * s),
+    mat4TRS(0, 0.0038, 0, 0, Math.PI / 4, 0),
+    0xf6f8fa,
+  )
+  add(
+    new T.CylinderGeometry(0.017 * s, 0.017 * s, 0.0054, 10),
+    mat4TRS(0, 0.0041, 0),
+    0xf6f8fa,
+  )
+}
+
+function addUsnCanopy(
+  batch: MeshBatcher,
+  assets: SharedAssets,
+  kind: WarplaneKind,
+): void {
+  const isTorp = kind === 'torpedo'
+  // TBF Avenger: long tall greenhouse canopy merging into rear dorsal ball turret dome!
+  // SB2C Helldiver: long sleek greenhouse canopy above muscular fuselage
+  const xFront = isTorp ? 0.25 : 0.22
+  const xRear = isTorp ? -0.18 : -0.26
+  const xMid = (xFront + xRear) * 0.5
+  const len = xFront - xRear
+  const width = isTorp ? 0.155 : 0.132
+  const baseY = isTorp ? 0.355 : 0.322
+  const peakH = isTorp ? 0.125 : 0.102
+
+  // Interior cockpit tub + crew seats
+  batch.add(
+    'planeMetal',
+    assets.planeMetalVCMat,
+    new T.BoxGeometry(len * 0.88, 0.045, width * 0.78),
+    mat4TRS(xMid, baseY + 0.014, 0),
+    { color: 0x2a3c2d },
+  )
+  const seats = isTorp ? [0.13, -0.02] : [0.1, -0.1]
+  for (const sx of seats) {
+    batch.add(
+      'planeMetal',
+      assets.planeMetalVCMat,
+      new T.BoxGeometry(0.032, 0.072, 0.06),
+      mat4TRS(sx, baseY + 0.048, 0, 0, 0, 0.15),
+      { color: 0x453b31 },
+    )
+  }
+
+  // Translucent multi-frame greenhouse glazing
+  const glassProfile: Array<[number, number]> = [
+    [xRear - 0.03, 0.02],
+    [xRear + 0.04, width * 0.44],
+    [xMid, width * 0.52],
+    [xFront - 0.08, width * 0.49],
+    [xFront - 0.01, width * 0.34],
+    [xFront + 0.03, 0.005],
+  ]
+  const glassGeom = buildFuselageLathe(glassProfile)
+  const pos = glassGeom.getAttribute('position')
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i)
+    const z = pos.getZ(i)
+    const ny = y >= 0 ? y * (peakH / (width * 0.52)) : y * 0.12
+    pos.setY(i, ny)
+    pos.setZ(i, z * 0.96)
+  }
+  glassGeom.computeVertexNormals()
+  batch.add(
+    'canopyGlass',
+    assets.planeCanopyGlassMat,
+    glassGeom,
+    mat4TRS(0, baseY + 0.006, 0),
+    { castShadow: false, receiveShadow: false },
+  )
+
+  // Sea-blue greenhouse canopy hoops & mullions
+  const hoopXs = isTorp
+    ? [xFront - 0.05, 0.08, -0.04, xRear + 0.03]
+    : [xFront - 0.05, 0.06, -0.06, -0.16, xRear + 0.04]
+  for (let hi = 0; hi < hoopXs.length; hi++) {
+    const hx = hoopXs[hi]
+    const t = (hx - xRear) / len
+    const archFactor = Math.sin(Math.max(0.1, Math.min(0.92, t)) * Math.PI)
+    const rArch = width * (0.37 + 0.14 * archFactor)
+    const hoop = new T.TorusGeometry(rArch, 0.0068, 5, 12, Math.PI)
+    hoop.scale(1, (peakH / (width * 0.51)) * (0.78 + 0.24 * archFactor), 1)
+    hoop.rotateY(Math.PI / 2)
+    batch.add(
+      'canopyFrame',
+      assets.usnCanopyFrameMat,
+      hoop,
+      mat4TRS(hx, baseY + 0.008, 0, 0, 0, hi === 0 ? 0.34 : 0),
+    )
+  }
+  for (const [fy, fz] of [
+    [baseY + peakH * 0.92, 0],
+    [baseY + peakH * 0.48, width * 0.45],
+    [baseY + peakH * 0.48, -width * 0.45],
+    [baseY + 0.012, width * 0.49],
+    [baseY + 0.012, -width * 0.49],
+  ]) {
+    batch.add(
+      'canopyFrame',
+      assets.usnCanopyFrameMat,
+      new T.BoxGeometry(len * 0.84, 0.008, 0.008),
+      mat4TRS(xMid, fy, fz),
+    )
+  }
+
+  if (isTorp) {
+    // Iconic TBF Avenger rear dorsal spherical power ball-turret dome!
+    const turretX = -0.24
+    const turretY = baseY + 0.025
+    const turretR = 0.072
+    // Turret steel base ring
+    batch.add(
+      'canopyFrame',
+      assets.usnCanopyFrameMat,
+      new T.CylinderGeometry(turretR * 1.04, turretR * 1.08, 0.028, 12),
+      mat4TRS(turretX, turretY - 0.01, 0),
+    )
+    // Glass ball turret dome
+    batch.add(
+      'canopyGlass',
+      assets.planeCanopyGlassMat,
+      new T.SphereGeometry(turretR, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      mat4TRS(turretX, turretY, 0),
+      { castShadow: false, receiveShadow: false },
+    )
+    // Turret framing band + .50-cal dorsal barrel pointing aft
+    const band = new T.TorusGeometry(turretR * 1.01, 0.0055, 5, 12, Math.PI)
+    batch.add(
+      'canopyFrame',
+      assets.usnCanopyFrameMat,
+      band,
+      mat4TRS(turretX, turretY, 0),
+    )
+    const gun = makeTubeBetween(
+      new T.Vector3(turretX - 0.02, turretY + 0.038, 0),
+      new T.Vector3(turretX - 0.14, turretY + 0.068, 0),
+      0.0055,
+      0.004,
+      6,
+    )
+    batch.add('planeMetal', assets.planeMetalVCMat, gun.geom, gun.mat, {
+      color: 0x1c2026,
+    })
+  } else {
+    // SB2C Helldiver twin rear defensive gun barrels
+    for (const gz of [-0.012, 0.012]) {
+      const gun = makeTubeBetween(
+        new T.Vector3(xRear + 0.05, baseY + 0.06, gz),
+        new T.Vector3(xRear - 0.085, baseY + 0.086, gz),
+        0.0045,
+        0.0035,
+        5,
+      )
+      batch.add('planeMetal', assets.planeMetalVCMat, gun.geom, gun.mat, {
+        color: 0x1e2228,
+      })
+    }
+  }
+}
+
+function createUsnWarplane(kind: WarplaneKind): WarplaneModel {
+  const assets = getAssets()
+  const root = new T.Group()
+  root.name = `warplane_${kind}_usn`
+
+  const isTorp = kind === 'torpedo'
+  const skinMat = isTorp ? assets.usnTorpedoMat : assets.usnDiveMat
+  const staticBatch = new MeshBatcher()
+
+  // --- 1. Distinct USN Fuselage (+X nose to -X tail) ---
+  const fuseY = isTorp ? 0.275 : 0.262
+  if (isTorp) {
+    // TBF Avenger-inspired: deep, plump rounded mid-wing fuselage with spacious torpedo belly
+    const fuseProfile: Array<[number, number]> = [
+      [-0.78, 0.02],
+      [-0.64, 0.056],
+      [-0.4, 0.096],
+      [-0.14, 0.124],
+      [0.14, 0.132],
+      [0.37, 0.128],
+      [0.49, 0.12],
+      [0.54, 0.102],
+    ]
+    const fuseG = buildFuselageLathe(fuseProfile)
+    fuseG.scale(1, 1.24, 1.02)
+    staticBatch.add('skin', skinMat, fuseG, mat4TRS(0, fuseY, 0))
+
+    // Tri-color USN Intermediate Blue fuselage side flanks + Insignia White lower belly
+    staticBatch.add(
+      'planeMetal',
+      assets.planeMetalVCMat,
+      new T.BoxGeometry(0.92, 0.075, 0.238),
+      mat4TRS(-0.08, fuseY - 0.032, 0),
+      { color: 0x4b6c8c },
+    )
+    staticBatch.add(
+      'under',
+      assets.usnUnderMat,
+      new T.BoxGeometry(0.84, 0.056, 0.21),
+      mat4TRS(-0.04, fuseY - 0.118, 0),
+    )
+    // Ventral torpedo-bay door cheeks (hugging the slung Mk 13 torpedo!)
+    for (const sgn of [-1, 1]) {
+      staticBatch.add(
+        'under',
+        assets.usnUnderMat,
+        new T.BoxGeometry(0.54, 0.055, 0.016),
+        mat4TRS(0.05, fuseY - 0.145, sgn * 0.068),
+      )
+    }
+
+    // Broad Wright R-2600 Cyclone radial cowling + light white/blue nose lip accent
+    staticBatch.add(
+      'skin',
+      skinMat,
+      new T.CylinderGeometry(0.122, 0.132, 0.17, 18),
+      mat4TRS(0.455, fuseY, 0, 0, 0, Math.PI / 2),
+    )
+    staticBatch.add(
+      'planeMetal',
+      assets.planeMetalVCMat,
+      new T.CylinderGeometry(0.124, 0.127, 0.028, 18),
+      mat4TRS(0.525, fuseY, 0, 0, 0, Math.PI / 2),
+      { color: 0xe6ebf0 },
+    )
+    // Recessed radial engine face + 9 silver cylinders
+    staticBatch.add(
+      'planeMetal',
+      assets.planeMetalVCMat,
+      new T.CylinderGeometry(0.102, 0.102, 0.02, 16),
+      mat4TRS(0.534, fuseY, 0, 0, 0, Math.PI / 2),
+      { color: 0x14181e },
+    )
+    for (let c = 0; c < 9; c++) {
+      const ang = (c / 9) * Math.PI * 2
+      staticBatch.add(
+        'planeMetal',
+        assets.planeMetalVCMat,
+        new T.CylinderGeometry(0.014, 0.015, 0.078, 6),
+        mat4TRS(
+          0.538,
+          fuseY + Math.cos(ang) * 0.055,
+          Math.sin(ang) * 0.055,
+          ang,
+          0,
+          0,
+        ),
+        { color: 0x6f7a85 },
+      )
+    }
+    // Lower cowling oil-cooler scoop
+    staticBatch.add(
+      'under',
+      assets.usnUnderMat,
+      new T.BoxGeometry(0.15, 0.036, 0.072),
+      mat4TRS(0.44, fuseY - 0.132, 0),
+    )
+  } else {
+    // SB2C Helldiver-inspired: muscular radial-cowl dive bomber fuselage (totally distinct from IJN inline D4Y!)
+    const fuseProfile: Array<[number, number]> = [
+      [-0.76, 0.018],
+      [-0.62, 0.05],
+      [-0.38, 0.084],
+      [-0.12, 0.108],
+      [0.14, 0.114],
+      [0.38, 0.112],
+      [0.5, 0.106],
+      [0.55, 0.092],
+    ]
+    const fuseG = buildFuselageLathe(fuseProfile)
+    fuseG.scale(1, 1.18, 0.94)
+    staticBatch.add('skin', skinMat, fuseG, mat4TRS(0, fuseY, 0))
+
+    // Tri-color Intermediate Blue flanks + Insignia White lower belly
+    staticBatch.add(
+      'planeMetal',
+      assets.planeMetalVCMat,
+      new T.BoxGeometry(0.84, 0.062, 0.205),
+      mat4TRS(-0.08, fuseY - 0.025, 0),
+      { color: 0x45678a },
+    )
+    staticBatch.add(
+      'under',
+      assets.usnUnderMat,
+      new T.BoxGeometry(0.76, 0.048, 0.175),
+      mat4TRS(-0.02, fuseY - 0.104, 0),
+    )
+
+    // Sleek Curtiss radial engine cowling + upper carb scoop + lower chin cooler
+    staticBatch.add(
+      'skin',
+      skinMat,
+      new T.CylinderGeometry(0.108, 0.118, 0.17, 18),
+      mat4TRS(0.465, fuseY, 0, 0, 0, Math.PI / 2),
+    )
+    staticBatch.add(
+      'planeMetal',
+      assets.planeMetalVCMat,
+      new T.CylinderGeometry(0.092, 0.092, 0.02, 16),
+      mat4TRS(0.544, fuseY, 0, 0, 0, Math.PI / 2),
+      { color: 0x14181e },
+    )
+    for (let c = 0; c < 9; c++) {
+      const ang = (c / 9) * Math.PI * 2
+      staticBatch.add(
+        'planeMetal',
+        assets.planeMetalVCMat,
+        new T.CylinderGeometry(0.012, 0.013, 0.068, 6),
+        mat4TRS(
+          0.548,
+          fuseY + Math.cos(ang) * 0.048,
+          Math.sin(ang) * 0.048,
+          ang,
+          0,
+          0,
+        ),
+        { color: 0x6c7782 },
+      )
+    }
+    staticBatch.add(
+      'skin',
+      skinMat,
+      new T.BoxGeometry(0.13, 0.028, 0.044),
+      mat4TRS(0.45, fuseY + 0.116, 0),
+    )
+    staticBatch.add(
+      'under',
+      assets.usnUnderMat,
+      new T.BoxGeometry(0.16, 0.04, 0.072),
+      mat4TRS(0.45, fuseY - 0.106, 0),
+    )
+    // Swinging dive-bomb trapeze crutch
+    for (const sgn of [-1, 1]) {
+      const arm = makeTubeBetween(
+        new T.Vector3(0.14, fuseY - 0.098, sgn * 0.046),
+        new T.Vector3(0.05, 0.142, sgn * 0.032),
+        0.005,
+        0.005,
+        5,
+      )
+      staticBatch.add('planeMetal', assets.planeMetalVCMat, arm.geom, arm.mat, {
+        color: 0x353e47,
+      })
+    }
+  }
+
+  // Fuselage flank USN bar-insignia (both port & starboard)
+  for (const sgn of [-1, 1] as const) {
+    const flankZ = sgn * (isTorp ? 0.102 : 0.088)
+    const m = mat4TRS(-0.37, fuseY + 0.008, flankZ, sgn * (Math.PI / 2), 0, 0)
+    addUsnBarInsignia(staticBatch, assets, m, isTorp ? 1.0 : 0.9)
+  }
+
+  // --- 2. USN Canopy (+ Avenger dorsal ball turret!) ---
+  addUsnCanopy(staticBatch, assets, kind)
+
+  // --- 3. Inner Fixed Wings ---
+  const hingeZ = isTorp ? 0.315 : 0.3
+  const wingY = isTorp ? 0.225 : 0.205
+  const wingX = isTorp ? 0.085 : 0.08
+  const rootChord = isTorp ? 0.41 : 0.38
+  const midChord = isTorp ? 0.35 : 0.31
+  const tipChord = isTorp ? 0.19 : 0.13
+  const rootThick = isTorp ? 0.066 : 0.056
+  const midThick = isTorp ? 0.052 : 0.044
+  const tipThick = isTorp ? 0.024 : 0.018
+  const outerSpan = (isTorp ? 0.94 : 0.9) - hingeZ
+
+  for (const dir of [-1, 1] as const) {
+    const innerWing = createAirfoilGeometry({
+      span: hingeZ,
+      dir,
+      rootChord,
+      tipChord: midChord,
+      rootThick,
+      tipThick: midThick,
+      sweepX: isTorp ? -0.018 : -0.032,
+      dihedralY: 0.014,
+      rootOffsetX: wingX,
+      roundedTip: false,
+      stations: 4,
+    })
+    staticBatch.add('skin', skinMat, innerWing, mat4TRS(0, wingY, 0))
+
+    // Insignia White inner lower wing panel
+    staticBatch.add(
+      'under',
+      assets.usnUnderMat,
+      new T.BoxGeometry(midChord * 0.72, 0.01, hingeZ * 0.86),
+      mat4TRS(wingX - 0.02, wingY - 0.018, dir * (hingeZ * 0.52)),
+    )
+
+    // Wing-fold hinge rib fairing
+    staticBatch.add(
+      'planeMetal',
+      assets.planeMetalVCMat,
+      new T.BoxGeometry(midChord * 0.78, midThick * 0.65, 0.016),
+      mat4TRS(wingX - 0.02, wingY + 0.014, dir * hingeZ),
+      { color: 0x3b4958 },
+    )
+
+    // Helldiver signature perforated-look dive-flap stripe along inner wing trailing edge
+    if (!isTorp) {
+      staticBatch.add(
+        'planeMetal',
+        assets.planeMetalVCMat,
+        new T.BoxGeometry(0.065, 0.014, hingeZ * 0.68),
+        mat4TRS(wingX - 0.125, wingY + 0.008, dir * (hingeZ * 0.54)),
+        { color: 0x7a2b2a },
+      )
+      for (let d = 0; d < 4; d++) {
+        staticBatch.add(
+          'planeMetal',
+          assets.planeMetalVCMat,
+          new T.BoxGeometry(0.02, 0.018, 0.022),
+          mat4TRS(
+            wingX - 0.125,
+            wingY + 0.008,
+            dir * (0.1 + d * 0.048),
+          ),
+          { color: 0x1c2026 },
+        )
+      }
+    }
+  }
+
+  // --- 4. USN Tail Surfaces (Tall Grumman/Curtiss Fins & Tailhook) ---
+  const tailX = -0.67
+  for (const dir of [-1, 1] as const) {
+    const hStab = createAirfoilGeometry({
+      span: isTorp ? 0.31 : 0.28,
+      dir,
+      rootChord: isTorp ? 0.22 : 0.2,
+      tipChord: isTorp ? 0.125 : 0.095,
+      rootThick: 0.025,
+      tipThick: 0.013,
+      sweepX: isTorp ? -0.032 : -0.048,
+      dihedralY: 0.008,
+      rootOffsetX: tailX,
+      roundedTip: !isTorp,
+      stations: 4,
+    })
+    staticBatch.add('skin', skinMat, hStab, mat4TRS(0, fuseY + 0.03, 0))
+  }
+
+  // Tall broad USN vertical tail fin (Avenger: taller & broader; Helldiver: tall curved Curtiss fin)
+  const vFin = createAirfoilGeometry({
+    span: isTorp ? 0.28 : 0.255,
+    dir: 1,
+    rootChord: isTorp ? 0.28 : 0.26,
+    tipChord: isTorp ? 0.16 : 0.115,
+    rootThick: 0.028,
+    tipThick: 0.014,
+    sweepX: isTorp ? -0.02 : -0.042,
+    dihedralY: 0,
+    rootOffsetX: 0,
+    roundedTip: true,
+    stations: 4,
+  })
+  staticBatch.add(
+    'skin',
+    skinMat,
+    vFin,
+    mat4TRS(tailX, fuseY + 0.022, 0, -Math.PI / 2, 0, 0),
+  )
+
+  // Crisp white geometric carrier-air-group rudder tip stripe (non-text, distinct USN silhouette!)
+  staticBatch.add(
+    'under',
+    assets.usnUnderMat,
+    new T.BoxGeometry(0.11, 0.035, 0.026),
+    mat4TRS(tailX - 0.02, fuseY + (isTorp ? 0.225 : 0.205), 0),
+  )
+
+  // Radio mast + aerial wire
+  const mastTop = new T.Vector3(
+    isTorp ? 0.04 : 0.09,
+    fuseY + (isTorp ? 0.275 : 0.248),
+    0,
+  )
+  const mastBase = new T.Vector3(isTorp ? 0.02 : 0.07, fuseY + 0.11, 0)
+  const mastTube = makeTubeBetween(mastBase, mastTop, 0.007, 0.0035, 6)
+  staticBatch.add(
+    'planeMetal',
+    assets.planeMetalVCMat,
+    mastTube.geom,
+    mastTube.mat,
+    { color: 0x263240 },
+  )
+  const finTip = new T.Vector3(
+    tailX - 0.03,
+    fuseY + (isTorp ? 0.275 : 0.25),
+    0,
+  )
+  const wire = makeTubeBetween(mastTop, finTip, 0.0018, 0.0018, 4)
+  staticBatch.add('planeMetal', assets.planeMetalVCMat, wire.geom, wire.mat, {
+    color: 0x728292,
+    castShadow: false,
+  })
+
+  // Carrier arrestor tailhook
+  const hookArm = makeTubeBetween(
+    new T.Vector3(-0.46, fuseY - 0.085, 0),
+    new T.Vector3(-0.74, fuseY - 0.115, 0),
+    0.005,
+    0.004,
+    5,
+  )
+  staticBatch.add(
+    'planeMetal',
+    assets.planeMetalVCMat,
+    hookArm.geom,
+    hookArm.mat,
+    { color: 0x3b444e },
+  )
+  staticBatch.add(
+    'planeMetal',
+    assets.planeMetalVCMat,
+    new T.BoxGeometry(0.026, 0.018, 0.01),
+    mat4TRS(-0.75, fuseY - 0.12, 0),
+    { color: 0x24282e },
+  )
+
+  staticBatch.flush(root)
+
+  // --- 5. Folding Outer Wings (Port & Starboard) ---
+  const buildOuterWing = (dir: 1 | -1): T.Group => {
+    const pivot = new T.Group()
+    pivot.position.set(wingX - 0.02, wingY + 0.014, dir * hingeZ)
+
+    const wBatch = new MeshBatcher()
+    const outerG = createAirfoilGeometry({
+      span: outerSpan,
+      dir,
+      rootChord: midChord,
+      tipChord,
+      rootThick: midThick,
+      tipThick,
+      sweepX: isTorp ? -0.035 : -0.075,
+      dihedralY: 0.044,
+      rootOffsetX: 0,
+      roundedTip: !isTorp,
+      stations: 6,
+    })
+    wBatch.add('outerSkin', skinMat, outerG)
+
+    // Insignia White lower outer wing surface (tri-color scheme!)
+    wBatch.add(
+      'outerUnder',
+      assets.usnUnderMat,
+      new T.BoxGeometry(midChord * 0.58, 0.008, outerSpan * 0.78),
+      mat4TRS(-0.02, -0.006, dir * outerSpan * 0.44, dir * 0.068, 0, 0),
+    )
+
+    // Crisp USN white/blue bar-insignia on upper wing surface (aligned spanwise!)
+    const insM = mat4TRS(
+      -0.015,
+      0.036,
+      dir * (outerSpan * 0.52),
+      dir * 0.068,
+      Math.PI / 2,
+      0,
+    )
+    addUsnBarInsignia(wBatch, assets, insM, isTorp ? 1.45 : 1.35)
+
+    // Helldiver perforated-look outer dive-flap stripe
+    if (!isTorp) {
+      wBatch.add(
+        'outerMetal',
+        assets.planeMetalVCMat,
+        new T.BoxGeometry(0.052, 0.012, outerSpan * 0.42),
+        mat4TRS(-0.1, 0.016, dir * (outerSpan * 0.24), dir * 0.068, 0, 0),
+        { color: 0x7a2b2a },
+      )
+      for (let d = 0; d < 4; d++) {
+        wBatch.add(
+          'outerMetal',
+          assets.planeMetalVCMat,
+          new T.BoxGeometry(0.018, 0.015, 0.022),
+          mat4TRS(
+            -0.1,
+            0.017,
+            dir * (0.045 + d * 0.058),
+            dir * 0.068,
+            0,
+            0,
+          ),
+          { color: 0x1c2026 },
+        )
+      }
+    }
+
+    // Wingtip navigation light (port = red, starboard = green)
+    wBatch.add(
+      'navLight',
+      dir < 0 ? assets.navLightRedMat : assets.navLightGreenMat,
+      new T.SphereGeometry(0.011, 8, 6),
+      mat4TRS(isTorp ? -0.02 : -0.05, 0.044, dir * (outerSpan - 0.012)),
+      { castShadow: false },
+    )
+
+    wBatch.flush(pivot)
+    root.add(pivot)
+    return pivot
+  }
+
+  const leftWingPivot = buildOuterWing(-1)
+  const rightWingPivot = buildOuterWing(1)
+
+  // --- 6. Propeller Group (spin around +X, matches Carrier.tsx propDisc alignment) ---
+  const propGroup = new T.Group()
+  const propX = isTorp ? 0.565 : 0.575
+  propGroup.position.set(propX, fuseY, 0)
+
+  const propGeoms: T.BufferGeometry[] = []
+  const pushProp = (g: T.BufferGeometry, m: T.Matrix4, color: number) => {
+    propGeoms.push(normalizeGeometry(g, m, color, true))
+    g.dispose()
+  }
+
+  // Hamilton Standard silver-steel hub dome
+  const hubRad = isTorp ? 0.036 : 0.042
+  pushProp(
+    new T.SphereGeometry(hubRad, 12, 8),
+    mat4TRS(0.02, 0, 0, 0, 0, 0, 1.3, 1, 1),
+    0xb4bec8,
+  )
+  pushProp(
+    new T.CylinderGeometry(hubRad * 0.9, hubRad * 0.95, 0.025, 12),
+    mat4TRS(-0.01, 0, 0, 0, 0, Math.PI / 2),
+    0x3a424a,
+  )
+
+  // 3-blade for TBF Avenger, 4-blade for SB2C Helldiver (matte black + yellow tip)
+  const bladeCount = isTorp ? 3 : 4
+  const bladeLen = isTorp ? 0.215 : 0.205
+  for (let i = 0; i < bladeCount; i++) {
+    const ang = (i / bladeCount) * Math.PI * 2
+    const bladeRoot = new T.Matrix4()
+      .makeRotationX(ang)
+      .multiply(mat4TRS(0.002, bladeLen * 0.48, 0, 0, 0.34, 0))
+    pushProp(
+      new T.BoxGeometry(0.012, bladeLen * 0.82, 0.034),
+      bladeRoot,
+      0x1d2024,
+    )
+    const tipMat = new T.Matrix4()
+      .makeRotationX(ang)
+      .multiply(mat4TRS(0.002, bladeLen * 0.92, 0, 0, 0.34, 0))
+    pushProp(new T.BoxGeometry(0.01, bladeLen * 0.14, 0.028), tipMat, 0xe8bc34)
+  }
+
+  const propMesh = new T.Mesh(safeMerge(propGeoms), assets.planeMetalVCMat)
+  propMesh.castShadow = true
+  propGroup.add(propMesh)
+  root.add(propGroup)
+
+  // --- 7. Retractable Landing Gear (wheels rest strictly at y = 0.000 when down!) ---
+  const wheelRadius = 0.064
+  const gearPivotY = 0.195
+  const gearX = 0.19
+  const gearZ = isTorp ? 0.258 : 0.242
+  const strutLen = gearPivotY - wheelRadius // 0.131 -> wheel bottom = 0.000
+
+  const buildMainGear = (dir: 1 | -1): { leg: T.Group; door: T.Group } => {
+    const leg = new T.Group()
+    leg.position.set(gearX, gearPivotY, dir * gearZ)
+
+    const gBatch = new MeshBatcher()
+    gBatch.add(
+      'gearMetal',
+      assets.planeMetalVCMat,
+      new T.CylinderGeometry(0.012, 0.011, strutLen * 0.62, 8),
+      mat4TRS(0, -strutLen * 0.31, 0),
+      { color: 0xdce2e8 },
+    )
+    gBatch.add(
+      'gearMetal',
+      assets.planeMetalVCMat,
+      new T.CylinderGeometry(0.0085, 0.0085, strutLen * 0.44, 8),
+      mat4TRS(0, -strutLen * 0.78, 0),
+      { color: 0xc2ccd6 },
+    )
+    gBatch.add(
+      'gearMetal',
+      assets.planeMetalVCMat,
+      new T.BoxGeometry(0.016, 0.028, 0.007),
+      mat4TRS(-0.012, -strutLen * 0.62, 0, 0, 0, 0.3),
+      { color: 0x5c6670 },
+    )
+    gBatch.add(
+      'gearDoor',
+      assets.usnUnderMat,
+      new T.BoxGeometry(0.048, strutLen * 0.76, 0.007),
+      mat4TRS(0, -strutLen * 0.42, dir * 0.016),
+    )
+    gBatch.add(
+      'rubber',
+      assets.planeRubberMat,
+      new T.CylinderGeometry(wheelRadius, wheelRadius, 0.036, 14),
+      mat4TRS(0, -strutLen, -dir * 0.016, Math.PI / 2, 0, 0),
+    )
+    gBatch.add(
+      'gearMetal',
+      assets.planeMetalVCMat,
+      new T.CylinderGeometry(wheelRadius * 0.52, wheelRadius * 0.52, 0.04, 10),
+      mat4TRS(0, -strutLen, -dir * 0.016, Math.PI / 2, 0, 0),
+      { color: 0xcfd6dc },
+    )
+    gBatch.flush(leg)
+    root.add(leg)
+
+    const door = new T.Group()
+    door.position.set(gearX, 0.168, dir * 0.085)
+    const doorMesh = new T.Mesh(
+      new T.BoxGeometry(0.125, 0.007, 0.13),
+      assets.usnUnderMat,
+    )
+    doorMesh.position.set(0, 0, dir * 0.065)
+    doorMesh.castShadow = true
+    door.add(doorMesh)
+    root.add(door)
+
+    return { leg, door }
+  }
+
+  const leftGear = buildMainGear(-1)
+  const rightGear = buildMainGear(1)
+
+  const tailWheelRadius = 0.026
+  const tailGearGroup = new T.Group()
+  tailGearGroup.position.set(-0.65, 0.225, 0)
+  {
+    const tBatch = new MeshBatcher()
+    const tStrut = 0.225 - tailWheelRadius
+    tBatch.add(
+      'gearMetal',
+      assets.planeMetalVCMat,
+      new T.CylinderGeometry(0.006, 0.005, tStrut, 6),
+      mat4TRS(0, -tStrut * 0.5, 0),
+      { color: 0xd0d8e0 },
+    )
+    tBatch.add(
+      'rubber',
+      assets.planeRubberMat,
+      new T.CylinderGeometry(tailWheelRadius, tailWheelRadius, 0.018, 10),
+      mat4TRS(0, -tStrut, 0, Math.PI / 2, 0, 0),
+    )
+    tBatch.flush(tailGearGroup)
+  }
+  root.add(tailGearGroup)
+
+  // --- 8. Named Payload Mesh ('payload') ---
+  addPayloadMesh(root, assets, kind)
+
+  // --- 9. Wing-Fold, Propeller Spin & Gear Closures ---
+  const diveAxisR = new T.Vector3(-0.621, -0.451, 0.641).normalize()
+  const diveAxisL = new T.Vector3(-0.621, -0.451, -0.641).normalize()
+
+  const fold = (amount: number): void => {
+    const t = Math.max(0, Math.min(1, amount))
+    if (isTorp) {
+      // Classic upward-inward carrier fold (clears hangar ceiling & zero tip clip)
+      const angle = t * 2.02
+      rightWingPivot.rotation.set(-angle, 0, 0)
+      leftWingPivot.rotation.set(angle, 0, 0)
+    } else {
+      const angle = t * 2.05
+      rightWingPivot.quaternion.setFromAxisAngle(diveAxisR, angle)
+      leftWingPivot.quaternion.setFromAxisAngle(diveAxisL, -angle)
+    }
+  }
+
+  const spin = (angle: number): void => {
+    propGroup.rotation.x = angle
+  }
+
+  const gear = (down: boolean): void => {
+    if (down) {
+      rightGear.leg.rotation.x = 0
+      leftGear.leg.rotation.x = 0
+      rightGear.door.rotation.x = Math.PI * 0.46
+      leftGear.door.rotation.x = -Math.PI * 0.46
+      tailGearGroup.rotation.z = 0
+      tailGearGroup.position.y = 0.225
+      tailGearGroup.visible = true
+    } else {
+      rightGear.leg.rotation.x = Math.PI * 0.5
+      leftGear.leg.rotation.x = -Math.PI * 0.5
+      rightGear.door.rotation.x = 0
+      leftGear.door.rotation.x = 0
+      tailGearGroup.rotation.z = -Math.PI * 0.48
+      tailGearGroup.position.y = 0.24
+      tailGearGroup.visible = false
+    }
+  }
+
+  fold(0)
+  gear(true)
+
+  return { root, fold, spin, gear }
+}
+
+export function createWarplane(
+  kind: WarplaneKind,
+  faction: WarplaneFaction = 'ijn',
+): WarplaneModel {
+  if (faction === 'usn') return createUsnWarplane(kind)
   const assets = getAssets()
   const root = new T.Group()
   root.name = `warplane_${kind}`
@@ -3911,4 +5560,1321 @@ export function createTaiho(): TaihoModel {
   sideBatch.flush(side)
 
   return { root, lift, roof, side }
+}
+
+// ---------------------------------------------------------------------------
+// USS Wasp (CV-18, 1943) Essex-Class Aircraft Carrier Builder
+// Length: 265.8m -> 31.46 scene units (x in [-15.73, +15.73])
+// Port Deck-Edge Cantilever Elevator at (liftX = -2.2, liftZ = -2.79)
+// ---------------------------------------------------------------------------
+
+function waspWaterlineHalfBeam(x: number): number {
+  const halfL = 15.73
+  if (x >= 0) {
+    const u = Math.min(1, x / halfL)
+    // Sleek Essex fast-carrier clipper bow entry (beamWater = 1.68)
+    return 1.68 * Math.pow(Math.max(0, 1 - Math.pow(u, 2.25)), 0.66)
+  }
+  const u = Math.min(1, -x / halfL)
+  // Essex transom-tapered stern run
+  return 1.68 * Math.pow(Math.max(0, 1 - Math.pow(u, 2.65)), 0.6)
+}
+
+function waspHangarHalfBeam(x: number): number {
+  // Hangar outer hull width +/-1.78 across x in [-11.6, +10.6]
+  if (x >= -11.6 && x <= 10.6) return 1.78
+  if (x > 10.6) {
+    const t = smoothstep(10.6, 15.73, x)
+    return 1.78 * (1 - t) + 0.03 * t
+  }
+  const t = smoothstep(-11.6, -15.73, x)
+  return 1.78 * (1 - t) + 0.62 * t
+}
+
+function waspHullBeamAt(x: number, y: number): number {
+  const wl = waspWaterlineHalfBeam(x)
+  const hg = waspHangarHalfBeam(x)
+  if (y <= 0) {
+    const f = Math.max(0, Math.min(1, (y + 0.85) / 0.85))
+    const bilge = 0.26 + 0.74 * Math.pow(f, 0.42)
+    // Subtle Essex bulbous bow forefoot below waterline
+    const bulb =
+      x > 13.9 && x < 15.55 && y < -0.15
+        ? 0.12 * Math.sin(((x - 13.9) / 1.65) * Math.PI)
+        : 0
+    return Math.max(0.02, wl * bilge + bulb)
+  }
+  if (y <= 1.25) {
+    const t = smoothstep(0, 1.25, y)
+    // Clipper flare on forward bow forecastle
+    const bowFlare = x > 10.6 ? 0.14 * smoothstep(10.6, 15.2, x) * t : 0
+    return wl * (1 - t) + hg * t + bowFlare
+  }
+  return hg
+}
+
+function waspHullColorAt(x: number, y: number): T.Color {
+  // Red anti-fouling lower hull, black waterline boot-topping, Measure 32 dark blue-gray / haze-gray flanks
+  if (y < -0.06) return new T.Color(0x6c2824)
+  if (y <= 0.14) return new T.Color(0x1b2128)
+  // Subtle Measure 32 geometric blue-gray tone bands along hull length
+  const band = Math.sin(x * 0.42 + y * 0.55)
+  if (band > 0.28) return new T.Color(0x56697a) // Ocean / Haze Gray
+  if (band < -0.32) return new T.Color(0x364758) // 5-N Deep Navy Blue-Gray
+  return new T.Color(0x45586b) // Medium US Navy Blue-Gray
+}
+
+function addTwin5Inch38Turret(
+  batch: MeshBatcher,
+  assets: SharedAssets,
+  x: number,
+  y: number,
+  z: number,
+  yaw: number,
+): void {
+  const baseMat = mat4TRS(x, y, z, 0, yaw, 0)
+  const addLocal = (g: T.BufferGeometry, m: T.Matrix4, color: number) => {
+    batch.add('waspSteelVC', assets.steelVCMat, g, baseMat.clone().multiply(m), {
+      color,
+    })
+  }
+
+  // Barbette pedestal
+  addLocal(
+    new T.CylinderGeometry(0.24, 0.27, 0.22, 12),
+    mat4TRS(0, -0.04, 0),
+    0x445668,
+  )
+  // Signature boxy sloped Mk 32 Twin 5"/38 DP gun house
+  addLocal(
+    new T.BoxGeometry(0.38, 0.26, 0.34),
+    mat4TRS(-0.02, 0.2, 0),
+    0x516476,
+  )
+  addLocal(
+    new T.BoxGeometry(0.14, 0.2, 0.32),
+    mat4TRS(0.16, 0.18, 0, 0, 0, -0.22),
+    0x4b5d6f,
+  )
+  // Twin 5"/38 barrels angled slightly upward & outward
+  for (const bz of [-0.075, 0.075]) {
+    addLocal(
+      new T.CylinderGeometry(0.013, 0.02, 0.48, 8),
+      mat4TRS(0.34, 0.29, bz, 0, 0, -Math.PI * 0.4),
+      0x27303a,
+    )
+  }
+}
+
+function addQuad40mmMount(
+  batch: MeshBatcher,
+  assets: SharedAssets,
+  x: number,
+  y: number,
+  z: number,
+  yaw: number,
+): void {
+  const baseMat = mat4TRS(x, y, z, 0, yaw, 0)
+  const addLocal = (g: T.BufferGeometry, m: T.Matrix4, color: number) => {
+    batch.add('waspSteelVC', assets.steelVCMat, g, baseMat.clone().multiply(m), {
+      color,
+    })
+  }
+
+  // Sponson tub & circular splinter shield
+  addLocal(
+    new T.CylinderGeometry(0.27, 0.21, 0.09, 12),
+    mat4TRS(0, -0.04, 0),
+    0x3b4b5c,
+  )
+  addLocal(
+    new T.CylinderGeometry(0.27, 0.27, 0.13, 12, 1, true),
+    mat4TRS(0, 0.06, 0),
+    0x4d5f70,
+  )
+  // Quad 40mm Bofors gun carriage & gunners' shields
+  addLocal(
+    new T.CylinderGeometry(0.06, 0.08, 0.12, 8),
+    mat4TRS(0, 0.06, 0),
+    0x344250,
+  )
+  addLocal(
+    new T.BoxGeometry(0.15, 0.09, 0.2),
+    mat4TRS(-0.02, 0.14, 0),
+    0x435364,
+  )
+  // Four 40mm Bofors barrels in twin pairs
+  for (const bz of [-0.072, -0.032, 0.032, 0.072]) {
+    addLocal(
+      new T.CylinderGeometry(0.008, 0.011, 0.26, 6),
+      mat4TRS(0.14, 0.21, bz, 0, 0, -Math.PI * 0.35),
+      0x232a32,
+    )
+  }
+}
+
+function buildWaspIsland(roofBatch: MeshBatcher, assets: SharedAssets): void {
+  // Iconic tall narrow Essex-class starboard island (x in [-0.6, +5.2], z in [+1.66, +2.38], clear of runway!)
+  const add = (g: T.BufferGeometry, m: T.Matrix4, color: number) => {
+    roofBatch.add('waspIslandSteel', assets.steelVCMat, g, m, { color })
+  }
+
+  // 1. Starboard island gallery sponson & support brackets (spans x in [-3.1, +7.6] for 5"/38 turrets + island)
+  add(
+    new T.BoxGeometry(10.6, 0.22, 0.68),
+    mat4TRS(2.25, 2.18, 2.04),
+    0x3c4d5e,
+  )
+  for (let gx = -2.6; gx <= 7.2; gx += 1.2) {
+    const strut = makeTubeBetween(
+      new T.Vector3(gx, 1.72, 1.78),
+      new T.Vector3(gx, 2.14, 2.34),
+      0.032,
+      0.032,
+      6,
+    )
+    add(strut.geom, strut.mat, 0x344352)
+  }
+
+  // 2. Lower Armored Island Deckhouse (x in [-0.4, +5.0], z = 2.00)
+  add(
+    new T.BoxGeometry(5.2, 0.68, 0.62),
+    mat4TRS(2.3, 2.64, 2.0),
+    0x4b5d70,
+  )
+  // Rounded streamlined bow & stern corners of island deckhouse
+  add(
+    new T.CylinderGeometry(0.3, 0.31, 0.68, 12),
+    mat4TRS(4.9, 2.64, 2.0),
+    0x4b5d70,
+  )
+  add(
+    new T.CylinderGeometry(0.28, 0.3, 0.68, 12),
+    mat4TRS(-0.3, 2.64, 2.0),
+    0x4b5d70,
+  )
+  // Flight-deck-side catwalk & watertight doors
+  add(
+    new T.BoxGeometry(4.8, 0.05, 0.12),
+    mat4TRS(2.3, 2.98, 1.66),
+    0x3c4d5e,
+  )
+  for (const dx of [0.4, 1.8, 3.2, 4.4]) {
+    add(new T.BoxGeometry(0.15, 0.34, 0.03), mat4TRS(dx, 2.52, 1.685), 0x2f3d4b)
+  }
+
+  // 3. Tall Tiered Forward Bridge Tower (x in [+2.4, +4.95], y = 2.98 to 4.78)
+  // Tier 2: Flag Bridge & Ready Rooms
+  add(new T.BoxGeometry(2.35, 0.62, 0.58), mat4TRS(3.65, 3.29, 2.0), 0x516478)
+  add(
+    new T.CylinderGeometry(0.28, 0.29, 0.62, 12),
+    mat4TRS(4.82, 3.29, 2.0),
+    0x516478,
+  )
+  // Open Signal Bridge Wings + Primary Flight Control ("Pri-Fly") overhanging flight deck side (clears z=1.55!)
+  add(new T.BoxGeometry(1.75, 0.14, 0.84), mat4TRS(3.85, 3.62, 2.0), 0x455769)
+  // Pri-Fly glazed lookout booth on port-side of tier 2/3
+  add(new T.BoxGeometry(0.68, 0.34, 0.28), mat4TRS(3.2, 3.82, 1.72), 0x4a5d70)
+  roofBatch.add(
+    'waspBridgeGlass',
+    assets.bridgeGlassMat,
+    new T.BoxGeometry(0.58, 0.16, 0.3),
+    mat4TRS(3.2, 3.86, 1.72),
+  )
+
+  // Tier 3: Enclosed Navigation Bridge with wrap-around dark glass windows
+  add(new T.BoxGeometry(1.48, 0.48, 0.54), mat4TRS(3.98, 3.92, 2.0), 0x54687c)
+  roofBatch.add(
+    'waspBridgeGlass',
+    assets.bridgeGlassMat,
+    new T.BoxGeometry(0.14, 0.18, 0.48),
+    mat4TRS(4.71, 3.96, 2.0),
+  )
+  roofBatch.add(
+    'waspBridgeGlass',
+    assets.bridgeGlassMat,
+    new T.BoxGeometry(1.26, 0.18, 0.56),
+    mat4TRS(3.98, 3.96, 2.0),
+  )
+  // Bridge roof visor
+  add(new T.BoxGeometry(1.62, 0.08, 0.66), mat4TRS(3.98, 4.18, 2.0), 0x3e4f60)
+
+  // Tier 4: Air-Defense / Compass Deck
+  add(new T.BoxGeometry(1.18, 0.34, 0.5), mat4TRS(3.88, 4.38, 2.0), 0x4e6174)
+
+  // 4. Iconic Upright Tall Essex Merged Funnel (vertical with slight ~3 deg aft rake, dark soot cap!)
+  const funnelMat = mat4TRS(1.45, 2.98, 2.02, 0, 0, 0.05)
+  const addFunnel = (g: T.BufferGeometry, m: T.Matrix4, color: number) => {
+    add(g, funnelMat.clone().multiply(m), color)
+  }
+  // Tall streamlined rectangular-oval Essex stack casing (distinctly upright vs Taiho's canted stack!)
+  addFunnel(
+    new T.CylinderGeometry(0.42, 0.48, 2.25, 16),
+    mat4TRS(0, 1.1, 0, 0, 0, 0, 2.05, 1, 0.68),
+    0x4e6174,
+  )
+  // Structural bands & steam pipes along funnel
+  for (const fy of [0.65, 1.35, 1.92]) {
+    addFunnel(
+      new T.CylinderGeometry(0.44, 0.45, 0.06, 16),
+      mat4TRS(0, fy, 0, 0, 0, 0, 2.08, 1, 0.72),
+      0x3b4c5e,
+    )
+  }
+  // Soot-blackened Essex stack cap & twin internal flue openings
+  addFunnel(
+    new T.CylinderGeometry(0.43, 0.44, 0.32, 16),
+    mat4TRS(0, 2.26, 0, 0, 0, 0, 2.06, 1, 0.7),
+    0x1a1e24,
+  )
+  addFunnel(
+    new T.CylinderGeometry(0.36, 0.36, 0.06, 14),
+    mat4TRS(0, 2.42, 0, 0, 0, 0, 1.92, 1, 0.62),
+    0x0e1116,
+  )
+  for (const px of [-0.92, 0.92]) {
+    addFunnel(
+      new T.CylinderGeometry(0.025, 0.028, 2.15, 7),
+      mat4TRS(px, 1.12, 0.08),
+      0x344352,
+    )
+  }
+
+  // 5. Two Iconic US Navy Mk 37 Gun Fire-Control Directors (1 forward atop bridge, 1 aft of funnel)
+  const addMk37Director = (dx: number, dy: number, dz: number) => {
+    // Cylindrical support barbette
+    add(
+      new T.CylinderGeometry(0.18, 0.21, 0.34, 12),
+      mat4TRS(dx, dy, dz),
+      0x46586a,
+    )
+    // Boxy rectangular Mk 37 cupola
+    add(
+      new T.BoxGeometry(0.42, 0.26, 0.36),
+      mat4TRS(dx, dy + 0.28, dz),
+      0x586b7e,
+    )
+    // Rangefinder optical ears
+    add(
+      new T.CylinderGeometry(0.032, 0.032, 0.64, 8),
+      mat4TRS(dx + 0.04, dy + 0.3, dz, Math.PI / 2, 0, 0),
+      0x3a4a5a,
+    )
+    // Mk 4 / Mk 12 fire-control radar crossbar atop cupola
+    add(
+      new T.BoxGeometry(0.04, 0.14, 0.38),
+      mat4TRS(dx + 0.05, dy + 0.5, dz),
+      0x6b7e90,
+    )
+  }
+  addMk37Director(4.02, 4.72, 2.0) // Fore Mk 37
+  addMk37Director(0.05, 3.36, 2.0) // Aft Mk 37 behind funnel
+
+  // 6. Iconic Essex Tall Lattice Mainmast + SK "Bedspring" Air-Search Radar + Aft Pole Mast + Ensign
+  const mastBaseX = 2.95
+  const mastTop = new T.Vector3(mastBaseX, 6.28, 2.02)
+  const legBases = [
+    new T.Vector3(mastBaseX + 0.28, 4.35, 2.02),
+    new T.Vector3(mastBaseX - 0.22, 3.68, 1.82),
+    new T.Vector3(mastBaseX - 0.22, 3.68, 2.22),
+  ]
+  for (const lb of legBases) {
+    const leg = makeTubeBetween(lb, mastTop, 0.034, 0.015, 7)
+    add(leg.geom, leg.mat, 0x4b5d70)
+  }
+  // Lattice cross-braces & radar platform
+  add(
+    new T.BoxGeometry(0.46, 0.08, 0.42),
+    mat4TRS(mastBaseX, 5.15, 2.02),
+    0x3e4f60,
+  )
+  add(
+    new T.CylinderGeometry(0.013, 0.02, 1.15, 7),
+    mat4TRS(mastBaseX, 6.82, 2.02),
+    0x526578,
+  )
+  // Signal yardarms
+  add(
+    new T.CylinderGeometry(0.011, 0.013, 1.38, 6),
+    mat4TRS(mastBaseX, 5.75, 2.02, Math.PI / 2, 0, 0),
+    0x4a5c6e,
+  )
+  add(
+    new T.CylinderGeometry(0.009, 0.011, 0.86, 6),
+    mat4TRS(mastBaseX, 6.45, 2.02, Math.PI / 2, 0, 0),
+    0x4a5c6e,
+  )
+
+  // SK "Bedspring" Square Air-Search Radar Array atop mainmast platform
+  const skMat = mat4TRS(mastBaseX, 5.42, 2.02, 0, -0.32, 0)
+  const addSk = (g: T.BufferGeometry, m: T.Matrix4, color: number) => {
+    add(g, skMat.clone().multiply(m), color)
+  }
+  addSk(new T.BoxGeometry(0.03, 0.028, 0.68), mat4TRS(0, 0.24, 0), 0x627588)
+  addSk(new T.BoxGeometry(0.03, 0.028, 0.68), mat4TRS(0, -0.24, 0), 0x627588)
+  for (const rz of [-0.32, -0.16, 0, 0.16, 0.32]) {
+    addSk(new T.BoxGeometry(0.02, 0.5, 0.02), mat4TRS(0, 0, rz), 0x76899c)
+  }
+  for (const ry of [-0.12, 0, 0.12]) {
+    addSk(new T.BoxGeometry(0.016, 0.016, 0.66), mat4TRS(0, ry, 0), 0x76899c)
+  }
+
+  // Secondary SG surface-search radar dish high on foremast
+  add(
+    new T.BoxGeometry(0.05, 0.12, 0.34),
+    mat4TRS(mastBaseX + 0.04, 6.96, 2.02, 0, 0.4, 0),
+    0x788b9e,
+  )
+
+  // Aft Essex pole mast behind funnel + SC-2 radar + clean geometric US Navy ensign
+  const aftMastX = 0.22
+  add(
+    new T.CylinderGeometry(0.016, 0.028, 2.65, 7),
+    mat4TRS(aftMastX, 4.95, 2.02),
+    0x4d6073,
+  )
+  // SC radar crossbar atop aft pole mast
+  add(
+    new T.BoxGeometry(0.03, 0.22, 0.44),
+    mat4TRS(aftMastX, 6.22, 2.02, 0, 0.25, 0),
+    0x6d8094,
+  )
+  // Gaff boom + simplified clean geometric red-white-blue naval ensign (starless, clean stripes + blue canton)
+  const gaff = makeTubeBetween(
+    new T.Vector3(aftMastX, 5.25, 2.02),
+    new T.Vector3(aftMastX - 0.58, 5.75, 2.02),
+    0.011,
+    0.008,
+    6,
+  )
+  add(gaff.geom, gaff.mat, 0x4b5d70)
+  // Ensign stripes (fluttering cleanly aft of gaff tip)
+  const fx = aftMastX - 0.84
+  const fy = 5.62
+  const fz = 2.02
+  for (let s = 0; s < 5; s++) {
+    add(
+      new T.BoxGeometry(0.48, 0.045, 0.012),
+      mat4TRS(fx, fy + (2 - s) * 0.046, fz),
+      s % 2 === 0 ? 0xc23438 : 0xf2f4f7,
+    )
+  }
+  // Navy blue canton
+  add(
+    new T.BoxGeometry(0.2, 0.135, 0.016),
+    mat4TRS(fx + 0.14, fy + 0.048, fz),
+    0x1c3664,
+  )
+
+  // 7. Four Twin 5-inch/38 DP Turrets (2 superfiring fore, 2 superfiring aft of island along starboard!)
+  // Pointed outward-starboard so barrels never encroach on flight deck runway!
+  addTwin5Inch38Turret(roofBatch, assets, 5.75, 2.52, 2.0, -Math.PI * 0.42)
+  addTwin5Inch38Turret(roofBatch, assets, 6.85, 2.34, 2.0, -Math.PI * 0.36)
+  addTwin5Inch38Turret(roofBatch, assets, -1.05, 2.52, 2.0, -Math.PI * 0.58)
+  addTwin5Inch38Turret(roofBatch, assets, -2.15, 2.34, 2.0, -Math.PI * 0.64)
+
+  // 8. Stowed Essex Aircraft Deck-Edge Crane ("Tilly" / boom crane aft of island, x = -3.45, z = 2.02)
+  add(
+    new T.CylinderGeometry(0.11, 0.14, 0.46, 10),
+    mat4TRS(-3.45, 2.48, 2.04),
+    0x455769,
+  )
+  const craneBoom = makeTubeBetween(
+    new T.Vector3(-3.45, 2.66, 2.04),
+    new T.Vector3(-4.65, 3.22, 2.08),
+    0.045,
+    0.025,
+    6,
+  )
+  add(craneBoom.geom, craneBoom.mat, 0x56697c)
+  const craneStay = makeTubeBetween(
+    new T.Vector3(-3.45, 2.74, 2.04),
+    new T.Vector3(-4.58, 3.22, 2.08),
+    0.012,
+    0.012,
+    4,
+  )
+  add(craneStay.geom, craneStay.mat, 0x2e3740)
+}
+
+function addWaspHangarServiceGear(
+  rootBatch: MeshBatcher,
+  assets: SharedAssets,
+): void {
+  const floorY = 1.25
+  const add = (g: T.BufferGeometry, m: T.Matrix4, color: number) => {
+    rootBatch.add('waspSteelVC', assets.steelVCMat, g, m, { color })
+  }
+
+  // 1. Iconic Bright Yellow US Navy Flight-Deck Tractor ("Mule") tucked forward-port (x = 9.6, z = -1.32)
+  const muleMat = mat4TRS(9.65, floorY, -1.32, 0, 0.2, 0)
+  const addMule = (g: T.BufferGeometry, m: T.Matrix4, color: number) => {
+    add(g, muleMat.clone().multiply(m), color)
+  }
+  addMule(new T.BoxGeometry(0.54, 0.18, 0.28), mat4TRS(0, 0.15, 0), 0xe6b422)
+  addMule(new T.BoxGeometry(0.26, 0.14, 0.22), mat4TRS(0.12, 0.26, 0), 0xd4a21c)
+  addMule(new T.BoxGeometry(0.15, 0.1, 0.2), mat4TRS(-0.15, 0.27, 0), 0x2c3036)
+  for (const [wx, wz] of [
+    [-0.17, -0.15],
+    [-0.17, 0.15],
+    [0.17, -0.15],
+    [0.17, 0.15],
+  ]) {
+    addMule(
+      new T.CylinderGeometry(0.072, 0.072, 0.05, 10),
+      mat4TRS(wx, 0.072, wz, Math.PI / 2, 0, 0),
+      0x1a1d22,
+    )
+  }
+
+  // 2. USN Bomb & Torpedo Ordnance Skid Carts tucked cleanly along aft/fore walls (outside x in [-5.2, +0.8]!)
+  const addBombSkid = (bx: number, bz: number) => {
+    add(
+      new T.BoxGeometry(0.62, 0.04, 0.26),
+      mat4TRS(bx, floorY + 0.08, bz),
+      0xe0ae24,
+    )
+    for (const wx of [-0.22, 0.22]) {
+      for (const wz of [-0.12, 0.12]) {
+        add(
+          new T.CylinderGeometry(0.04, 0.04, 0.03, 8),
+          mat4TRS(bx + wx, floorY + 0.04, bz + wz, Math.PI / 2, 0, 0),
+          0x1b1e22,
+        )
+      }
+    }
+    for (const oz of [-0.06, 0.06]) {
+      add(
+        new T.CylinderGeometry(0.044, 0.036, 0.36, 10),
+        mat4TRS(bx, floorY + 0.145, bz + oz, 0, 0, Math.PI / 2),
+        0x48543d,
+      )
+      add(
+        new T.ConeGeometry(0.044, 0.09, 10),
+        mat4TRS(bx + 0.22, floorY + 0.145, bz + oz, 0, 0, -Math.PI / 2),
+        0xe2b634,
+      )
+    }
+  }
+  addBombSkid(-10.8, 1.38)
+  addBombSkid(9.7, 1.38)
+
+  // 3. Tool lockers & red fire-fighting foam cylinders against port bulkhead piers (clear of open roller doors!)
+  for (const tx of [-11.0, -5.8, 1.2, 6.2, 9.8]) {
+    add(
+      new T.BoxGeometry(0.32, 0.28, 0.12),
+      mat4TRS(tx, floorY + 0.14, -1.64),
+      0x526170,
+    )
+    add(
+      new T.CylinderGeometry(0.028, 0.028, 0.18, 8),
+      mat4TRS(tx + 0.22, floorY + 0.09, -1.64),
+      0xc2302a,
+    )
+  }
+}
+
+export function createWasp(): CarrierModel {
+  const assets = getAssets()
+  const deck = CARRIER_DECKS.wasp
+
+  const root = new T.Group()
+  root.name = 'wasp_root'
+
+  // Match createTaiho()'s exact lift.position convention: top of platform sits at local y = 0!
+  const lift = new T.Group()
+  lift.name = 'wasp_lift'
+  lift.position.set(deck.liftX, deck.deckY, deck.liftZ)
+
+  const roof = new T.Group()
+  roof.name = 'wasp_roof'
+
+  const side = new T.Group()
+  side.name = 'wasp_side'
+
+  root.add(lift)
+  root.add(roof)
+  root.add(side)
+
+  const rootBatch = new MeshBatcher()
+  const liftBatch = new MeshBatcher()
+  const roofBatch = new MeshBatcher()
+  const sideBatch = new MeshBatcher()
+
+  // =========================================================================
+  // 1. LOWER HULL (y = -0.85 to 1.25, full 31.46 length x in [-15.73, +15.73])
+  // =========================================================================
+  const fullXStations = [
+    -15.73, -15.1, -14.2, -13.0, -11.6, -9.8, -7.6, -5.2, -2.2, 0.8, 3.8, 6.8,
+    9.2, 10.6, 12.0, 13.2, 14.2, 14.95, 15.45, 15.73,
+  ]
+  const lowerYLevels = [-0.85, -0.62, -0.32, -0.06, 0.14, 0.52, 0.92, 1.25]
+  const lowerHullG = buildLoftedHullSection(
+    fullXStations,
+    lowerYLevels,
+    [-1, 1],
+    waspHullBeamAt,
+    waspHullColorAt,
+    true,
+    { aft: true, fore: true },
+  )
+  rootBatch.add('waspHull', assets.waspHullSteelMat, lowerHullG)
+
+  // Underwater bilge keels, 4 bronze propellers & twin Essex semi-balanced rudders
+  for (const sgn of [-1, 1]) {
+    rootBatch.add(
+      'waspSteelVC',
+      assets.steelVCMat,
+      new T.BoxGeometry(11.2, 0.04, 0.22),
+      mat4TRS(-0.4, -0.52, sgn * 1.42, sgn * 0.65, 0, 0),
+      { color: 0x5c221f },
+    )
+  }
+  for (const [sx, sz] of [
+    [-13.5, -0.54],
+    [-13.5, 0.54],
+    [-14.3, -0.25],
+    [-14.3, 0.25],
+  ]) {
+    const shaft = makeTubeBetween(
+      new T.Vector3(sx + 1.5, -0.58, sz * 0.85),
+      new T.Vector3(sx, -0.66, sz),
+      0.032,
+      0.028,
+      6,
+    )
+    rootBatch.add('waspSteelVC', assets.steelVCMat, shaft.geom, shaft.mat, {
+      color: 0x3b444d,
+    })
+    rootBatch.add(
+      'waspSteelVC',
+      assets.steelVCMat,
+      new T.CylinderGeometry(0.042, 0.035, 0.09, 8),
+      mat4TRS(sx, -0.66, sz, 0, 0, Math.PI / 2),
+      { color: 0xc2963e },
+    )
+    for (let b = 0; b < 4; b++) {
+      rootBatch.add(
+        'waspSteelVC',
+        assets.steelVCMat,
+        new T.BoxGeometry(0.024, 0.24, 0.068),
+        mat4TRS(sx - 0.02, -0.66, sz, (b / 4) * Math.PI * 2, 0.35, 0),
+        { color: 0xd4a848 },
+      )
+    }
+  }
+  for (const rz of [-0.28, 0.28]) {
+    rootBatch.add(
+      'waspSteelVC',
+      assets.steelVCMat,
+      new T.BoxGeometry(0.46, 0.44, 0.06),
+      mat4TRS(-14.95, -0.58, rz),
+      { color: 0x5c221f },
+    )
+  }
+
+  // =========================================================================
+  // 2. ICONIC ESSEX OPEN FORECASTLE BOW & STERN OVERHANG (NOT hurricane bow!)
+  // =========================================================================
+  // Open steel forecastle deck at y = 1.25 (x in [10.6, 15.65])
+  const bowStations = [10.6, 11.8, 13.0, 14.2, 15.1, 15.65]
+  for (let i = 0; i < bowStations.length - 1; i++) {
+    const x0 = bowStations[i]
+    const x1 = bowStations[i + 1]
+    const b0 = waspHullBeamAt(x0, 1.25) - 0.02
+    const b1 = waspHullBeamAt(x1, 1.25) - 0.02
+    const slab = buildUVSlab(x0, x1, -b0, b0, 1.25, 0.08, 0, 1, 0, 1, {
+      z0End: -b1,
+      z1End: b1,
+    })
+    rootBatch.add('waspSteelVC', assets.steelVCMat, slab, undefined, {
+      color: 0x3b4d5e,
+    })
+  }
+
+  // Anchor chains, capstans & hawsepipes on open forecastle
+  for (const sgn of [-1, 1]) {
+    rootBatch.add(
+      'waspSteelVC',
+      assets.steelVCMat,
+      new T.BoxGeometry(2.8, 0.04, 0.07),
+      mat4TRS(12.9, 1.28, sgn * 0.42, 0, sgn * 0.1, 0),
+      { color: 0x262c34 },
+    )
+    const ax = 14.1
+    const az = sgn * (waspHullBeamAt(ax, 0.92) + 0.04)
+    rootBatch.add(
+      'waspSteelVC',
+      assets.steelVCMat,
+      new T.TorusGeometry(0.072, 0.022, 6, 10),
+      mat4TRS(ax, 1.04, az, 0, sgn * 0.25, 0),
+      { color: 0x242a32 },
+    )
+  }
+
+  // Signature Essex twin 40mm Quad Bofors AA mounts perched on open bow forecastle under flight deck!
+  addQuad40mmMount(rootBatch, assets, 14.35, 1.32, -0.44, Math.PI * 0.12)
+  addQuad40mmMount(rootBatch, assets, 14.35, 1.32, 0.44, -Math.PI * 0.12)
+
+  // Angled steel bents supporting the cantilevered forward flight deck overhang
+  for (const [px, pz] of [
+    [11.6, -1.35],
+    [11.6, 1.35],
+    [13.0, -1.05],
+    [13.0, 1.05],
+    [14.2, -0.82],
+    [14.2, 0.82],
+  ]) {
+    const leg = makeTubeBetween(
+      new T.Vector3(px - 0.18, 1.25, pz * 0.82),
+      new T.Vector3(px + 0.28, 2.2, pz * 1.15),
+      0.06,
+      0.052,
+      7,
+    )
+    rootBatch.add('waspSteelVC', assets.steelVCMat, leg.geom, leg.mat, {
+      color: 0x3f5062,
+    })
+  }
+
+  // Open stern fantail deck (y = 1.25, x in [-15.73, -11.6]) + stern AA mounts + aft flight deck girders
+  const sternStations = [-15.65, -14.4, -13.0, -11.6]
+  for (let i = 0; i < sternStations.length - 1; i++) {
+    const x0 = sternStations[i]
+    const x1 = sternStations[i + 1]
+    const b0 = waspHullBeamAt(x0, 1.25) - 0.02
+    const b1 = waspHullBeamAt(x1, 1.25) - 0.02
+    const slab = buildUVSlab(x0, x1, -b0, b0, 1.25, 0.08, 0, 1, 0, 1, {
+      z0End: -b1,
+      z1End: b1,
+    })
+    rootBatch.add('waspSteelVC', assets.steelVCMat, slab, undefined, {
+      color: 0x3b4d5e,
+    })
+  }
+  addQuad40mmMount(rootBatch, assets, -14.7, 1.32, -0.58, Math.PI * 0.88)
+  addQuad40mmMount(rootBatch, assets, -14.7, 1.32, 0.58, -Math.PI * 0.88)
+
+  for (const [px, pz] of [
+    [-14.8, -0.92],
+    [-14.8, 0.92],
+    [-13.2, -1.3],
+    [-13.2, 1.3],
+    [-14.0, 0],
+  ]) {
+    const leg = makeTubeBetween(
+      new T.Vector3(px + 0.2, 1.25, pz * 0.8),
+      new T.Vector3(px - 0.15, 2.2, pz * 1.08),
+      0.062,
+      0.052,
+      7,
+    )
+    rootBatch.add('waspSteelVC', assets.steelVCMat, leg.geom, leg.mat, {
+      color: 0x3f5062,
+    })
+  }
+
+  // =========================================================================
+  // 3. OPEN-SHUTTER HANGAR SIDES: PORT (root) & STARBOARD (side)
+  //    x in [-11.6, +10.6], inner face |z| = 1.72, outer skin |z| = 1.78
+  //    Open roller-shutter bays let kids peek into the bright hangar even when closed!
+  //    Port elevator portal at x in [-3.55, -0.85] is 100% open floor-to-ceiling!
+  // =========================================================================
+  const buildOpenShutterSide = (
+    batch: MeshBatcher,
+    sgn: 1 | -1,
+    solidSegments: Array<[number, number]>,
+    shutterBays: Array<[number, number]>,
+  ) => {
+    const zOuter = sgn * 1.78
+    const zMid = sgn * 1.75
+    const zInner = sgn * 1.72
+
+    // Continuous upper gallery deck fascia beam above openings (y in [1.98, 2.22])
+    batch.add(
+      'waspSteelVC',
+      assets.steelVCMat,
+      new T.BoxGeometry(22.2, 0.24, 0.08),
+      mat4TRS(-0.5, 2.1, zMid),
+      { color: 0x425466 },
+    )
+    // Solid armored pier/curtain wall segments between shutter openings
+    for (const [x0, x1] of solidSegments) {
+      const len = x1 - x0
+      const cx = (x0 + x1) * 0.5
+      // Exterior steel plating
+      batch.add(
+        'waspSteelVC',
+        assets.steelVCMat,
+        new T.BoxGeometry(len, 0.74, 0.05),
+        mat4TRS(cx, 1.62, zOuter),
+        { color: 0x475a6d },
+      )
+      // Bright interior hangar wall liner
+      batch.add(
+        'hangarWall',
+        assets.hangarWallMat,
+        new T.BoxGeometry(len, 0.74, 0.03),
+        mat4TRS(cx, 1.62, zInner),
+        { color: 0x7b8690 },
+      )
+    }
+
+    // Authentic Essex rolled-up roller-shutter bays (open view into hangar!)
+    for (const [x0, x1] of shutterBays) {
+      const len = x1 - x0
+      const cx = (x0 + x1) * 0.5
+      // Corrugated rolled-up steel shutter drum tucked under upper header
+      batch.add(
+        'waspSteelVC',
+        assets.steelVCMat,
+        new T.CylinderGeometry(0.065, 0.065, len, 10),
+        mat4TRS(cx, 1.94, zMid, 0, 0, Math.PI / 2),
+        { color: 0x5d6d7d },
+      )
+      // Low kick-coaming & thin safety guardrail across bottom of open bay
+      batch.add(
+        'waspSteelVC',
+        assets.steelVCMat,
+        new T.BoxGeometry(len, 0.07, 0.05),
+        mat4TRS(cx, 1.285, zMid),
+        { color: 0x3b4c5d },
+      )
+      batch.add(
+        'waspSteelVC',
+        assets.steelVCMat,
+        new T.BoxGeometry(len, 0.022, 0.022),
+        mat4TRS(cx, 1.48, zOuter),
+        { color: 0x6c7d8e },
+      )
+    }
+  }
+
+  // Port side (sgn = -1, in root): wide-open deck-edge elevator bay at x in [-3.55, -0.85] + 3 open roller-shutter bays!
+  buildOpenShutterSide(
+    rootBatch,
+    -1,
+    [
+      [-11.6, -10.5],
+      [-6.5, -3.55],
+      [-0.85, 1.6],
+      [5.4, 6.9],
+      [9.9, 10.6],
+    ],
+    [
+      [-10.5, -6.5],
+      [1.6, 5.4],
+      [6.9, 9.9],
+    ],
+  )
+
+  // Starboard side (sgn = +1, in side so cutaway opens the entire starboard side cleanly!)
+  buildOpenShutterSide(
+    sideBatch,
+    1,
+    [
+      [-11.6, -10.4],
+      [-6.4, -4.6],
+      [-0.6, 1.5],
+      [5.5, 7.0],
+      [9.9, 10.6],
+    ],
+    [
+      [-10.4, -6.4],
+      [-4.6, -0.6],
+      [1.5, 5.5],
+      [7.0, 9.9],
+    ],
+  )
+
+  // Port Deck-Edge Elevator Portal Threshold Bridge (connects hangar floor z=-1.72 seamlessly to lift z=-1.89 at y=1.25)
+  rootBatch.add(
+    'waspSteelVC',
+    assets.steelVCMat,
+    new T.BoxGeometry(2.56, 0.08, 0.18),
+    mat4TRS(deck.liftX, 1.21, -1.8),
+    { color: 0x455667 },
+  )
+  // Heavy steel vertical elevator guide tracks flanking the port elevator portal (x = -3.44 and -0.96, z = -1.83)
+  // Completely outside elevator X span [-3.38, -1.02] so zero clipping at any height!
+  for (const gx of [deck.liftX - 1.24, deck.liftX + 1.24]) {
+    rootBatch.add(
+      'waspSteelVC',
+      assets.steelVCMat,
+      new T.BoxGeometry(0.11, 1.92, 0.1),
+      mat4TRS(gx, 1.32, -1.83),
+      { color: 0x2e3b48 },
+    )
+    // Guide rail channel lip
+    rootBatch.add(
+      'waspSteelVC',
+      assets.steelVCMat,
+      new T.BoxGeometry(0.05, 1.9, 0.14),
+      mat4TRS(gx, 1.32, -1.87),
+      { color: 0x5a6b7c },
+    )
+  }
+  // Yellow safety arch frame around port elevator doorway
+  rootBatch.add(
+    'waspSteelVC',
+    assets.steelVCMat,
+    new T.BoxGeometry(2.68, 0.07, 0.08),
+    mat4TRS(deck.liftX, 2.04, -1.82),
+    { color: 0xdca82e },
+  )
+
+  // Forward (+10.6) & Aft (-11.6) Hangar Bulkheads (in root)
+  for (const bx of [-11.6, 10.6]) {
+    rootBatch.add(
+      'hangarWall',
+      assets.hangarWallMat,
+      new T.BoxGeometry(0.12, 0.96, 3.5),
+      mat4TRS(bx, 1.73, 0),
+      { color: 0x6e7984 },
+    )
+    const dirIn = bx > 0 ? -1 : 1
+    rootBatch.add(
+      'waspSteelVC',
+      assets.steelVCMat,
+      new T.BoxGeometry(0.06, 0.56, 0.72),
+      mat4TRS(bx + dirIn * 0.08, 1.54, 0),
+      { color: 0x455360 },
+    )
+  }
+
+  // Interior Hangar Structural Web-Frame Columns (strictly outside port elevator doorway [-3.55, -0.85]!)
+  const columnXs = [-11.2, -6.5, -3.65, -0.75, 1.55, 5.45, 9.95]
+  for (const cx of columnXs) {
+    rootBatch.add(
+      'waspSteelVC',
+      assets.steelVCMat,
+      new T.BoxGeometry(0.11, 0.95, 0.1),
+      mat4TRS(cx, 1.725, -1.68),
+      { color: 0x526170 },
+    )
+    sideBatch.add(
+      'waspSteelVC',
+      assets.steelVCMat,
+      new T.BoxGeometry(0.11, 0.95, 0.1),
+      mat4TRS(cx, 1.725, 1.68),
+      { color: 0x526170 },
+    )
+  }
+
+  // Bright industrial hangar lighting (cool-warm USN hangar lamps + PointLights in root)
+  const lampXs = [-9.8, -6.6, -3.6, -0.8, 2.2, 5.4, 8.6]
+  for (const lx of lampXs) {
+    rootBatch.add(
+      'waspSteelVC',
+      assets.steelVCMat,
+      new T.ConeGeometry(0.095, 0.055, 8),
+      mat4TRS(lx, 2.09, -1.55),
+      { color: 0x354352 },
+    )
+    rootBatch.add(
+      'warmLamp',
+      assets.warmLampMat,
+      new T.SphereGeometry(0.052, 8, 6),
+      mat4TRS(lx, 2.045, -1.55),
+      { castShadow: false, receiveShadow: false },
+    )
+  }
+  for (const plx of [-9.4, -2.4, 3.2, 8.4]) {
+    const light = new T.PointLight(0xffe1b8, 2.5, 9.5, 1.6)
+    light.position.set(plx, 2.04, -0.15)
+    root.add(light)
+  }
+
+  // =========================================================================
+  // 4. HANGAR FLOOR (y = 1.25, UNBROKEN — no centerline pit!)
+  // =========================================================================
+  const hangarFloorG = buildUVSlab(
+    -11.6,
+    10.6,
+    -1.72,
+    1.72,
+    1.25,
+    0.08,
+    -11.6,
+    22.2,
+    -1.72,
+    3.44,
+  )
+  rootBatch.add('waspHangarFloor', assets.waspHangarFloorMat, hangarFloorG, undefined, {
+    castShadow: false,
+    receiveShadow: true,
+  })
+
+  addWaspHangarServiceGear(rootBatch, assets)
+
+  // =========================================================================
+  // 5. PORT DECK-EDGE CANTILEVER ELEVATOR (lift)
+  //    Positioned at (liftX = -2.2, y, liftZ = -2.79)
+  //    Size: 2.36 (X) x 1.80 (Z) -> z in [-3.69, -1.89], flush with port deck edge z = -1.88!
+  //    Top surface at local y = 0.00!
+  // =========================================================================
+  const liftLen = 2.36
+  const liftWid = 1.8
+  const liftDeckG = buildUVSlab(
+    -liftLen * 0.5,
+    liftLen * 0.5,
+    -liftWid * 0.5,
+    liftWid * 0.5,
+    0.0,
+    0.075,
+    -liftLen * 0.5,
+    liftLen,
+    -liftWid * 0.5,
+    liftWid,
+  )
+  liftBatch.add('waspLiftDeck', assets.waspLiftDeckMat, liftDeckG, undefined, {
+    castShadow: true,
+    receiveShadow: true,
+  })
+
+  // Cantilevered steel truss underside bracing sloping back toward port hull side (local z = +0.90)
+  for (const lx of [-1.12, -0.56, 0, 0.56, 1.12]) {
+    liftBatch.add(
+      'liftSteel',
+      assets.steelVCMat,
+      new T.BoxGeometry(0.07, 0.1, liftWid - 0.04),
+      mat4TRS(lx, -0.095, 0),
+      { color: 0x334252 },
+    )
+    // Diagonal cantilever gusset strut tapering down toward inner hull edge
+    const brace = makeTubeBetween(
+      new T.Vector3(lx, -0.1, -liftWid * 0.44),
+      new T.Vector3(lx, -0.34, liftWid * 0.47),
+      0.032,
+      0.032,
+      6,
+    )
+    liftBatch.add('liftSteel', assets.steelVCMat, brace.geom, brace.mat, {
+      color: 0x2c3947,
+    })
+  }
+  for (const lz of [-0.86, -0.28, 0.28, 0.86]) {
+    liftBatch.add(
+      'liftSteel',
+      assets.steelVCMat,
+      new T.BoxGeometry(liftLen - 0.04, 0.09, 0.065),
+      mat4TRS(0, -0.095, lz),
+      { color: 0x3c4d5e },
+    )
+  }
+  // Inner vertical sliding carriage frame & roller shoes engaging hull tracks
+  liftBatch.add(
+    'liftSteel',
+    assets.steelVCMat,
+    new T.BoxGeometry(liftLen + 0.12, 0.36, 0.07),
+    mat4TRS(0, -0.18, liftWid * 0.48),
+    { color: 0x283440 },
+  )
+  // Yellow safety rim accent + outboard safety-net edge trim
+  liftBatch.add(
+    'liftSteel',
+    assets.steelVCMat,
+    new T.BoxGeometry(liftLen, 0.036, 0.018),
+    mat4TRS(0, -0.02, -liftWid * 0.5),
+    { color: 0xe0b234 },
+  )
+  for (const lx of [-1.17, 1.17]) {
+    liftBatch.add(
+      'liftSteel',
+      assets.steelVCMat,
+      new T.BoxGeometry(0.018, 0.036, liftWid),
+      mat4TRS(lx, -0.02, 0),
+      { color: 0xe0b234 },
+    )
+  }
+  // Outboard fold-out safety net stanchions & rail along outer port edge
+  for (const lx of [-1.05, -0.35, 0.35, 1.05]) {
+    liftBatch.add(
+      'liftSteel',
+      assets.steelVCMat,
+      new T.BoxGeometry(0.024, 0.024, 0.18),
+      mat4TRS(lx, -0.04, -liftWid * 0.5 - 0.08, 0.25, 0, 0),
+      { color: 0x4b5d70 },
+    )
+  }
+  liftBatch.add(
+    'liftSteel',
+    assets.steelVCMat,
+    new T.BoxGeometry(liftLen, 0.02, 0.02),
+    mat4TRS(0, -0.02, -liftWid * 0.5 - 0.16),
+    { color: 0x586b7e },
+  )
+
+  // =========================================================================
+  // 6. UNBROKEN WOODEN FLIGHT DECK + ISLAND + CEILING TRUSSES (roof, y = 2.30)
+  //    NO hole in the middle of the runway!
+  // =========================================================================
+  const dUMin = -15.55
+  const dUSpan = 31.09
+  const dVMin = -1.88
+  const dVSpan = 3.76
+  const deckPanels: T.BufferGeometry[] = [
+    // Main straight unbroken wooden flight deck (x in [-15.55, +11.8])
+    buildUVSlab(-15.55, 11.8, -1.88, 1.88, 2.3, 0.1, dUMin, dUSpan, dVMin, dVSpan),
+    // Gently tapered Essex bow flight deck (x in [11.8, 15.54], tip half-width 1.34)
+    buildUVSlab(11.8, 15.54, -1.88, 1.88, 2.3, 0.1, dUMin, dUSpan, dVMin, dVSpan, {
+      z0End: -1.34,
+      z1End: 1.34,
+    }),
+  ]
+  for (const dp of deckPanels) {
+    roofBatch.add('waspFlightDeck', assets.waspFlightDeckMat, dp, undefined, {
+      castShadow: true,
+      receiveShadow: true,
+    })
+  }
+
+  // 8 US Navy Mk 4 Arresting Gear Wires across aft landing zone (low profile y = 2.307)
+  const arrestorXs = [-14.4, -13.5, -12.6, -11.7, -10.8, -9.8, -8.8, -7.8]
+  for (const ax of arrestorXs) {
+    roofBatch.add(
+      'waspRoofSteel',
+      assets.steelVCMat,
+      new T.CylinderGeometry(0.008, 0.008, 3.44, 6),
+      mat4TRS(ax, 2.307, 0, Math.PI / 2, 0, 0),
+      { color: 0x1c2128, castShadow: false },
+    )
+    for (const sgn of [-1, 1]) {
+      roofBatch.add(
+        'waspRoofSteel',
+        assets.steelVCMat,
+        new T.BoxGeometry(0.1, 0.042, 0.09),
+        mat4TRS(ax, 2.314, sgn * 1.81),
+        { color: 0x3b4d5f },
+      )
+    }
+  }
+
+  // Deck-edge catwalks & safety netting (SKIPPING port elevator x in [-3.46, -0.94] and starboard island x in [-3.2, +7.6]!)
+  // Port catwalk aft of deck-edge elevator
+  roofBatch.add(
+    'waspRoofSteel',
+    assets.steelVCMat,
+    new T.BoxGeometry(11.9, 0.06, 0.22),
+    mat4TRS(-9.45, 2.14, -1.99),
+    { color: 0x394a5b },
+  )
+  // Port catwalk fore of deck-edge elevator
+  roofBatch.add(
+    'waspRoofSteel',
+    assets.steelVCMat,
+    new T.BoxGeometry(12.6, 0.06, 0.22),
+    mat4TRS(5.4, 2.14, -1.99),
+    { color: 0x394a5b },
+  )
+  // Starboard catwalk aft & fore of island/turret gallery
+  roofBatch.add(
+    'waspRoofSteel',
+    assets.steelVCMat,
+    new T.BoxGeometry(12.1, 0.06, 0.22),
+    mat4TRS(-9.35, 2.14, 1.99),
+    { color: 0x394a5b },
+  )
+  roofBatch.add(
+    'waspRoofSteel',
+    assets.steelVCMat,
+    new T.BoxGeometry(4.1, 0.06, 0.22),
+    mat4TRS(9.7, 2.14, 1.99),
+    { color: 0x394a5b },
+  )
+
+  // Safety-net brackets & life-raft floater baskets along catwalks
+  for (let nx = -14.8; nx <= 11.4; nx += 1.65) {
+    if (nx < -3.65 || nx > -0.75) {
+      roofBatch.add(
+        'waspRoofSteel',
+        assets.steelVCMat,
+        new T.BoxGeometry(0.03, 0.03, 0.22),
+        mat4TRS(nx, 2.16, -2.02, 0.22, 0, 0),
+        { color: 0x4b5d70 },
+      )
+    }
+    if (nx < -3.3 || nx > 7.7) {
+      roofBatch.add(
+        'waspRoofSteel',
+        assets.steelVCMat,
+        new T.BoxGeometry(0.03, 0.03, 0.22),
+        mat4TRS(nx, 2.16, 2.02, -0.22, 0, 0),
+        { color: 0x4b5d70 },
+      )
+    }
+  }
+  // Safety-net rails
+  roofBatch.add(
+    'waspRoofSteel',
+    assets.steelVCMat,
+    new T.BoxGeometry(11.7, 0.022, 0.022),
+    mat4TRS(-9.45, 2.19, -2.12),
+    { color: 0x526578 },
+  )
+  roofBatch.add(
+    'waspRoofSteel',
+    assets.steelVCMat,
+    new T.BoxGeometry(12.4, 0.022, 0.022),
+    mat4TRS(5.4, 2.19, -2.12),
+    { color: 0x526578 },
+  )
+  roofBatch.add(
+    'waspRoofSteel',
+    assets.steelVCMat,
+    new T.BoxGeometry(11.9, 0.022, 0.022),
+    mat4TRS(-9.35, 2.19, 2.12),
+    { color: 0x526578 },
+  )
+  roofBatch.add(
+    'waspRoofSteel',
+    assets.steelVCMat,
+    new T.BoxGeometry(4.0, 0.022, 0.022),
+    mat4TRS(9.7, 2.19, 2.12),
+    { color: 0x526578 },
+  )
+
+  // Stowed US Navy floater-net life rafts along port & starboard deck edges
+  for (const [rx, sgn] of [
+    [-10.8, -1],
+    [-6.0, -1],
+    [3.8, -1],
+    [8.2, -1],
+    [-10.6, 1],
+    [-6.2, 1],
+    [9.4, 1],
+  ] as const) {
+    roofBatch.add(
+      'waspRoofSteel',
+      assets.steelVCMat,
+      new T.BoxGeometry(0.46, 0.14, 0.09),
+      mat4TRS(rx, 2.18, sgn * 2.1),
+      { color: 0x627486 },
+    )
+  }
+
+  // Hangar Ceiling Girders & Lights under Flight Deck (in roof so hiding roof reveals bright hangar!)
+  for (const gx of [-10.8, -8.4, -6.0, -3.6, -1.0, 1.5, 4.0, 6.4, 8.8, 10.2]) {
+    roofBatch.add(
+      'waspRoofSteel',
+      assets.steelVCMat,
+      new T.BoxGeometry(0.13, 0.1, 3.42),
+      mat4TRS(gx, 2.145, 0),
+      { color: 0x455667 },
+    )
+  }
+  for (const sgn of [-1, 1]) {
+    roofBatch.add(
+      'waspRoofSteel',
+      assets.steelVCMat,
+      new T.BoxGeometry(21.8, 0.07, 0.1),
+      mat4TRS(-0.5, 2.13, sgn * 1.18),
+      { color: 0x526374 },
+    )
+  }
+  for (const cx of [-9.6, -7.2, -4.8, -2.2, 0.4, 2.8, 5.2, 7.6, 9.6]) {
+    roofBatch.add(
+      'roofLamp',
+      assets.warmLampMat,
+      new T.BoxGeometry(0.3, 0.025, 0.08),
+      mat4TRS(cx, 2.115, 0),
+      { castShadow: false, receiveShadow: false },
+    )
+  }
+
+  // Build iconic Essex starboard island + 4 twin 5"/38 turrets + deck crane inside roof!
+  buildWaspIsland(roofBatch, assets)
+
+  // =========================================================================
+  // 7. SIDE SPONSONS WITH 40mm BOFORS QUAD AA MOUNTS & SHIP'S BOATS
+  //    Port sponsons (root) strictly skip the deck-edge elevator zone x in [-4.2, -0.2]!
+  //    Starboard sponsons (side) hide cleanly in cutaway!
+  // =========================================================================
+  // Port side 40mm quad sponsons (root)
+  addQuad40mmMount(rootBatch, assets, 10.2, 1.9, -2.06, Math.PI * 0.48)
+  addQuad40mmMount(rootBatch, assets, 5.8, 1.92, -2.1, Math.PI * 0.5)
+  addQuad40mmMount(rootBatch, assets, 1.6, 1.92, -2.1, Math.PI * 0.5)
+  addQuad40mmMount(rootBatch, assets, -5.8, 1.92, -2.1, Math.PI * 0.5)
+  addQuad40mmMount(rootBatch, assets, -10.8, 1.9, -2.06, Math.PI * 0.54)
+
+  // Starboard side 40mm quad sponsons (side, hidden cleanly in cutaway!)
+  addQuad40mmMount(sideBatch, assets, 10.0, 1.9, 2.06, -Math.PI * 0.48)
+  addQuad40mmMount(sideBatch, assets, -5.8, 1.92, 2.1, -Math.PI * 0.5)
+  addQuad40mmMount(sideBatch, assets, -10.8, 1.9, 2.06, -Math.PI * 0.54)
+
+  // Stowed USN motor whaleboats in recessed aft-hull boat pockets
+  for (const [bx, sgn, targetBatch] of [
+    [-8.2, -1, rootBatch],
+    [-8.2, 1, sideBatch],
+  ] as const) {
+    const bz = sgn * 1.92
+    targetBatch.add(
+      'waspSteelVC',
+      assets.steelVCMat,
+      new T.BoxGeometry(1.38, 0.06, 0.28),
+      mat4TRS(bx, 1.4, bz),
+      { color: 0x3b4c5e },
+    )
+    targetBatch.add(
+      'waspSteelVC',
+      assets.steelVCMat,
+      new T.BoxGeometry(1.12, 0.16, 0.23),
+      mat4TRS(bx, 1.51, bz),
+      { color: 0x5c6f82 },
+    )
+    targetBatch.add(
+      'waspSteelVC',
+      assets.steelVCMat,
+      new T.BoxGeometry(0.42, 0.1, 0.17),
+      mat4TRS(bx + 0.06, 1.63, bz),
+      { color: 0xe2e6ea },
+    )
+  }
+
+  // =========================================================================
+  // 8. PARKED FOLDED USN WARPLANES IN HANGAR (root, floor y = 1.25)
+  //    Strictly clear of port elevator transit bay (x in [-5.2, +0.8]) & walls!
+  // =========================================================================
+  const parkedSpecs: Array<{
+    kind: WarplaneKind
+    x: number
+    z: number
+    rotY: number
+  }> = [
+    { kind: 'torpedo', x: 2.6, z: -1.26, rotY: 0 },
+    { kind: 'dive', x: 5.8, z: -1.26, rotY: 0 },
+    { kind: 'torpedo', x: 8.6, z: -1.26, rotY: 0 },
+    { kind: 'dive', x: 3.4, z: 1.26, rotY: 0 },
+    { kind: 'torpedo', x: -7.6, z: 1.26, rotY: 0 },
+  ]
+
+  for (const spec of parkedSpecs) {
+    const plane = createWarplane(spec.kind, 'usn')
+    plane.fold(1)
+    plane.gear(true)
+    plane.root.position.set(spec.x, 1.25, spec.z)
+    plane.root.rotation.y = spec.rotY
+    root.add(plane.root)
+
+    for (const cz of [-0.25, 0.25]) {
+      rootBatch.add(
+        'waspSteelVC',
+        assets.steelVCMat,
+        new T.BoxGeometry(0.045, 0.032, 0.06),
+        mat4TRS(spec.x + 0.27, 1.266, spec.z + cz),
+        { color: 0xe6b62c },
+      )
+    }
+  }
+
+  rootBatch.flush(root)
+  liftBatch.flush(lift)
+  roofBatch.flush(roof)
+  sideBatch.flush(side)
+
+  return { root, lift, roof, side }
+}
+
+export function createCarrier(id: CarrierId): CarrierModel {
+  return id === 'wasp' ? createWasp() : createTaiho()
 }

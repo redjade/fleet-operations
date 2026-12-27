@@ -7,13 +7,42 @@ import {
 } from 'react'
 import * as T from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { Anchor, Compass, Pause, Play, RotateCcw, Ship, X } from 'lucide-react'
-import { createShip, aircraft, SHIP_SPECS, type ShipModel } from './ship'
-import type { ShipClass } from './sim'
+import {
+  Anchor,
+  Compass,
+  Layers,
+  Pause,
+  Play,
+  Plane,
+  RotateCcw,
+  Ship,
+  X,
+} from 'lucide-react'
+import {
+  createShip,
+  aircraft,
+  HULL_PROFILES,
+  hullHalfWidthAt,
+  SHIP_SPECS,
+  type ShipModel,
+} from './ship'
+import { PLAYABLE_SHIPS, SHIP_STATS, type ShipClass } from './sim'
+import {
+  CARRIER_DECKS,
+  CARRIER_SPECS,
+  createCarrier,
+  createWarplane,
+  type CarrierId,
+  type CarrierModel,
+  type WarplaneModel,
+} from './taiho'
 import './museum.css'
 
+type ExhibitTab = 'surface' | 'carrier'
 type MuseumMode = 'scale' | 'underwater' | 'cutaway' | 'walk'
 type ScaleFocus = 'overview' | 'human-gun' | 'bow-diff' | 'beam'
+type CarrierFocus = 'overview' | 'elevators' | 'human-plane' | 'hangars'
+type CarrierLiftStatus = 'deck' | 'moving-down' | 'hangar' | 'moving-up'
 type UnderwaterEnv = 'drydock' | 'water'
 type UnderwaterFocus = 'full' | 'props' | 'bow'
 type CutawayZoneId =
@@ -23,13 +52,14 @@ type WalkStopId = 'bow' | 'turret' | 'bridge' | 'stern'
 interface MuseumProps {
   ship: ShipClass
   onClose: () => void
+  initialExhibit?: ExhibitTab
 }
 
 interface PinItem {
   id: string
   label: string
   worldPos: T.Vector3
-  kind: 'cutaway' | 'underwater' | 'scale'
+  kind: 'cutaway' | 'underwater' | 'scale' | 'carrier'
 }
 
 interface CameraGoal {
@@ -69,59 +99,51 @@ const HUMAN_HEIGHT_U = HUMAN_HEIGHT_M * UNITS_PER_METER
 const EYE_HEIGHT_M = 1.56
 const EYE_HEIGHT_U = EYE_HEIGHT_M * UNITS_PER_METER
 
+// Carrier comparison layout constants (true scale at 32 / 270.4 units/meter)
+const CARRIER_WASP_Z = -6.2
+const CARRIER_TAIHO_Z = 6.2
+const CARRIER_LIFT_CYCLE_S = 6.4
+
 function shipScale(kind: ShipClass): number {
-  return SHIP_SPECS[kind].lengthM / IOWA_LEN_M
+  return kind === 'bismarck' ? BISMARCK_LEN_M / IOWA_LEN_M : 1.0
 }
 
-// Exact hull station tables mirrored from ship.ts so underwater hulls join seamlessly.
-const IOWA_STATIONS: [number, number][] = [
-  [-16, 0.64],
-  [-15.78, 1.01],
-  [-15.1, 1.28],
-  [-13, 1.57],
-  [-9, 1.86],
-  [-5, 1.93],
-  [3, 1.96],
-  [6, 1.92],
-  [9, 1.68],
-  [11, 1.29],
-  [14, 0.49],
-  [16, 0.012],
-]
+function shipSternAlignX(kind: ShipClass): number {
+  return -16 + HULL_PROFILES[kind].halfLength * shipScale(kind)
+}
 
-const BIS_STATIONS: [number, number][] = [
-  [-16, 0.72],
-  [-15.65, 1.15],
-  [-14.8, 1.48],
-  [-12.5, 1.84],
-  [-9, 2.12],
-  [-5, 2.22],
-  [3, 2.22],
-  [6, 2.14],
-  [9, 1.84],
-  [11.4, 1.38],
-  [14.2, 0.52],
-  [16, 0.015],
-]
+function hasDetailedInterior(kind: ShipClass): boolean {
+  return kind === 'iowa' || kind === 'bismarck'
+}
 
-function hullHalfWidth(x: number, kind: ShipClass): number {
-  const list = kind === 'bismarck' ? BIS_STATIONS : IOWA_STATIONS
-  if (x <= list[0][0]) return list[0][1]
-  if (x >= list[list.length - 1][0]) return list[list.length - 1][1]
-  const i = Math.max(
-    1,
-    list.findIndex((s) => s[0] >= x),
+const SCALE_SHIP_Z: Record<ShipClass, number> = {
+  iowa: -3.6,
+  tiger: -7.9,
+  bismarck: 3.8,
+  asashio: 8.1,
+}
+
+const MUSEUM_SHIP_LABELS: Record<ShipClass, string> = {
+  iowa: '아이오와',
+  tiger: 'HMS 타이거',
+  bismarck: '비스마르크',
+  asashio: '아사시오',
+}
+
+function carrierScale(id: CarrierId): number {
+  return (
+    (CARRIER_SPECS[id].lengthM * UNITS_PER_METER) /
+    (CARRIER_DECKS[id].halfL * 2)
   )
-  const [a, b] = list[i - 1]
-  const [c, d] = list[i]
-  return T.MathUtils.lerp(b, d, (x - a) / (c - a))
 }
 
-function deckSheer(x: number, kind: ShipClass): number {
-  if (kind === 'bismarck') {
-    return 1.18 + 0.26 * Math.pow(Math.max(0, (x - 8) / 8), 2)
-  }
-  return 1.22 + 0.28 * Math.pow(Math.max(0, (x - 8) / 8), 2)
+function carrierXOffset(id: CarrierId): number {
+  return -16 + CARRIER_DECKS[id].halfL * carrierScale(id)
+}
+
+function isSharedCarrierMaterial(mat: T.Material): boolean {
+  const key = mat.customProgramCacheKey?.()
+  return typeof key === 'string' && key.startsWith('naval-carrier-')
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -130,12 +152,14 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 function keelDepthAt(x: number, kind: ShipClass): number {
-  const maxDepth = kind === 'bismarck' ? -1.44 : -1.52
-  // Authentic stern cut-up rising toward the transom for propellers & rudders.
-  const sternRise = smoothstep(-10.4, -15.95, x)
-  // Gentle bow forefoot rise near the stem.
-  const bowRise = smoothstep(13.6, 15.95, x) * 0.42
-  return T.MathUtils.lerp(maxDepth, -0.87, Math.max(sternRise, bowRise))
+  const p = HULL_PROFILES[kind]
+  const sternRise = smoothstep(p.sternCutStart, -p.halfLength + 0.05, x)
+  const bowRise = smoothstep(p.bowRiseStart, p.halfLength - 0.05, x) * 0.42
+  return T.MathUtils.lerp(
+    p.maxKeelDepth,
+    p.bottomY - 0.01,
+    Math.max(sternRise, bowRise),
+  )
 }
 
 function getCutawayZones(kind: ShipClass): CutawayZoneMeta[] {
@@ -265,14 +289,23 @@ function getWalkStops(kind: ShipClass): WalkStopMeta[] {
 }
 
 function buildWalkCurve(kind: ShipClass): T.CatmullRomCurve3 {
+  if (!hasDetailedInterior(kind)) {
+    const p = HULL_PROFILES[kind]
+    return new T.CatmullRomCurve3([
+      new T.Vector3(p.halfLength * 0.7, p.deckSheer(p.halfLength * 0.7), 0),
+      new T.Vector3(0, p.deckSheer(0), 0),
+      new T.Vector3(-p.halfLength * 0.7, p.deckSheer(-p.halfLength * 0.7), 0),
+    ])
+  }
   const s = shipScale(kind)
+  const sheerFn = HULL_PROFILES[kind].deckSheer
   const pts: [number, number, number][] =
     kind === 'iowa'
       ? [
-          [14.3, deckSheer(14.3, 'iowa'), 0.0],
-          [12.7, deckSheer(12.7, 'iowa'), 0.08],
-          [10.9, deckSheer(10.9, 'iowa'), 1.04],
-          [8.9, deckSheer(8.9, 'iowa'), 1.38],
+          [14.3, sheerFn(14.3), 0.0],
+          [12.7, sheerFn(12.7), 0.08],
+          [10.9, sheerFn(10.9), 1.04],
+          [8.9, sheerFn(8.9), 1.38],
           [6.35, 1.22, 1.48],
           [5.1, 1.65, 1.22],
           [4.45, 2.17, 0.9],
@@ -289,9 +322,9 @@ function buildWalkCurve(kind: ShipClass): T.CatmullRomCurve3 {
           [-14.3, 1.22, 1.02],
         ]
       : [
-          [14.4, deckSheer(14.4, 'bismarck'), 0.0],
-          [13.1, deckSheer(13.1, 'bismarck'), 0.12],
-          [11.35, deckSheer(11.35, 'bismarck'), 1.04],
+          [14.4, sheerFn(14.4), 0.0],
+          [13.1, sheerFn(13.1), 0.12],
+          [11.35, sheerFn(11.35), 1.04],
           [9.95, 1.18, 1.24],
           [6.8, 1.18, 1.5],
           [4.85, 1.74, 1.15],
@@ -404,11 +437,24 @@ function createRulerTexture(ownedTextures: Set<T.Texture>): T.CanvasTexture {
       ctx.fillText(`${m}m`, m === 0 ? x + 8 : x, 144)
     }
   }
-  // Exact 251.0m Bismarck mark & 270.4m Iowa mark
+  // Exact 4-ship length marks on the 0m-270m ruler
+  const asashioX = SHIP_SPECS.asashio.lengthM * pxPerM
+  ctx.fillStyle = '#ffd166'
+  ctx.fillRect(asashioX - 3, 25, 6, 206)
+  ctx.font = '900 24px "Malgun Gothic", sans-serif'
+  ctx.textAlign = 'right'
+  ctx.fillText('118.0m 아사시오', asashioX - 8, 198)
+
+  const tigerX = SHIP_SPECS.tiger.lengthM * pxPerM
+  ctx.fillStyle = '#6cf0c2'
+  ctx.fillRect(tigerX - 3, 25, 6, 206)
+  ctx.textAlign = 'right'
+  ctx.fillText('169.3m 타이거', tigerX - 8, 82)
+
   const bisX = BISMARCK_LEN_M * pxPerM
   ctx.fillStyle = '#ff9878'
   ctx.fillRect(bisX - 3, 25, 6, 206)
-  ctx.font = '900 28px "Malgun Gothic", sans-serif'
+  ctx.font = '900 26px "Malgun Gothic", sans-serif'
   ctx.textAlign = 'right'
   ctx.fillText('251.0m 비스마르크', bisX - 10, 198)
 
@@ -416,6 +462,68 @@ function createRulerTexture(ownedTextures: Set<T.Texture>): T.CanvasTexture {
   ctx.fillRect(2042, 25, 6, 206)
   ctx.textAlign = 'right'
   ctx.fillText('270.4m 아이오와', 2034, 82)
+
+  const tex = new T.CanvasTexture(c)
+  tex.colorSpace = T.SRGBColorSpace
+  tex.anisotropy = 8
+  ownedTextures.add(tex)
+  return tex
+}
+
+function createCarrierRulerTexture(
+  ownedTextures: Set<T.Texture>,
+): T.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = 2048
+  c.height = 256
+  const ctx = c.getContext('2d')!
+  ctx.fillStyle = '#0d2336'
+  ctx.fillRect(0, 0, 2048, 256)
+  ctx.fillStyle = '#14334c'
+  ctx.fillRect(0, 0, 2048, 22)
+  ctx.fillRect(0, 234, 2048, 22)
+  ctx.fillStyle = 'rgba(255, 209, 102, 0.45)'
+  ctx.fillRect(0, 22, 2048, 3)
+  ctx.fillRect(0, 231, 2048, 3)
+
+  // Mapped for the port (-Z) hero camera where stern (0m, x=-16) sits on the right
+  // and bow (+270.4m, x=+16) sits on the left so all numbers read upright left-to-right.
+  const pxPerM = 2048 / IOWA_LEN_M
+  const mToX = (m: number) => 2048 - m * pxPerM
+
+  for (let m = 0; m <= 270; m += 5) {
+    const x = mToX(m)
+    const major = m % 50 === 0
+    const mid = m % 10 === 0
+    const tickH = major ? 62 : mid ? 36 : 18
+    ctx.fillStyle = major
+      ? '#ffd166'
+      : mid
+        ? '#8cd8f5'
+        : 'rgba(140,216,245,0.45)'
+    ctx.fillRect(x - (major ? 2.5 : 1), 25, major ? 5 : 2, tickH)
+    ctx.fillRect(x - (major ? 2.5 : 1), 231 - tickH, major ? 5 : 2, tickH)
+    if (major) {
+      ctx.fillStyle = '#fff5d4'
+      ctx.font = '900 44px "Malgun Gothic", sans-serif'
+      ctx.textAlign = m === 0 ? 'right' : 'center'
+      ctx.fillText(`${m}m`, m === 0 ? x - 8 : x, 144)
+    }
+  }
+
+  // Exact 260.6m Taiho & 265.8m Wasp markers
+  const taihoX = mToX(CARRIER_SPECS.taiho.lengthM)
+  ctx.fillStyle = '#ff9878'
+  ctx.fillRect(taihoX - 3, 25, 6, 206)
+  ctx.font = '900 26px "Malgun Gothic", sans-serif'
+  ctx.textAlign = 'left'
+  ctx.fillText('260.6m 다이호', taihoX + 10, 82)
+
+  const waspX = mToX(CARRIER_SPECS.wasp.lengthM)
+  ctx.fillStyle = '#7be3ff'
+  ctx.fillRect(waspX - 3, 25, 6, 206)
+  ctx.textAlign = 'left'
+  ctx.fillText('265.8m 와스프', waspX + 10, 198)
 
   const tex = new T.CanvasTexture(c)
   tex.colorSpace = T.SRGBColorSpace
@@ -693,7 +801,8 @@ function buildUnderwaterHull(
 ): { group: T.Group; propellers: T.Object3D[] } {
   const group = new T.Group()
   const propellers: T.Object3D[] = []
-  const isBis = kind === 'bismarck'
+  const prof = HULL_PROFILES[kind]
+  const halfL = prof.halfLength
 
   const redTex = createHullRedTexture(kind, ownedTextures)
   const hullRedMat = new T.MeshStandardMaterial({
@@ -720,11 +829,11 @@ function buildUnderwaterHull(
   ownedMaterials.add(shaftMat)
   ownedMaterials.add(bronzeMat)
 
-  // Sample finely along x from -16 to 16 so the curved lower hull matches ship.ts exactly.
+  // Sample finely along x from -halfL to +halfL so the curved lower hull matches ship.ts watertightly.
   const xs: number[] = []
   const segCount = 68
   for (let i = 0; i <= segCount; i++) {
-    xs.push(T.MathUtils.lerp(-16, 16, i / segCount))
+    xs.push(T.MathUtils.lerp(-halfL, halfL, i / segCount))
   }
 
   const ringFracs = [0, 0.26, 0.56, 0.84, 1.0]
@@ -734,31 +843,36 @@ function buildUnderwaterHull(
   const uvs: number[] = []
   const indices: number[] = []
 
-  const beamMult = isBis ? 0.75 : 0.73
-  const rakeFactor = isBis ? 0.42 : 0.36
-  const rakeTop = isBis ? 1.44 : 1.5
-  const rakePow = isBis ? 4.5 : 5.0
+  const beamMult = prof.bottomBeamMult
+  const rakeFactor = prof.rakeFactor
+  const rakeTop = prof.rakeTop
+  const rakePow = prof.rakePow
+  const bottomY = prof.bottomY
+  const bulbXScale =
+    kind === 'iowa' ? 0.34 : kind === 'bismarck' ? 0.16 : kind === 'tiger' ? 0.09 : 0.04
+  const bulbZScale =
+    kind === 'iowa' ? 0.12 : kind === 'bismarck' ? 0.06 : kind === 'tiger' ? 0.035 : 0.015
 
   for (const side of [1, -1]) {
     const baseVertex = positions.length / 3
     for (let i = 0; i < xs.length; i++) {
       const x = xs[i]
-      const w0 = hullHalfWidth(x, kind) * beamMult
-      const rake0 = (rakeTop - -0.86) * Math.pow(Math.max(0, x / 16), rakePow)
+      const w0 = hullHalfWidthAt(x, kind) * beamMult
+      const rake0 =
+        (rakeTop - bottomY) * Math.pow(Math.max(0, x / halfL), rakePow)
       const xTop = x - rakeFactor * rake0
       const yKeel = keelDepthAt(x, kind)
-      const sternNarrow = 1 - 0.72 * smoothstep(-11.2, -16.0, x)
+      const sternNarrow = 1 - 0.72 * smoothstep(-halfL * 0.7, -halfL, x)
 
       for (let j = 0; j < ringFracs.length; j++) {
         const f = ringFracs[j]
-        const y = T.MathUtils.lerp(-0.858, yKeel, f)
+        const y = T.MathUtils.lerp(bottomY + 0.002, yKeel, f)
         // Subtle hydrodynamic bulbous bow flare near the lower forefoot.
         const bulbZone =
-          smoothstep(12.8, 15.1, x) * (1 - smoothstep(15.1, 16.0, x))
-        const bulbPushX =
-          (isBis ? 0.16 : 0.34) * bulbZone * Math.sin(f * Math.PI)
-        const bulbPushZ =
-          (isBis ? 0.06 : 0.12) * bulbZone * Math.sin(f * Math.PI)
+          smoothstep(halfL * 0.8, halfL * 0.944, x) *
+          (1 - smoothstep(halfL * 0.944, halfL, x))
+        const bulbPushX = bulbXScale * bulbZone * Math.sin(f * Math.PI)
+        const bulbPushZ = bulbZScale * bulbZone * Math.sin(f * Math.PI)
 
         const wf =
           j === 0 ? 0.996 : widthFracs[j] * (1 - (1 - sternNarrow) * f * 0.85)
@@ -766,7 +880,7 @@ function buildUnderwaterHull(
         const px = xTop + bulbPushX * (1 - f * 0.25)
 
         positions.push(px, y, z)
-        uvs.push((x + 16) / 32, 1 - f)
+        uvs.push((x + halfL) / (halfL * 2), 1 - f)
       }
     }
 
@@ -798,24 +912,25 @@ function buildUnderwaterHull(
 
   // Bilge keels along midship turn of bilge
   for (const side of [1, -1]) {
-    const bkGeo = new T.BoxGeometry(13.6, 0.055, 0.26)
+    const bkLen = halfL * 0.84
+    const bkW = Math.max(0.14, 0.26 * (prof.maxHalfBeam / 1.96))
+    const bkGeo = new T.BoxGeometry(bkLen, 0.048, bkW)
     const bk = new T.Mesh(bkGeo, hullRedMat)
-    const midZ = (isBis ? 1.52 : 1.32) * side
-    bk.position.set(-0.6, isBis ? -1.16 : -1.2, midZ)
+    const midZ = prof.maxHalfBeam * 0.67 * side
+    const midY = T.MathUtils.lerp(bottomY, prof.maxKeelDepth, 0.52)
+    bk.position.set(-halfL * 0.04, midY, midZ)
     bk.rotation.x = side * 0.62
     group.add(bk)
   }
 
-  // Propellers, shafts, skegs & twin rudders
-  if (!isBis) {
+  // Propellers, shafts, skegs & rudders matched to each vessel's real propulsion layout
+  if (kind === 'iowa') {
     // Iowa: 4 shafts (2 inboard skeg shafts + 2 outboard shafts with A-brackets) + twin parallel rudders
     for (const side of [-1, 1]) {
-      // Inboard skeg housing
       const skeg = new T.Mesh(new T.BoxGeometry(3.4, 0.44, 0.14), hullRedMat)
       skeg.position.set(-11.55, -1.08, side * 0.54)
       group.add(skeg)
 
-      // Inboard propeller shaft & 5-blade bronze screw
       const inShaft = new T.Mesh(
         new T.CylinderGeometry(0.045, 0.045, 1.35, 10),
         shaftMat,
@@ -829,7 +944,6 @@ function buildUnderwaterHull(
       group.add(inProp)
       propellers.push(inProp)
 
-      // Outboard exposed shaft & V-struts + 4-blade bronze screw
       const outShaft = new T.Mesh(
         new T.CylinderGeometry(0.045, 0.045, 3.6, 10),
         shaftMat,
@@ -859,7 +973,6 @@ function buildUnderwaterHull(
       group.add(outProp)
       propellers.push(outProp)
 
-      // Twin parallel streamlined rudders
       const rudderGeo = new T.BoxGeometry(0.68, 0.62, 0.09)
       const rudder = new T.Mesh(rudderGeo, hullRedMat)
       rudder.position.set(-14.62, -1.14, side * 0.5)
@@ -873,7 +986,7 @@ function buildUnderwaterHull(
       stock.position.set(-14.48, -0.82, side * 0.5)
       group.add(stock)
     }
-  } else {
+  } else if (kind === 'bismarck') {
     // Bismarck: 3 shafts (1 centerline + 2 wing) with 3-blade screws + twin canted rudders
     const centerSkeg = new T.Mesh(
       new T.BoxGeometry(3.8, 0.42, 0.16),
@@ -917,7 +1030,6 @@ function buildUnderwaterHull(
       group.add(wProp)
       propellers.push(wProp)
 
-      // Twin slightly canted rudders (iconic Bismarck stern)
       const rudder = new T.Mesh(new T.BoxGeometry(0.66, 0.58, 0.09), hullRedMat)
       rudder.position.set(-14.62, -1.12, side * 0.52)
       rudder.rotation.x = side * 0.14
@@ -928,9 +1040,92 @@ function buildUnderwaterHull(
         new T.CylinderGeometry(0.045, 0.045, 0.34, 10),
         shaftMat,
       )
-      stock.position.set(-14.48, -0.82, side * 0.5)
+      stock.position.set(-14.48, -0.82, side * 0.52)
       group.add(stock)
     }
+  } else if (kind === 'tiger') {
+    // HMS Tiger (C20): Royal Navy cruiser 4-shaft propulsion + single centerline semi-balanced rudder
+    for (const side of [-1, 1]) {
+      const inShaft = new T.Mesh(
+        new T.CylinderGeometry(0.032, 0.032, 2.2, 10),
+        shaftMat,
+      )
+      inShaft.rotation.z = Math.PI / 2
+      inShaft.position.set(-7.15, -0.98, side * 0.34)
+      group.add(inShaft)
+
+      const inProp = buildPropeller(3, 0.21, bronzeMat)
+      inProp.position.set(-8.28, -0.98, side * 0.34)
+      group.add(inProp)
+      propellers.push(inProp)
+
+      const outShaft = new T.Mesh(
+        new T.CylinderGeometry(0.032, 0.032, 2.4, 10),
+        shaftMat,
+      )
+      outShaft.rotation.z = Math.PI / 2
+      outShaft.position.set(-5.85, -0.95, side * 0.68)
+      group.add(outShaft)
+
+      const strut = new T.Mesh(
+        new T.CylinderGeometry(0.02, 0.02, 0.34, 8),
+        hullRedMat,
+      )
+      strut.position.set(-6.9, -0.8, side * 0.6)
+      strut.rotation.x = side * 0.44
+      group.add(strut)
+
+      const outProp = buildPropeller(3, 0.21, bronzeMat)
+      outProp.position.set(-7.08, -0.95, side * 0.68)
+      group.add(outProp)
+      propellers.push(outProp)
+    }
+    const rudder = new T.Mesh(new T.BoxGeometry(0.56, 0.46, 0.08), hullRedMat)
+    rudder.position.set(-9.18, -0.94, 0)
+    rudder.castShadow = true
+    group.add(rudder)
+
+    const stock = new T.Mesh(
+      new T.CylinderGeometry(0.036, 0.036, 0.28, 10),
+      shaftMat,
+    )
+    stock.position.set(-9.08, -0.68, 0)
+    group.add(stock)
+  } else {
+    // Asashio: high-speed twin-shaft destroyer propulsion + single centerline rudder
+    for (const side of [-1, 1]) {
+      const shaft = new T.Mesh(
+        new T.CylinderGeometry(0.026, 0.026, 2.0, 10),
+        shaftMat,
+      )
+      shaft.rotation.z = Math.PI / 2
+      shaft.position.set(-4.72, -0.8, side * 0.34)
+      group.add(shaft)
+
+      const strut = new T.Mesh(
+        new T.CylinderGeometry(0.018, 0.018, 0.28, 8),
+        hullRedMat,
+      )
+      strut.position.set(-5.55, -0.68, side * 0.28)
+      strut.rotation.x = side * 0.42
+      group.add(strut)
+
+      const prop = buildPropeller(3, 0.17, bronzeMat)
+      prop.position.set(-5.76, -0.8, side * 0.34)
+      group.add(prop)
+      propellers.push(prop)
+    }
+    const rudder = new T.Mesh(new T.BoxGeometry(0.42, 0.38, 0.065), hullRedMat)
+    rudder.position.set(-6.35, -0.78, 0)
+    rudder.castShadow = true
+    group.add(rudder)
+
+    const stock = new T.Mesh(
+      new T.CylinderGeometry(0.028, 0.028, 0.24, 10),
+      shaftMat,
+    )
+    stock.position.set(-6.26, -0.56, 0)
+    group.add(stock)
   }
 
   return { group, propellers }
@@ -1557,6 +1752,242 @@ function disposeObjectGeometries(root: T.Object3D) {
   for (const geo of seen) geo.dispose()
 }
 
+interface CarrierComparisonRig {
+  group: T.Group
+  wasp: CarrierModel
+  taiho: CarrierModel
+  waspLiftPlane: WarplaneModel
+  taihoLiftPlane: WarplaneModel
+  deckPlanes: WarplaneModel[]
+  ownedMaterials: Set<T.Material>
+  ownedTextures: Set<T.Texture>
+}
+
+function buildCarrierComparisonRig(): CarrierComparisonRig {
+  const group = new T.Group()
+  const ownedMaterials = new Set<T.Material>()
+  const ownedTextures = new Set<T.Texture>()
+
+  // 1. USS Wasp (CV-18, 265.8m) on outer -Z side so its port (-Z) deck-edge elevator faces cleanly outward
+  const waspS = carrierScale('wasp')
+  const waspXOff = carrierXOffset('wasp')
+  const wasp = createCarrier('wasp')
+  const waspWrapper = new T.Group()
+  waspWrapper.position.set(waspXOff, 0, CARRIER_WASP_Z)
+  const waspInner = new T.Group()
+  waspInner.scale.setScalar(waspS)
+  waspInner.add(wasp.root)
+  waspWrapper.add(waspInner)
+  group.add(waspWrapper)
+
+  // Folded-wing USN torpedo bomber riding cleanly flush on Wasp's deck-edge elevator
+  const waspLiftPlane = createWarplane('torpedo', 'usn')
+  waspLiftPlane.fold(1)
+  waspLiftPlane.gear(true)
+  waspLiftPlane.root.position.set(0, 0, 0)
+  wasp.lift.add(waspLiftPlane.root)
+
+  // Unfolded USN dive bomber + 1.65m human silhouettes on Wasp flight deck (inside roof so cutaway hides cleanly)
+  const waspDeckPlane = createWarplane('dive', 'usn')
+  waspDeckPlane.fold(0)
+  waspDeckPlane.gear(true)
+  waspDeckPlane.root.position.set(2.4, CARRIER_DECKS.wasp.deckY, -0.35)
+  wasp.roof.add(waspDeckPlane.root)
+
+  const waspDeckHuman = buildHumanSilhouette(
+    HUMAN_HEIGHT_U / waspS,
+    0xffc41f,
+    0xf59e0b,
+    ownedMaterials,
+    true,
+  )
+  waspDeckHuman.position.set(1.35, CARRIER_DECKS.wasp.deckY, -1.12)
+  waspDeckHuman.rotation.y = 0.55
+  wasp.roof.add(waspDeckHuman)
+
+  const waspLiftCrew = buildHumanSilhouette(
+    HUMAN_HEIGHT_U / waspS,
+    0xffb319,
+    0xea8c00,
+    ownedMaterials,
+    false,
+  )
+  waspLiftCrew.position.set(-0.62, CARRIER_DECKS.wasp.deckY, -1.52)
+  waspLiftCrew.rotation.y = -2.3
+  wasp.roof.add(waspLiftCrew)
+
+  // 1.65m hangar crew member inside Wasp's hangar so cutaway also shows human scale
+  const waspHangarHuman = buildHumanSilhouette(
+    HUMAN_HEIGHT_U / waspS,
+    0xffc41f,
+    0xf59e0b,
+    ownedMaterials,
+    true,
+  )
+  waspHangarHuman.position.set(-0.4, CARRIER_DECKS.wasp.hangarY, -0.55)
+  waspHangarHuman.rotation.y = 0.4
+  wasp.root.add(waspHangarHuman)
+
+  // 2. IJN Taiho (1944, 260.6m) on outer +Z side, aligned at stern (0m)
+  const taihoS = carrierScale('taiho')
+  const taihoXOff = carrierXOffset('taiho')
+  const taiho = createCarrier('taiho')
+  const taihoWrapper = new T.Group()
+  taihoWrapper.position.set(taihoXOff, 0, CARRIER_TAIHO_Z)
+  const taihoInner = new T.Group()
+  taihoInner.scale.setScalar(taihoS)
+  taihoInner.add(taiho.root)
+  taihoWrapper.add(taihoInner)
+  group.add(taihoWrapper)
+
+  // Folded-wing IJN torpedo bomber riding cleanly flush on Taiho's centerline elevator
+  const taihoLiftPlane = createWarplane('torpedo', 'ijn')
+  taihoLiftPlane.fold(1)
+  taihoLiftPlane.gear(true)
+  taihoLiftPlane.root.position.set(0, 0, 0)
+  taiho.lift.add(taihoLiftPlane.root)
+
+  // Unfolded IJN dive bomber + 1.65m human silhouette on Taiho flight deck (inside roof)
+  const taihoDeckPlane = createWarplane('dive', 'ijn')
+  taihoDeckPlane.fold(0)
+  taihoDeckPlane.gear(true)
+  taihoDeckPlane.root.position.set(2.2, CARRIER_DECKS.taiho.deckY, -0.32)
+  taiho.roof.add(taihoDeckPlane.root)
+
+  const taihoDeckHuman = buildHumanSilhouette(
+    HUMAN_HEIGHT_U / taihoS,
+    0xffc41f,
+    0xf59e0b,
+    ownedMaterials,
+    true,
+  )
+  taihoDeckHuman.position.set(1.15, CARRIER_DECKS.taiho.deckY, -1.12)
+  taihoDeckHuman.rotation.y = 0.55
+  taiho.roof.add(taihoDeckHuman)
+
+  // 3. Common true-scale 0m-270m meter ruler between both carriers (z = 0)
+  const rulerBaseMat = new T.MeshStandardMaterial({
+    color: 0x0d2336,
+    roughness: 0.6,
+    metalness: 0.2,
+  })
+  const rulerTopMat = new T.MeshStandardMaterial({
+    map: createCarrierRulerTexture(ownedTextures),
+    roughness: 0.48,
+    metalness: 0.14,
+  })
+  ownedMaterials.add(rulerBaseMat)
+  ownedMaterials.add(rulerTopMat)
+
+  const rulerBase = new T.Mesh(
+    new T.BoxGeometry(32.0, 0.08, 2.35),
+    rulerBaseMat,
+  )
+  rulerBase.position.set(0, 0.04, 0)
+  rulerBase.receiveShadow = true
+  group.add(rulerBase)
+
+  const rulerTopGeo = new T.PlaneGeometry(32.0, 2.35)
+  rulerTopGeo.rotateX(-Math.PI / 2)
+  rulerTopGeo.rotateY(Math.PI)
+  const rulerTop = new T.Mesh(rulerTopGeo, rulerTopMat)
+  rulerTop.position.set(0, 0.084, 0)
+  rulerTop.receiveShadow = true
+  group.add(rulerTop)
+
+  // 5.2m bow length-difference bracket (260.6m Taiho vs 265.8m Wasp)
+  const taihoBowX = -16 + CARRIER_SPECS.taiho.lengthM * UNITS_PER_METER
+  const waspBowX = -16 + CARRIER_SPECS.wasp.lengthM * UNITS_PER_METER
+  const diffSpan = waspBowX - taihoBowX
+  const diffMat = new T.MeshBasicMaterial({
+    color: 0xffd166,
+    transparent: true,
+    opacity: 0.85,
+  })
+  ownedMaterials.add(diffMat)
+  const diffBar = new T.Mesh(
+    new T.BoxGeometry(Math.max(0.12, diffSpan), 0.06, 0.12),
+    diffMat,
+  )
+  diffBar.position.set((taihoBowX + waspBowX) * 0.5, 0.34, 0)
+  group.add(diffBar)
+  for (const bx of [taihoBowX, waspBowX]) {
+    const post = new T.Mesh(new T.BoxGeometry(0.08, 0.55, 8.8), diffMat)
+    post.position.set(bx, 0.26, 0)
+    group.add(post)
+  }
+
+  // 1.65m visitor silhouette on the ruler walkway near the bows
+  const rulerHuman = buildHumanSilhouette(
+    HUMAN_HEIGHT_U,
+    0xffc41f,
+    0xf59e0b,
+    ownedMaterials,
+    true,
+  )
+  rulerHuman.position.set(13.6, 0.08, 0.0)
+  group.add(rulerHuman)
+
+  // Floating name plaques oriented upright toward the port (-Z) hero camera
+  const waspPlaqueMat = new T.MeshBasicMaterial({
+    map: createPlaqueTexture(
+      '와스프 CV-18 (265.8m)',
+      '목재 갑판 · 좌현 외측 승강기',
+      '#7be3ff',
+      ownedTextures,
+    ),
+  })
+  const taihoPlaqueMat = new T.MeshBasicMaterial({
+    map: createPlaqueTexture(
+      '다이호 1944 (260.6m)',
+      '강철 장갑 갑판 · 중앙 승강기',
+      '#ff9e7d',
+      ownedTextures,
+    ),
+  })
+  ownedMaterials.add(waspPlaqueMat)
+  ownedMaterials.add(taihoPlaqueMat)
+
+  const waspPlaqueGeo = new T.PlaneGeometry(7.2, 1.95)
+  waspPlaqueGeo.rotateX(-Math.PI / 2)
+  waspPlaqueGeo.rotateY(Math.PI)
+  const waspPlaque = new T.Mesh(waspPlaqueGeo, waspPlaqueMat)
+  waspPlaque.position.set(waspXOff, 0.06, CARRIER_WASP_Z - 5.2)
+  group.add(waspPlaque)
+
+  const taihoPlaqueGeo = new T.PlaneGeometry(7.2, 1.95)
+  taihoPlaqueGeo.rotateX(-Math.PI / 2)
+  taihoPlaqueGeo.rotateY(Math.PI)
+  const taihoPlaque = new T.Mesh(taihoPlaqueGeo, taihoPlaqueMat)
+  taihoPlaque.position.set(taihoXOff, 0.06, CARRIER_TAIHO_Z + 4.3)
+  group.add(taihoPlaque)
+
+  return {
+    group,
+    wasp,
+    taiho,
+    waspLiftPlane,
+    taihoLiftPlane,
+    deckPlanes: [waspDeckPlane, taihoDeckPlane],
+    ownedMaterials,
+    ownedTextures,
+  }
+}
+
+function disposeCarrierComparisonRig(rig: CarrierComparisonRig) {
+  disposeObjectGeometries(rig.group)
+  for (const mat of rig.ownedMaterials) {
+    if (!isSharedCarrierMaterial(mat)) {
+      mat.dispose()
+    }
+  }
+  for (const tex of rig.ownedTextures) {
+    tex.dispose()
+  }
+  rig.ownedMaterials.clear()
+  rig.ownedTextures.clear()
+}
+
 // Inline SVG icons for mode buttons & controls (zero risk of missing icon exports)
 function IconRuler() {
   return (
@@ -1668,10 +2099,20 @@ function IconChevron({ collapsed }: { collapsed: boolean }) {
   )
 }
 
-export default function Museum({ ship, onClose }: MuseumProps) {
+export default function Museum({
+  ship,
+  onClose,
+  initialExhibit = 'surface',
+}: MuseumProps) {
+  const [exhibit, setExhibit] = useState<ExhibitTab>(initialExhibit)
   const [mode, setMode] = useState<MuseumMode>('scale')
   const [activeShip, setActiveShip] = useState<ShipClass>(ship)
   const [scaleFocus, setScaleFocus] = useState<ScaleFocus>('overview')
+  const [carrierFocus, setCarrierFocus] = useState<CarrierFocus>('overview')
+  const [carrierCutaway, setCarrierCutaway] = useState<boolean>(false)
+  const [carrierLiftRunning, setCarrierLiftRunning] = useState<boolean>(false)
+  const [carrierLiftStatus, setCarrierLiftStatus] =
+    useState<CarrierLiftStatus>('deck')
   const [underwaterEnv, setUnderwaterEnv] = useState<UnderwaterEnv>('drydock')
   const [underwaterFocus, setUnderwaterFocus] =
     useState<UnderwaterFocus>('full')
@@ -1691,9 +2132,13 @@ export default function Museum({ ship, onClose }: MuseumProps) {
 
   // Live mutable refs accessed inside the Three.js RAF loop without re-creating the scene
   const stateRef = useRef({
+    exhibit,
     mode,
     activeShip,
     scaleFocus,
+    carrierFocus,
+    carrierCutaway,
+    carrierLiftRunning,
     underwaterEnv,
     underwaterFocus,
     cutawayZone,
@@ -1702,9 +2147,13 @@ export default function Museum({ ship, onClose }: MuseumProps) {
     autoWalk,
   })
   stateRef.current = {
+    exhibit,
     mode,
     activeShip,
     scaleFocus,
+    carrierFocus,
+    carrierCutaway,
+    carrierLiftRunning,
     underwaterEnv,
     underwaterFocus,
     cutawayZone,
@@ -1712,6 +2161,12 @@ export default function Museum({ ship, onClose }: MuseumProps) {
     walkStop,
     autoWalk,
   }
+
+  const carrierLiftRef = useRef({
+    cycleTime: 0,
+    liftY: CARRIER_DECKS.wasp.deckY,
+    status: 'deck' as CarrierLiftStatus,
+  })
 
   const walkRef = useRef({
     t: 0.02,
@@ -1742,14 +2197,29 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       nextCutawayZone: CutawayZoneId,
     ): CameraGoal => {
       const s = shipScale(nextShip)
+      const prof = HULL_PROFILES[nextShip]
+      const lenRatio = (prof.halfLength * s) / 16
       if (nextMode === 'scale') {
         if (nextScaleFocus === 'human-gun') {
-          const isBis = nextShip === 'bismarck'
-          const shipZ = isBis ? 4.2 : -4.2
-          const shipXOffset = isBis ? -16 + 16 * s : 0
-          const localHumanX = isBis ? 10.55 : 9.6
-          const localHumanZ = isBis ? 1.2 : 1.18
-          const deckY = deckSheer(localHumanX, nextShip) * s
+          const shipZ = SCALE_SHIP_Z[nextShip]
+          const shipXOffset = shipSternAlignX(nextShip)
+          const localHumanX =
+            nextShip === 'bismarck'
+              ? 10.55
+              : nextShip === 'tiger'
+                ? 5.6
+                : nextShip === 'asashio'
+                  ? 3.8
+                  : 9.6
+          const localHumanZ =
+            nextShip === 'bismarck'
+              ? 1.2
+              : nextShip === 'tiger'
+                ? 0.72
+                : nextShip === 'asashio'
+                  ? 0.44
+                  : 1.18
+          const deckY = prof.deckSheer(localHumanX) * s
           const humanX = localHumanX * s + shipXOffset
           const humanZ = shipZ + localHumanZ * s
           return {
@@ -1765,36 +2235,61 @@ export default function Museum({ ship, onClose }: MuseumProps) {
         }
         if (nextScaleFocus === 'beam') {
           return {
-            pos: new T.Vector3(28.5, 5.2, 0.1),
-            target: new T.Vector3(4.0, 1.4, 0.0),
+            pos: new T.Vector3(28.5, 6.8, 0.1),
+            target: new T.Vector3(2.0, 1.2, 0.0),
           }
         }
         return {
-          pos: new T.Vector3(10.5, 17.8, 31.2),
-          target: new T.Vector3(-1.8, -1.2, 0.4),
+          pos: new T.Vector3(9.0, 22.8, 35.2),
+          target: new T.Vector3(-2.4, -0.8, 0.2),
         }
       }
 
       if (nextMode === 'underwater') {
+        const effHalfL = prof.halfLength * s
+        const zoomSc = 0.48 + 0.52 * lenRatio
         if (nextUnderwaterFocus === 'props') {
           return {
-            pos: new T.Vector3(-19.6 * s, -0.85, 6.4),
-            target: new T.Vector3(-13.2 * s, -1.15, 0.0),
+            pos: new T.Vector3(
+              -effHalfL * 1.22,
+              -0.65 - 0.2 * lenRatio,
+              6.4 * zoomSc,
+            ),
+            target: new T.Vector3(
+              -effHalfL * 0.82,
+              prof.maxKeelDepth * s * 0.72,
+              0.0,
+            ),
           }
         }
         if (nextUnderwaterFocus === 'bow') {
           return {
-            pos: new T.Vector3(18.8 * s, -0.4, 6.8),
-            target: new T.Vector3(13.2 * s, -0.85, 0.0),
+            pos: new T.Vector3(
+              effHalfL * 1.18,
+              -0.32,
+              6.8 * zoomSc,
+            ),
+            target: new T.Vector3(
+              effHalfL * 0.82,
+              prof.maxKeelDepth * s * 0.58,
+              0.0,
+            ),
           }
         }
         return {
-          pos: new T.Vector3(-9.0, -0.95, 28.5),
-          target: new T.Vector3(-2.8, -1.65, 0.0),
+          pos: new T.Vector3(-9.0 * zoomSc, -0.85, 28.5 * zoomSc),
+          target: new T.Vector3(-2.2 * zoomSc, -1.35 * zoomSc, 0.0),
         }
       }
 
-      // Cutaway mode
+      // Cutaway mode (or orbit overview for ships without detailed cutaway yet)
+      if (!hasDetailedInterior(nextShip)) {
+        const zoomSc = 0.48 + 0.52 * lenRatio
+        return {
+          pos: new T.Vector3(6.0 * zoomSc, 5.2 * zoomSc, 21.5 * zoomSc),
+          target: new T.Vector3(0, 0.6, 0),
+        }
+      }
       const zones = getCutawayZones(nextShip)
       const zMeta = zones.find((z) => z.id === nextCutawayZone) ?? zones[0]
       if (nextCutawayZone === 'armor') {
@@ -1896,8 +2391,101 @@ export default function Museum({ ship, onClose }: MuseumProps) {
     [computeOrbitGoal],
   )
 
+  const computeCarrierGoal = useCallback(
+    (nextFocus: CarrierFocus): CameraGoal => {
+      const waspS = carrierScale('wasp')
+      const waspXOff = carrierXOffset('wasp')
+      if (nextFocus === 'elevators') {
+        return {
+          pos: new T.Vector3(-12.6, 9.2, -17.2),
+          target: new T.Vector3(-4.2, 1.85, -1.6),
+        }
+      }
+      if (nextFocus === 'human-plane') {
+        const hx = 1.35 * waspS + waspXOff
+        const hy = CARRIER_DECKS.wasp.deckY * waspS
+        const hz = CARRIER_WASP_Z - 1.12 * waspS
+        return {
+          pos: new T.Vector3(hx - 1.55, hy + 0.88, hz - 1.92),
+          target: new T.Vector3(hx + 0.55, hy + 0.28, hz + 0.65),
+        }
+      }
+      if (nextFocus === 'hangars') {
+        return {
+          pos: new T.Vector3(9.8, 13.8, 22.8),
+          target: new T.Vector3(-1.4, 1.5, 0.0),
+        }
+      }
+      // Hero overview from port-elevated side so Wasp's port deck-edge elevator (-Z)
+      // AND Taiho's centerline elevator pit (+Z) are both unmistakably visible at once.
+      return {
+        pos: new T.Vector3(-11.5, 16.5, -26.5),
+        target: new T.Vector3(-1.5, 1.35, 0.5),
+      }
+    },
+    [],
+  )
+
+  const handleCarrierFocus = useCallback(
+    (nextFocus: CarrierFocus) => {
+      setCarrierFocus(nextFocus)
+      if (nextFocus === 'human-plane') {
+        setCarrierCutaway(false)
+      } else if (nextFocus === 'hangars') {
+        setCarrierCutaway(true)
+      }
+      camGoalRef.current = computeCarrierGoal(nextFocus)
+    },
+    [computeCarrierGoal],
+  )
+
+  const handleExhibitChange = useCallback(
+    (nextExhibit: ExhibitTab) => {
+      if (nextExhibit === stateRef.current.exhibit) return
+      setExhibit(nextExhibit)
+      setAutoWalk(false)
+      setCardCollapsed(false)
+      if (nextExhibit === 'carrier') {
+        setCarrierFocus('overview')
+        setCarrierCutaway(false)
+        setCarrierLiftRunning(false)
+        setCarrierLiftStatus('deck')
+        carrierLiftRef.current.cycleTime = 0
+        carrierLiftRef.current.liftY = CARRIER_DECKS.wasp.deckY
+        carrierLiftRef.current.status = 'deck'
+        camGoalRef.current = computeCarrierGoal('overview')
+      } else {
+        const curMode = stateRef.current.mode
+        const curShip = stateRef.current.activeShip
+        if (curMode === 'walk') {
+          camGoalRef.current = null
+        } else {
+          camGoalRef.current = computeOrbitGoal(
+            curMode,
+            curShip,
+            stateRef.current.scaleFocus,
+            stateRef.current.underwaterFocus,
+            stateRef.current.cutawayZone,
+          )
+        }
+      }
+    },
+    [computeCarrierGoal, computeOrbitGoal],
+  )
+
   const handleReset = useCallback(() => {
     setAutoWalk(false)
+    if (stateRef.current.exhibit === 'carrier') {
+      setCarrierFocus('overview')
+      setCarrierCutaway(false)
+      setCarrierLiftRunning(false)
+      setCarrierLiftStatus('deck')
+      carrierLiftRef.current.cycleTime = 0
+      carrierLiftRef.current.liftY = CARRIER_DECKS.wasp.deckY
+      carrierLiftRef.current.status = 'deck'
+      camGoalRef.current = computeCarrierGoal('overview')
+      return
+    }
     const curMode = stateRef.current.mode
     const curShip = stateRef.current.activeShip
     if (curMode === 'walk') {
@@ -1939,12 +2527,63 @@ export default function Museum({ ship, onClose }: MuseumProps) {
         'armor',
       )
     }
-  }, [computeOrbitGoal])
+  }, [computeCarrierGoal, computeOrbitGoal])
 
-  // Sync projected 3D pin list whenever mode or ship changes
+  // Sync projected 3D pin list whenever exhibit, mode, or ship changes
   useEffect(() => {
+    if (exhibit === 'carrier') {
+      const waspS = carrierScale('wasp')
+      const waspXOff = carrierXOffset('wasp')
+      const taihoS = carrierScale('taiho')
+      const taihoXOff = carrierXOffset('taiho')
+      setPinList([
+        {
+          id: 'wasp-lift',
+          label: '와스프 선측 승강기 (구멍 없는 갑판)',
+          worldPos: new T.Vector3(
+            CARRIER_DECKS.wasp.liftX * waspS + waspXOff,
+            CARRIER_DECKS.wasp.deckY * waspS + 0.65,
+            CARRIER_WASP_Z + CARRIER_DECKS.wasp.liftZ * waspS,
+          ),
+          kind: 'carrier',
+        },
+        {
+          id: 'taiho-lift',
+          label: '다이호 중앙 승강기',
+          worldPos: new T.Vector3(
+            CARRIER_DECKS.taiho.liftX * taihoS + taihoXOff,
+            CARRIER_DECKS.taiho.deckY * taihoS + 0.65,
+            CARRIER_TAIHO_Z + CARRIER_DECKS.taiho.liftZ * taihoS,
+          ),
+          kind: 'carrier',
+        },
+        {
+          id: 'human-plane',
+          label: '1.65m 사람 vs 함재기',
+          worldPos: new T.Vector3(
+            1.35 * waspS + waspXOff,
+            CARRIER_DECKS.wasp.deckY * waspS + 0.55,
+            CARRIER_WASP_Z - 1.12 * waspS,
+          ),
+          kind: 'carrier',
+        },
+        {
+          id: 'hangars',
+          label: '개방 vs 밀폐 격납고 단면',
+          worldPos: new T.Vector3(-0.6, 2.65, 0.0),
+          kind: 'carrier',
+        },
+      ])
+      return
+    }
     const s = shipScale(activeShip)
+    const prof = HULL_PROFILES[activeShip]
+    const effHalfL = prof.halfLength * s
     if (mode === 'cutaway') {
+      if (!hasDetailedInterior(activeShip)) {
+        setPinList([])
+        return
+      }
       const zones = getCutawayZones(activeShip)
       setPinList(
         zones.map((z) => ({
@@ -1961,8 +2600,16 @@ export default function Museum({ ship, onClose }: MuseumProps) {
           label:
             activeShip === 'iowa'
               ? '4축 프로펠러 · 쌍타'
-              : '3축 프로펠러 · 경사 쌍타',
-          worldPos: new T.Vector3(-13.6 * s, -1.18 * s, 0.35),
+              : activeShip === 'bismarck'
+                ? '3축 프로펠러 · 경사 쌍타'
+                : activeShip === 'tiger'
+                  ? '4축 순양함 프로펠러 · 중앙타'
+                  : '2축 고속 프로펠러 · 중앙타',
+          worldPos: new T.Vector3(
+            -effHalfL * 0.84,
+            prof.maxKeelDepth * s * 0.78,
+            0.35,
+          ),
           kind: 'underwater',
         },
         {
@@ -1971,23 +2618,41 @@ export default function Museum({ ship, onClose }: MuseumProps) {
             activeShip === 'iowa'
               ? '구상선수 (파도 저항 감소)'
               : '함수 하부 선체',
-          worldPos: new T.Vector3(14.6 * s, -1.08 * s, 0.2),
+          worldPos: new T.Vector3(
+            effHalfL * 0.9,
+            prof.maxKeelDepth * s * 0.68,
+            0.2,
+          ),
           kind: 'underwater',
         },
       ])
     } else if (mode === 'scale') {
-      const bisS = shipScale('bismarck')
-      const bisOff = -16 + 16 * bisS
+      const shipZ = SCALE_SHIP_Z[activeShip]
+      const shipOff = shipSternAlignX(activeShip)
+      const localX =
+        activeShip === 'bismarck'
+          ? 10.55
+          : activeShip === 'tiger'
+            ? 5.6
+            : activeShip === 'asashio'
+              ? 3.8
+              : 9.6
+      const localZ =
+        activeShip === 'bismarck'
+          ? 1.2
+          : activeShip === 'tiger'
+            ? 0.72
+            : activeShip === 'asashio'
+              ? 0.44
+              : 1.18
       setPinList([
         {
           id: 'human-gun',
           label: '1.65m 사람 vs 주포',
           worldPos: new T.Vector3(
-            activeShip === 'bismarck' ? 10.55 * bisS + bisOff : 9.6,
-            deckSheer(activeShip === 'bismarck' ? 10.55 : 9.6, activeShip) *
-              (activeShip === 'bismarck' ? bisS : 1) +
-              0.42,
-            activeShip === 'bismarck' ? 4.2 + 1.2 * bisS : -4.2 + 1.18,
+            localX * s + shipOff,
+            prof.deckSheer(localX) * s + 0.42,
+            shipZ + localZ * s,
           ),
           kind: 'scale',
         },
@@ -2001,7 +2666,7 @@ export default function Museum({ ship, onClose }: MuseumProps) {
     } else {
       setPinList([])
     }
-  }, [mode, activeShip])
+  }, [exhibit, mode, activeShip])
 
   // Scoped keyboard handling: keeps all keys inside the museum with zero global side effects
   useEffect(() => {
@@ -2041,7 +2706,10 @@ export default function Museum({ ship, onClose }: MuseumProps) {
         e.preventDefault()
         e.stopPropagation()
         keys.add(k)
-        if (stateRef.current.mode === 'walk') {
+        if (
+          stateRef.current.exhibit === 'surface' &&
+          stateRef.current.mode === 'walk'
+        ) {
           setAutoWalk(false)
           walkRef.current.targetT = null
           walkRef.current.targetYaw = null
@@ -2107,7 +2775,11 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       0.03,
       600,
     )
-    camera.position.set(10.5, 17.8, 31.2)
+    if (stateRef.current.exhibit === 'carrier') {
+      camera.position.set(-11.5, 16.5, -26.5)
+    } else {
+      camera.position.set(9.0, 22.8, 35.2)
+    }
 
     const orbit = new OrbitControls(camera, canvas)
     orbit.enableDamping = true
@@ -2115,7 +2787,11 @@ export default function Museum({ ship, onClose }: MuseumProps) {
     orbit.minDistance = 1.0
     orbit.maxDistance = 82
     orbit.maxPolarAngle = Math.PI * 0.88
-    orbit.target.set(-1.8, -1.2, 0.4)
+    if (stateRef.current.exhibit === 'carrier') {
+      orbit.target.set(-1.5, 1.35, 0.5)
+    } else {
+      orbit.target.set(-2.4, -0.8, 0.2)
+    }
     orbit.update()
 
     const onOrbitStart = () => {
@@ -2203,14 +2879,16 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       }
       inner.add(model.root)
 
-      // Add scout seaplane on catapult for extra delight
-      const plane = aircraft()
-      if (enableClip) {
-        cloneForClipping(plane, kind, clipPlanes, ownedMaterials)
+      // Add scout seaplane on catapult only for ships with scout aircraft (Iowa & Bismarck)
+      if (SHIP_STATS[kind].hasScout) {
+        const plane = aircraft()
+        if (enableClip) {
+          cloneForClipping(plane, kind, clipPlanes, ownedMaterials)
+        }
+        plane.position.set(...model.scoutPos)
+        plane.scale.setScalar(0.92)
+        inner.add(plane)
       }
-      plane.position.set(...model.scoutPos)
-      plane.scale.setScalar(0.92)
-      inner.add(plane)
 
       const lower = buildUnderwaterHull(
         kind,
@@ -2220,7 +2898,9 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       )
       inner.add(lower.group)
 
-      const cutaway = buildCutawayInterior(kind, ownedMaterials)
+      const cutaway = hasDetailedInterior(kind)
+        ? buildCutawayInterior(kind, ownedMaterials)
+        : { group: new T.Group(), glowMeshes: [], spinningShafts: [] }
       cutaway.group.visible = false
       inner.add(cutaway.group)
 
@@ -2229,19 +2909,21 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       // Subtle glowing deck walk guide dots along the spline
       const walkCurve = buildWalkCurve(kind)
       const walkDots = new T.Group()
-      const dotMat = new T.MeshBasicMaterial({
-        color: 0xffd166,
-        transparent: true,
-        opacity: 0.72,
-      })
-      ownedMaterials.add(dotMat)
-      const dotGeo = new T.CircleGeometry(0.055, 12)
-      dotGeo.rotateX(-Math.PI / 2)
-      for (let i = 0; i <= 26; i++) {
-        const p = walkCurve.getPoint(i / 26)
-        const dot = new T.Mesh(dotGeo, dotMat)
-        dot.position.set(p.x, p.y + 0.015, p.z)
-        walkDots.add(dot)
+      if (hasDetailedInterior(kind)) {
+        const dotMat = new T.MeshBasicMaterial({
+          color: 0xffd166,
+          transparent: true,
+          opacity: 0.72,
+        })
+        ownedMaterials.add(dotMat)
+        const dotGeo = new T.CircleGeometry(0.055, 12)
+        dotGeo.rotateX(-Math.PI / 2)
+        for (let i = 0; i <= 26; i++) {
+          const p = walkCurve.getPoint(i / 26)
+          const dot = new T.Mesh(dotGeo, dotMat)
+          dot.position.set(p.x, p.y + 0.015, p.z)
+          walkDots.add(dot)
+        }
       }
       walkDots.visible = false
       wrapper.add(walkDots)
@@ -2256,19 +2938,28 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       }
     }
 
-    // 1. Scale Comparison Group (Iowa & Bismarck side-by-side + Visual Meter Ruler + 1.65m Humans)
+    // 1. Scale Comparison Group (All 4 ships aligned by stern at 0m + Meter Ruler + 1.65m Humans)
     const scaleGroup = new T.Group()
-    const scaleIowa = createFullShipRig('iowa', false)
-    scaleIowa.wrapper.position.set(0, 0, -4.2)
-    scaleGroup.add(scaleIowa.wrapper)
-
+    const scaleRigs: Record<ShipClass, ShipRig> = {
+      iowa: createFullShipRig('iowa', false),
+      tiger: createFullShipRig('tiger', false),
+      bismarck: createFullShipRig('bismarck', false),
+      asashio: createFullShipRig('asashio', false),
+    }
+    for (const kind of PLAYABLE_SHIPS) {
+      scaleRigs[kind].wrapper.position.set(
+        shipSternAlignX(kind),
+        0,
+        SCALE_SHIP_Z[kind],
+      )
+      scaleGroup.add(scaleRigs[kind].wrapper)
+    }
     const bisS = shipScale('bismarck')
-    const bisXOffset = -16 + 16 * bisS
-    const scaleBis = createFullShipRig('bismarck', false)
-    scaleBis.wrapper.position.set(bisXOffset, 0, 4.2)
-    scaleGroup.add(scaleBis.wrapper)
+    const bisXOffset = shipSternAlignX('bismarck')
+    const tigerXOffset = shipSternAlignX('tiger')
+    const asashioXOffset = shipSternAlignX('asashio')
 
-    // Visual 3D Ruler Platform running between both ships from 0m (-16) to 270.4m (+16)
+    // Visual 3D Ruler Platform running between A-team (-Z) and B-team (+Z) from 0m (-16) to 270.4m (+16)
     const rulerTex = createRulerTexture(ownedTextures)
     const rulerMat = new T.MeshStandardMaterial({
       map: rulerTex,
@@ -2276,7 +2967,7 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       metalness: 0.15,
     })
     ownedMaterials.add(rulerMat)
-    const rulerBoard = new T.Mesh(new T.BoxGeometry(32.0, 0.08, 2.35), rulerMat)
+    const rulerBoard = new T.Mesh(new T.BoxGeometry(32.0, 0.08, 2.2), rulerMat)
     rulerBoard.position.set(0, 0.04, 0)
     rulerBoard.receiveShadow = true
     scaleGroup.add(rulerBoard)
@@ -2298,38 +2989,25 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       scaleGroup.add(post)
     }
 
-    // Name plaques floating cleanly on the museum water plane
-    const iowaPlaqueMat = new T.MeshBasicMaterial({
-      map: createPlaqueTexture(
-        '아이오와 (270.4m)',
-        '전폭 33.0m · 16인치 주포 9문',
-        '#7be3ff',
-        ownedTextures,
-      ),
-    })
-    const bisPlaqueMat = new T.MeshBasicMaterial({
-      map: createPlaqueTexture(
-        '비스마르크 (251.0m)',
-        '전폭 36.0m · 38cm 주포 8문',
-        '#ff9e7d',
-        ownedTextures,
-      ),
-    })
-    ownedMaterials.add(iowaPlaqueMat)
-    ownedMaterials.add(bisPlaqueMat)
+    // Name plaques floating cleanly on the museum water plane with zero overlap
+    const plaqueSpecs: [ShipClass, string, string, string, [number, number]][] = [
+      ['iowa', '아이오와 (270.4m)', 'A팀 전함 · 16인치 9문', '#7be3ff', [9.4, -7.4]],
+      ['tiger', 'HMS 타이거 (169.3m)', 'A팀 전후 경순양함 (1959)', '#6cf0c2', [tigerXOffset, -10.45]],
+      ['bismarck', '비스마르크 (251.0m)', 'B팀 전함 · 38cm 8문', '#ff9e7d', [4.8, 7.65]],
+      ['asashio', '아사시오 (118.0m)', 'B팀 구축함 · 35노트 고속', '#ffd166', [asashioXOffset, 10.2]],
+    ]
+    for (const [, title, sub, accent, [px, pz]] of plaqueSpecs) {
+      const pMat = new T.MeshBasicMaterial({
+        map: createPlaqueTexture(title, sub, accent, ownedTextures),
+      })
+      ownedMaterials.add(pMat)
+      const plaque = new T.Mesh(new T.PlaneGeometry(6.4, 1.65), pMat)
+      plaque.rotation.x = -Math.PI / 2
+      plaque.position.set(px, 0.06, pz)
+      scaleGroup.add(plaque)
+    }
 
-    const iowaPlaque = new T.Mesh(new T.PlaneGeometry(6.8, 1.85), iowaPlaqueMat)
-    iowaPlaque.rotation.x = -Math.PI / 2
-    iowaPlaque.position.set(0, 0.06, -7.8)
-    scaleGroup.add(iowaPlaque)
-
-    const bisPlaque = new T.Mesh(new T.PlaneGeometry(6.8, 1.85), bisPlaqueMat)
-    bisPlaque.rotation.x = -Math.PI / 2
-    bisPlaque.position.set(bisXOffset, 0.06, 7.9)
-    scaleGroup.add(bisPlaque)
-
-    // True-to-scale 1.65m human silhouettes in Scale Mode (high-contrast warm yellow jacket on open exposed foredeck)
-    // (a) On Iowa open foredeck right next to Turret 1's massive 16-inch barrels (well aft of the 40mm AA splinter shield)
+    // True-to-scale 1.65m human silhouettes on each ship's open foredeck & ruler walkway
     const iowaDeckHuman1 = buildHumanSilhouette(
       HUMAN_HEIGHT_U,
       0xffc41f,
@@ -2337,7 +3015,11 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       ownedMaterials,
       true,
     )
-    iowaDeckHuman1.position.set(9.6, deckSheer(9.6, 'iowa'), -4.2 + 1.18)
+    iowaDeckHuman1.position.set(
+      9.6,
+      HULL_PROFILES.iowa.deckSheer(9.6),
+      SCALE_SHIP_Z.iowa + 1.18,
+    )
     iowaDeckHuman1.rotation.y = -0.6
     scaleGroup.add(iowaDeckHuman1)
 
@@ -2348,11 +3030,14 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       ownedMaterials,
       false,
     )
-    iowaDeckHuman2.position.set(9.22, deckSheer(9.22, 'iowa'), -4.2 + 1.24)
+    iowaDeckHuman2.position.set(
+      9.22,
+      HULL_PROFILES.iowa.deckSheer(9.22),
+      SCALE_SHIP_Z.iowa + 1.24,
+    )
     iowaDeckHuman2.rotation.y = -0.95
     scaleGroup.add(iowaDeckHuman2)
 
-    // (b) On Bismarck open foredeck right next to Turret Anton's 38cm barrels
     const bisDeckHuman1 = buildHumanSilhouette(
       HUMAN_HEIGHT_U,
       0xffc41f,
@@ -2362,13 +3047,42 @@ export default function Museum({ ship, onClose }: MuseumProps) {
     )
     bisDeckHuman1.position.set(
       10.55 * bisS + bisXOffset,
-      deckSheer(10.55, 'bismarck') * bisS,
-      4.2 + 1.2 * bisS,
+      HULL_PROFILES.bismarck.deckSheer(10.55) * bisS,
+      SCALE_SHIP_Z.bismarck + 1.2 * bisS,
     )
     bisDeckHuman1.rotation.y = -0.6
     scaleGroup.add(bisDeckHuman1)
 
-    // (c) Visitor silhouette on the ruler walkway near the bows
+    const tigerDeckHuman = buildHumanSilhouette(
+      HUMAN_HEIGHT_U,
+      0xffc41f,
+      0xf59e0b,
+      ownedMaterials,
+      true,
+    )
+    tigerDeckHuman.position.set(
+      5.6 + tigerXOffset,
+      HULL_PROFILES.tiger.deckSheer(5.6),
+      SCALE_SHIP_Z.tiger + 0.72,
+    )
+    tigerDeckHuman.rotation.y = -0.6
+    scaleGroup.add(tigerDeckHuman)
+
+    const asashioDeckHuman = buildHumanSilhouette(
+      HUMAN_HEIGHT_U,
+      0xffc41f,
+      0xf59e0b,
+      ownedMaterials,
+      true,
+    )
+    asashioDeckHuman.position.set(
+      3.8 + asashioXOffset,
+      HULL_PROFILES.asashio.deckSheer(3.8),
+      SCALE_SHIP_Z.asashio + 0.44,
+    )
+    asashioDeckHuman.rotation.y = -0.6
+    scaleGroup.add(asashioDeckHuman)
+
     const rulerHuman = buildHumanSilhouette(
       HUMAN_HEIGHT_U,
       0xffc41f,
@@ -2381,14 +3095,17 @@ export default function Museum({ ship, onClose }: MuseumProps) {
 
     scene.add(scaleGroup)
 
-    // 2. Single-Ship Showcase Rigs (used for Underwater, Cutaway, and Deck Walk)
+    // 2. Single-Ship Showcase Rigs (all 4 ships for Underwater; Iowa & Bismarck for Cutaway/Walk)
     const soloRigs: Record<ShipClass, ShipRig> = {
       iowa: createFullShipRig('iowa', true),
+      tiger: createFullShipRig('tiger', false),
       bismarck: createFullShipRig('bismarck', true),
+      asashio: createFullShipRig('asashio', false),
     }
-    soloRigs.iowa.wrapper.visible = false
-    soloRigs.bismarck.wrapper.visible = false
-    scene.add(soloRigs.iowa.wrapper, soloRigs.bismarck.wrapper)
+    for (const kind of PLAYABLE_SHIPS) {
+      soloRigs[kind].wrapper.visible = false
+      scene.add(soloRigs[kind].wrapper)
+    }
 
     // Drydock structure + 1.65m engineer standing by the giant propellers
     const drydockRig = buildDrydock(ownedMaterials, ownedTextures)
@@ -2406,6 +3123,24 @@ export default function Museum({ ship, onClose }: MuseumProps) {
     drydock.visible = false
     scene.add(drydock)
 
+    // 3. Carrier Comparison Exhibit Rig (lazily constructed on enter, cleanly disposed on leave/unmount)
+    let carrierRig: CarrierComparisonRig | null = null
+
+    const ensureCarrierRig = (): CarrierComparisonRig => {
+      if (!carrierRig) {
+        carrierRig = buildCarrierComparisonRig()
+        scene.add(carrierRig.group)
+      }
+      return carrierRig
+    }
+
+    const teardownCarrierRig = () => {
+      if (!carrierRig) return
+      scene.remove(carrierRig.group)
+      disposeCarrierComparisonRig(carrierRig)
+      carrierRig = null
+    }
+
     // First-person free-look pointer drag handling in Deck Walk mode
     let walkDragging = false
     let lastPtrX = 0
@@ -2413,7 +3148,12 @@ export default function Museum({ ship, onClose }: MuseumProps) {
 
     const onPointerDown = (e: PointerEvent) => {
       rootRef.current?.focus({ preventScroll: true })
-      if (stateRef.current.mode !== 'walk') return
+      if (
+        stateRef.current.exhibit !== 'surface' ||
+        stateRef.current.mode !== 'walk'
+      ) {
+        return
+      }
       walkDragging = true
       lastPtrX = e.clientX
       lastPtrY = e.clientY
@@ -2428,7 +3168,13 @@ export default function Museum({ ship, onClose }: MuseumProps) {
     }
 
     const onPointerMove = (e: PointerEvent) => {
-      if (!walkDragging || stateRef.current.mode !== 'walk') return
+      if (
+        !walkDragging ||
+        stateRef.current.exhibit !== 'surface' ||
+        stateRef.current.mode !== 'walk'
+      ) {
+        return
+      }
       const dx = e.clientX - lastPtrX
       const dy = e.clientY - lastPtrY
       lastPtrX = e.clientX
@@ -2483,48 +3229,131 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       elapsed += dt
 
       const st = stateRef.current
+      const isCarrier = st.exhibit === 'carrier'
       const curRig = soloRigs[st.activeShip]
-      const otherShip: ShipClass =
-        st.activeShip === 'iowa' ? 'bismarck' : 'iowa'
+      const detailed = hasDetailedInterior(st.activeShip)
 
-      // Visibility orchestration per mode
-      scaleGroup.visible = st.mode === 'scale'
-      curRig.wrapper.visible = st.mode !== 'scale'
-      soloRigs[otherShip].wrapper.visible = false
-      drydock.visible =
-        st.mode === 'underwater' && st.underwaterEnv === 'drydock'
-      drydockRig.keelBlocks.scale.y = st.activeShip === 'bismarck' ? 1.24 : 1.0
-      drydockRig.keelBlocks.position.y =
-        st.activeShip === 'bismarck' ? 0.54 : 0.0
-      water.mesh.visible =
-        st.mode === 'scale' ||
-        st.mode === 'walk' ||
-        (st.mode === 'underwater' && st.underwaterEnv === 'water')
-      seabed.visible = st.mode === 'underwater' && st.underwaterEnv === 'water'
+      // Manage Carrier Comparison rig lifecycle cleanly on exhibit switch
+      if (isCarrier) {
+        const cRig = ensureCarrierRig()
+        cRig.group.visible = true
 
-      // Cutaway plane & interior schematic state
-      const showCutaway = st.mode === 'cutaway'
-      curRig.cutaway.group.visible = showCutaway
-      soloRigs[otherShip].cutaway.group.visible = false
-      const targetClip = showCutaway
-        ? T.MathUtils.lerp(2.45, 0.03, st.cutawayOpen / 100)
-        : 50
-      clipPlane.constant = showCutaway
-        ? T.MathUtils.lerp(clipPlane.constant, targetClip, Math.min(1, dt * 10))
-        : 50
+        // Toggle both carriers' flight decks & starboard hangar walls simultaneously
+        const showRoofSide = !st.carrierCutaway
+        cRig.wasp.roof.visible = showRoofSide
+        cRig.wasp.side.visible = showRoofSide
+        cRig.taiho.roof.visible = showRoofSide
+        cRig.taiho.side.visible = showRoofSide
 
-      // Deck walk guide dots
-      curRig.walkDots.visible = st.mode === 'walk'
-      soloRigs[otherShip].walkDots.visible = false
+        // Smooth synchronized elevator cycling (deckY = 2.3 <-> hangarY = 1.25)
+        const liftState = carrierLiftRef.current
+        const deckY = CARRIER_DECKS.wasp.deckY
+        const hangarY = CARRIER_DECKS.wasp.hangarY
+        if (st.carrierLiftRunning) {
+          liftState.cycleTime =
+            (liftState.cycleTime + dt) % CARRIER_LIFT_CYCLE_S
+          const ct = liftState.cycleTime
+          let nextStatus: CarrierLiftStatus
+          if (ct < 2.2) {
+            const k = smoothstep(0, 2.2, ct)
+            liftState.liftY = T.MathUtils.lerp(deckY, hangarY, k)
+            nextStatus = 'moving-down'
+          } else if (ct < 3.2) {
+            liftState.liftY = hangarY
+            nextStatus = 'hangar'
+          } else if (ct < 5.4) {
+            const k = smoothstep(3.2, 5.4, ct)
+            liftState.liftY = T.MathUtils.lerp(hangarY, deckY, k)
+            nextStatus = 'moving-up'
+          } else {
+            liftState.liftY = deckY
+            nextStatus = 'deck'
+          }
+          if (nextStatus !== liftState.status) {
+            liftState.status = nextStatus
+            setCarrierLiftStatus(nextStatus)
+          }
+        }
+        cRig.wasp.lift.position.y = liftState.liftY
+        cRig.taiho.lift.position.y = liftState.liftY
+
+        // Hide all surface-ship exhibition meshes cleanly
+        scaleGroup.visible = false
+        for (const kind of PLAYABLE_SHIPS) {
+          soloRigs[kind].wrapper.visible = false
+        }
+        drydock.visible = false
+        seabed.visible = false
+        water.mesh.visible = true
+        clipPlane.constant = 50
+      } else {
+        if (carrierRig) {
+          teardownCarrierRig()
+        }
+
+        // Visibility orchestration per surface-ship mode
+        scaleGroup.visible = st.mode === 'scale'
+        for (const kind of PLAYABLE_SHIPS) {
+          const isCur = kind === st.activeShip
+          soloRigs[kind].wrapper.visible = st.mode !== 'scale' && isCur
+          soloRigs[kind].cutaway.group.visible =
+            isCur && st.mode === 'cutaway' && detailed
+          soloRigs[kind].walkDots.visible =
+            isCur && st.mode === 'walk' && detailed
+        }
+        drydock.visible =
+          st.mode === 'underwater' && st.underwaterEnv === 'drydock'
+        const curProf = HULL_PROFILES[st.activeShip]
+        const curS = shipScale(st.activeShip)
+        const keelY = curProf.maxKeelDepth * curS
+        const blockScaleX = Math.max(0.45, (curProf.halfLength * curS) / 16)
+        const blockH = Math.max(0.72, 2.25 + keelY)
+        drydockRig.keelBlocks.scale.set(blockScaleX, blockH / 0.72, 1.0)
+        drydockRig.keelBlocks.position.y = -2.25 + blockH * 0.5 + 1.89 * (blockH / 0.72)
+        dockHuman.position.x = -curProf.halfLength * curS * 0.86
+        water.mesh.visible =
+          st.mode === 'scale' ||
+          st.mode === 'walk' ||
+          (st.mode === 'underwater' && st.underwaterEnv === 'water')
+        seabed.visible =
+          st.mode === 'underwater' && st.underwaterEnv === 'water'
+
+        // Cutaway plane & interior schematic state
+        const showCutaway = st.mode === 'cutaway' && detailed
+        const targetClip = showCutaway
+          ? T.MathUtils.lerp(2.45, 0.03, st.cutawayOpen / 100)
+          : 50
+        clipPlane.constant = showCutaway
+          ? T.MathUtils.lerp(
+              clipPlane.constant,
+              targetClip,
+              Math.min(1, dt * 10),
+            )
+          : 50
+      }
 
       // Mode-specific intentional cinematography lighting & sky palette
-      if (st.mode === 'scale') {
+      if (isCarrier) {
+        cTopTarget.set(0x0e2f4f)
+        cHorTarget.set(0x5a94bc)
+        cBotTarget.set(0x0a2236)
+        water.uniforms.uOpacity.value = 0.86
+        keyLight.intensity = 2.45
+        // Light from port-bow (-Z) so Wasp's deck-edge elevator & open shutters gleam clearly
+        keyLight.position.set(16, 28, -24)
+        fillLight.intensity = st.carrierCutaway ? 1.35 : 0.95
+        fillLight.position.set(-18, 18, 22)
+        underLight.intensity = 0.15
+        cutawayGlow.intensity = 0
+      } else if (st.mode === 'scale') {
         cTopTarget.set(0x0f3152)
         cHorTarget.set(0x5b95bc)
         cBotTarget.set(0x0b2438)
         water.uniforms.uOpacity.value = 0.84
         keyLight.intensity = 2.45
         keyLight.position.set(22, 28, 22)
+        fillLight.intensity = 0.85
+        fillLight.position.set(-24, 14, -18)
         underLight.intensity = 0.2
         cutawayGlow.intensity = 0
       } else if (st.mode === 'underwater') {
@@ -2534,6 +3363,8 @@ export default function Museum({ ship, onClose }: MuseumProps) {
           cBotTarget.set(0x16222c)
           keyLight.intensity = 2.25
           keyLight.position.set(16, 26, 22)
+          fillLight.intensity = 0.85
+          fillLight.position.set(-24, 14, -18)
           underLight.intensity = 3.2
           underLight.position.set(-4, -1.5, 9.5)
         } else {
@@ -2543,6 +3374,8 @@ export default function Museum({ ship, onClose }: MuseumProps) {
           water.uniforms.uOpacity.value = 0.42
           keyLight.intensity = 2.35
           keyLight.position.set(18, 30, 18)
+          fillLight.intensity = 0.85
+          fillLight.position.set(-24, 14, -18)
           underLight.intensity = 1.6
           underLight.position.set(-6, -1.6, 5.5)
         }
@@ -2553,6 +3386,8 @@ export default function Museum({ ship, onClose }: MuseumProps) {
         cBotTarget.set(0x05101b)
         keyLight.intensity = 2.1
         keyLight.position.set(10, 16, 28)
+        fillLight.intensity = 0.85
+        fillLight.position.set(-24, 14, -18)
         underLight.intensity = 0.5
         cutawayGlow.intensity = 1.85
       } else {
@@ -2563,6 +3398,8 @@ export default function Museum({ ship, onClose }: MuseumProps) {
         water.uniforms.uOpacity.value = 0.9
         keyLight.intensity = 2.55
         keyLight.position.set(26, 22, 18)
+        fillLight.intensity = 0.85
+        fillLight.position.set(-24, 14, -18)
         underLight.intensity = 0
         cutawayGlow.intensity = 0
       }
@@ -2574,25 +3411,29 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       water.uniforms.uTime.value = elapsed
 
       // Subtle living motion: bronze propellers, boiler firebox glow, cutaway shaft spin
-      const spinSpeed = st.mode === 'underwater' ? 1.6 : 0.45
-      for (const p of curRig.propellers) p.rotation.x += dt * spinSpeed
-      if (st.mode === 'scale') {
-        for (const p of scaleIowa.propellers) p.rotation.x += dt * 0.4
-        for (const p of scaleBis.propellers) p.rotation.x += dt * 0.4
-      }
-      if (showCutaway) {
-        for (const sh of curRig.cutaway.spinningShafts) {
-          sh.rotation.x += dt * 2.4
+      if (!isCarrier) {
+        const showCutaway = st.mode === 'cutaway' && detailed
+        const spinSpeed = st.mode === 'underwater' ? 1.6 : 0.45
+        for (const p of curRig.propellers) p.rotation.x += dt * spinSpeed
+        if (st.mode === 'scale') {
+          for (const kind of PLAYABLE_SHIPS) {
+            for (const p of scaleRigs[kind].propellers) p.rotation.x += dt * 0.4
+          }
         }
-        const pulse = 1.15 + 0.35 * Math.sin(elapsed * 4.5)
-        for (const gm of curRig.cutaway.glowMeshes) {
-          const mat = gm.material as T.MeshStandardMaterial
-          mat.emissiveIntensity = pulse
+        if (showCutaway) {
+          for (const sh of curRig.cutaway.spinningShafts) {
+            sh.rotation.x += dt * 2.4
+          }
+          const pulse = 1.15 + 0.35 * Math.sin(elapsed * 4.5)
+          for (const gm of curRig.cutaway.glowMeshes) {
+            const mat = gm.material as T.MeshStandardMaterial
+            mat.emissiveIntensity = pulse
+          }
         }
       }
 
       // Camera Update: First-Person Deck Walk vs Smooth Orbit
-      if (st.mode === 'walk') {
+      if (!isCarrier && st.mode === 'walk' && detailed) {
         orbit.enabled = false
         const w = walkRef.current
         const keys = keysRef.current
@@ -2689,9 +3530,11 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       } else {
         orbit.enabled = true
         orbit.maxPolarAngle =
-          st.mode === 'underwater' ? Math.PI * 0.92 : Math.PI * 0.56
-        orbit.minDistance = st.mode === 'scale' ? 1.0 : 3.2
-        orbit.maxDistance = st.mode === 'scale' ? 76 : 52
+          !isCarrier && st.mode === 'underwater'
+            ? Math.PI * 0.92
+            : Math.PI * 0.56
+        orbit.minDistance = isCarrier || st.mode === 'scale' ? 1.0 : 3.2
+        orbit.maxDistance = isCarrier || st.mode === 'scale' ? 76 : 52
 
         const goal = camGoalRef.current
         if (goal) {
@@ -2753,8 +3596,13 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       orbit.removeEventListener('start', onOrbitStart)
       orbit.dispose()
 
+      teardownCarrierRig()
       disposeObjectGeometries(scene)
-      for (const mat of ownedMaterials) mat.dispose()
+      for (const mat of ownedMaterials) {
+        if (!isSharedCarrierMaterial(mat)) {
+          mat.dispose()
+        }
+      }
       for (const tex of ownedTextures) tex.dispose()
       env.renderTarget.dispose()
       scene.environment = null
@@ -2803,9 +3651,30 @@ export default function Museum({ ship, onClose }: MuseumProps) {
   const beamDiffM = (SHIP_SPECS.bismarck.beamM - SHIP_SPECS.iowa.beamM).toFixed(
     1,
   )
+  const carrierLengthDiffM = (
+    CARRIER_SPECS.wasp.lengthM - CARRIER_SPECS.taiho.lengthM
+  ).toFixed(1)
+
+  const liftStatusLabel =
+    carrierLiftStatus === 'moving-down'
+      ? '격납고로 하강 중'
+      : carrierLiftStatus === 'hangar'
+        ? '격납고 층 도착'
+        : carrierLiftStatus === 'moving-up'
+          ? '비행갑판으로 상승 중'
+          : '비행갑판 대기'
 
   const handlePinClick = (pin: PinItem) => {
-    if (pin.kind === 'cutaway') {
+    if (pin.kind === 'carrier') {
+      setCardCollapsed(false)
+      if (pin.id === 'wasp-lift' || pin.id === 'taiho-lift') {
+        handleCarrierFocus('elevators')
+      } else if (pin.id === 'human-plane') {
+        handleCarrierFocus('human-plane')
+      } else if (pin.id === 'hangars') {
+        handleCarrierFocus('hangars')
+      }
+    } else if (pin.kind === 'cutaway') {
       const id = pin.id as CutawayZoneId
       setCutawayZone(id)
       setCardCollapsed(false)
@@ -2845,9 +3714,9 @@ export default function Museum({ ship, onClose }: MuseumProps) {
     <div
       ref={rootRef}
       tabIndex={-1}
-      className={`fleet-museum ${mode === 'walk' ? 'is-walk-mode' : ''}`}
+      className={`fleet-museum ${exhibit === 'surface' && mode === 'walk' ? 'is-walk-mode' : ''} ${exhibit === 'carrier' ? 'is-carrier-exhibit' : ''}`}
       role="dialog"
-      aria-label="전함 3D 박물관"
+      aria-label="해군 3D 박물관"
     >
       <canvas
         ref={canvasRef}
@@ -2860,10 +3729,23 @@ export default function Museum({ ship, onClose }: MuseumProps) {
           if (pin.kind === 'scale' && scaleFocus === pin.id) {
             return null
           }
+          if (
+            pin.kind === 'carrier' &&
+            ((pin.id === 'human-plane' &&
+              (carrierFocus === 'human-plane' || carrierCutaway)) ||
+              (pin.id === 'hangars' && carrierFocus === 'hangars'))
+          ) {
+            return null
+          }
           const isActive =
             (pin.kind === 'cutaway' && cutawayZone === pin.id) ||
             (pin.kind === 'underwater' && underwaterFocus === pin.id) ||
-            (pin.kind === 'scale' && scaleFocus === pin.id)
+            (pin.kind === 'scale' && scaleFocus === pin.id) ||
+            (pin.kind === 'carrier' &&
+              ((carrierFocus === 'elevators' &&
+                (pin.id === 'wasp-lift' || pin.id === 'taiho-lift')) ||
+                (carrierFocus === 'human-plane' && pin.id === 'human-plane') ||
+                (carrierFocus === 'hangars' && pin.id === 'hangars')))
           return (
             <button
               key={`${pin.kind}-${pin.id}`}
@@ -2888,64 +3770,136 @@ export default function Museum({ ship, onClose }: MuseumProps) {
 
       {/* Top Bar */}
       <div className="fleet-museum__topbar">
-        <div className="fleet-museum__brand">
-          <div className="fleet-museum__crest">
-            <Anchor size={20} />
+        <div className="fleet-museum__brand-group">
+          <div className="fleet-museum__brand">
+            <div className="fleet-museum__crest">
+              <Anchor size={20} />
+            </div>
+            <div className="fleet-museum__brand-text">
+              <span className="fleet-museum__title">전함 3D 박물관</span>
+              <span className="fleet-museum__subtitle">
+                {exhibit === 'carrier'
+                  ? `와스프 (${CARRIER_SPECS.wasp.code}) ${CARRIER_SPECS.wasp.lengthM}m vs 다이호 ${CARRIER_SPECS.taiho.lengthM}m`
+                  : `${spec.name} (${spec.code}) · ${spec.lengthM}m`}
+              </span>
+            </div>
           </div>
-          <div className="fleet-museum__brand-text">
-            <span className="fleet-museum__title">전함 3D 박물관</span>
-            <span className="fleet-museum__subtitle">
-              {spec.name} ({spec.code}) · {spec.lengthM}m
-            </span>
-          </div>
-        </div>
 
-        <div
-          className="fleet-museum__modes"
-          role="tablist"
-          aria-label="전시 모드"
-        >
-          {(
-            [
-              ['scale', '크기 비교', <IconRuler key="r" />],
-              ['underwater', '물 아래 선체', <IconWaves key="u" />],
-              ['cutaway', '내부 단면도', <IconCutaway key="c" />],
-              ['walk', '갑판 산책', <IconWalk key="w" />],
-            ] as const
-          ).map(([id, label, icon]) => (
+          <div
+            className="fleet-museum__exhibit-toggle"
+            role="tablist"
+            aria-label="전시실 선택"
+          >
             <button
-              key={id}
               type="button"
               role="tab"
-              aria-selected={mode === id}
-              className={`fleet-museum__mode-btn ${mode === id ? 'is-active' : ''}`}
-              onClick={() => handleModeChange(id)}
+              aria-selected={exhibit === 'surface'}
+              className={`fleet-museum__exhibit-btn ${exhibit === 'surface' ? 'is-active' : ''}`}
+              onClick={() => handleExhibitChange('surface')}
             >
-              {icon}
-              <span>{label}</span>
+              <Ship size={15} />
+              <span>수상함 전시실</span>
             </button>
-          ))}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={exhibit === 'carrier'}
+              className={`fleet-museum__exhibit-btn ${exhibit === 'carrier' ? 'is-active' : ''}`}
+              onClick={() => handleExhibitChange('carrier')}
+            >
+              <Plane size={15} />
+              <span>항모 비교 (와스프 vs 다이호)</span>
+            </button>
+          </div>
         </div>
 
-        <div className="fleet-museum__actions">
-          <div className="fleet-museum__ship-toggle" aria-label="함선 선택">
+        {exhibit === 'surface' ? (
+          <div
+            className="fleet-museum__modes"
+            role="tablist"
+            aria-label="전시 모드"
+          >
             {(
               [
-                ['iowa', '아이오와'],
-                ['bismarck', '비스마르크'],
+                ['scale', '크기 비교', <IconRuler key="r" />],
+                ['underwater', '물 아래 선체', <IconWaves key="u" />],
+                ['cutaway', '내부 단면도', <IconCutaway key="c" />],
+                ['walk', '갑판 산책', <IconWalk key="w" />],
+              ] as const
+            ).map(([id, label, icon]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={mode === id}
+                className={`fleet-museum__mode-btn ${mode === id ? 'is-active' : ''}`}
+                onClick={() => handleModeChange(id)}
+              >
+                {icon}
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div
+            className="fleet-museum__modes fleet-museum__modes--carrier"
+            role="toolbar"
+            aria-label="항모 비교 관찰 도구"
+          >
+            {(
+              [
+                ['overview', '전체 비교'],
+                ['elevators', '승강기 근접'],
+                ['human-plane', '사람·함재기'],
+                ['hangars', '격납고 비교'],
               ] as const
             ).map(([id, label]) => (
               <button
                 key={id}
                 type="button"
-                className={`fleet-museum__ship-btn ${activeShip === id ? 'is-active' : ''}`}
-                onClick={() => handleShipChange(id)}
+                className={`fleet-museum__mode-btn ${carrierFocus === id ? 'is-active' : ''}`}
+                onClick={() => handleCarrierFocus(id)}
               >
-                <Ship size={15} />
                 <span>{label}</span>
               </button>
             ))}
+            <span className="fleet-museum__mode-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className={`fleet-museum__carrier-ctrl ${carrierCutaway ? 'is-active' : ''}`}
+              onClick={() => setCarrierCutaway((v) => !v)}
+              aria-pressed={carrierCutaway}
+            >
+              <Layers size={15} />
+              <span>단면 보기</span>
+            </button>
+            <button
+              type="button"
+              className={`fleet-museum__carrier-ctrl ${carrierLiftRunning ? 'is-active' : ''}`}
+              onClick={() => setCarrierLiftRunning((v) => !v)}
+              aria-pressed={carrierLiftRunning}
+            >
+              {carrierLiftRunning ? <Pause size={15} /> : <Play size={15} />}
+              <span>{carrierLiftRunning ? '승강기 정지' : '승강기 작동'}</span>
+            </button>
           </div>
+        )}
+
+        <div className="fleet-museum__actions">
+          {exhibit === 'surface' && (
+            <div className="fleet-museum__ship-toggle" aria-label="함선 선택">
+              {PLAYABLE_SHIPS.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`fleet-museum__ship-btn ${activeShip === id ? 'is-active' : ''}`}
+                  onClick={() => handleShipChange(id)}
+                >
+                  <span>{id === 'tiger' ? '타이거' : MUSEUM_SHIP_LABELS[id]}</span>
+                </button>
+              ))}
+            </div>
+          )}
 
           <button
             type="button"
@@ -2970,7 +3924,7 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       </div>
 
       {/* Explicit Illustrative Educational Notice in Cutaway Mode */}
-      {mode === 'cutaway' && (
+      {exhibit === 'surface' && mode === 'cutaway' && (
         <div className="fleet-museum__disclaimer" role="note">
           <span className="fleet-museum__disclaimer-tag">
             교육용 모식도 (예시)
@@ -2983,36 +3937,69 @@ export default function Museum({ ship, onClose }: MuseumProps) {
 
       {/* Bottom-left Interactive Info Card */}
       <aside
-        className={`fleet-museum__card ${cardCollapsed ? 'is-collapsed' : ''}`}
+        className={`fleet-museum__card ${exhibit === 'carrier' ? 'fleet-museum__card--carrier' : ''} ${cardCollapsed ? 'is-collapsed' : ''}`}
       >
         <div className="fleet-museum__card-head">
           <div className="fleet-museum__card-title-wrap">
             <span className="fleet-museum__badge">
-              {mode === 'scale' && '실제 비율 크기 비교'}
-              {mode === 'underwater' &&
-                `${spec.name} · ${underwaterEnv === 'drydock' ? '건선거 관찰' : '투명 수면 관찰'}`}
-              {mode === 'cutaway' && `${spec.name} · 교육용 단면 모식도`}
-              {mode === 'walk' && `${spec.name} · 눈높이 약 1.65m 산책`}
+              {exhibit === 'carrier' ? (
+                <>
+                  실제 비율 항모 비교 · {liftStatusLabel}
+                  {carrierCutaway ? ' · 격납고 개방' : ''}
+                </>
+              ) : (
+                <>
+                  {mode === 'scale' && '실제 비율 크기 비교'}
+                  {mode === 'underwater' &&
+                    `${spec.name} · ${underwaterEnv === 'drydock' ? '건선거 관찰' : '투명 수면 관찰'}`}
+                  {mode === 'cutaway' && `${spec.name} · 교육용 단면 모식도`}
+                  {mode === 'walk' && `${spec.name} · 눈높이 약 1.65m 산책`}
+                </>
+              )}
             </span>
             <h2>
-              {mode === 'scale' &&
-                (scaleFocus === 'human-gun'
-                  ? `1.65m 사람과 ${spec.name} 주포 크기 비교`
-                  : scaleFocus === 'bow-diff'
-                    ? `아이오와가 ${lengthDiffM}m 더 길어요!`
-                    : scaleFocus === 'beam'
-                      ? `비스마르크가 ${beamDiffM}m 더 넓어요!`
-                      : '아이오와 vs 비스마르크 실제 길이 비교')}
-              {mode === 'underwater' &&
-                (underwaterFocus === 'props'
-                  ? activeShip === 'iowa'
-                    ? '4개의 거대한 청동 프로펠러와 쌍타'
-                    : '3개의 청동 프로펠러와 경사 쌍타'
-                  : underwaterFocus === 'bow'
-                    ? '파도를 가르는 붉은 하부 선체와 구상선수'
-                    : '물 아래 숨겨진 거대한 붉은 선체')}
-              {mode === 'cutaway' && activeCutawayMeta.title}
-              {mode === 'walk' && activeWalkMeta.title}
+              {exhibit === 'carrier' ? (
+                carrierFocus === 'elevators' ? (
+                  '갑판에 구멍이 없네? — 선측 vs 중앙 승강기'
+                ) : carrierFocus === 'human-plane' ? (
+                  '1.65m 사람과 함재기로 느끼는 항모의 크기'
+                ) : carrierFocus === 'hangars' ? (
+                  '개방형 격납고(와스프) vs 밀폐형 장갑 격납고(다이호)'
+                ) : (
+                  '와스프 (CV-18) vs 다이호 실물 비율 비교'
+                )
+              ) : (
+                <>
+                  {mode === 'scale' &&
+                    (scaleFocus === 'human-gun'
+                      ? `1.65m 사람과 ${MUSEUM_SHIP_LABELS[activeShip]} 주포 크기 비교`
+                      : scaleFocus === 'bow-diff'
+                        ? `아이오와가 ${lengthDiffM}m 더 길어요!`
+                        : scaleFocus === 'beam'
+                          ? `비스마르크가 ${beamDiffM}m 더 넓어요!`
+                          : '4척 수상함 실제 비율 크기 비교')}
+                  {mode === 'underwater' &&
+                    (underwaterFocus === 'props'
+                      ? activeShip === 'iowa'
+                        ? '4개의 거대한 청동 프로펠러와 쌍타'
+                        : activeShip === 'bismarck'
+                          ? '3개의 청동 프로펠러와 경사 쌍타'
+                          : activeShip === 'tiger'
+                            ? '순양함 4축 청동 프로펠러와 중앙타'
+                            : '고속 구축함 2축 프로펠러와 중앙타'
+                      : underwaterFocus === 'bow'
+                        ? '파도를 가르는 붉은 하부 선체와 선수'
+                        : '물 아래 숨겨진 붉은 방오 선체')}
+                  {mode === 'cutaway' &&
+                    (hasDetailedInterior(activeShip)
+                      ? activeCutawayMeta.title
+                      : `${MUSEUM_SHIP_LABELS[activeShip]} 내부 단면 준비 중`)}
+                  {mode === 'walk' &&
+                    (hasDetailedInterior(activeShip)
+                      ? activeWalkMeta.title
+                      : `${MUSEUM_SHIP_LABELS[activeShip]} 갑판 산책 준비 중`)}
+                </>
+              )}
             </h2>
           </div>
 
@@ -3028,43 +4015,179 @@ export default function Museum({ ship, onClose }: MuseumProps) {
 
         {!cardCollapsed && (
           <>
+            {exhibit === 'carrier' ? (
+              <>
+                <div className="fleet-museum__carrier-points">
+                  <div className="fleet-museum__carrier-point">
+                    <strong>
+                      갑판에 구멍이 없네? — 선측 승강기(와스프) vs 중앙
+                      승강기(다이호)
+                    </strong>
+                    <p>
+                      와스프는 배 왼쪽 옆면에 매달린 데크-에지 승강기로
+                      비행기를 올려 활주로가 매끈하게 이어져요. 다이호는
+                      비행갑판 한가운데 승강기로 비행기를 올리고 내린답니다!
+                    </p>
+                  </div>
+                  <div className="fleet-museum__carrier-point">
+                    <strong>
+                      나무 갑판 · 개방 격납고(와스프) vs 강철 장갑 갑판 · 밀폐
+                      격납고(다이호)
+                    </strong>
+                    <p>
+                      와스프는 셔터가 열리는 통풍 좋은 개방형 격납고와 목재
+                      비행갑판을, 다이호는 폭탄을 막아 내는 75mm 강철 비행갑판과
+                      완전히 닫힌 밀폐형 격납고를 선택했어요.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="fleet-museum__toggle-row">
+                  <button
+                    type="button"
+                    className={`fleet-museum__toggle-btn ${carrierCutaway ? 'is-active' : ''}`}
+                    onClick={() => setCarrierCutaway((v) => !v)}
+                  >
+                    <Layers size={15} />
+                    <span>
+                      {carrierCutaway
+                        ? '단면 닫기 (갑판 복원)'
+                        : '단면 보기 (격납고 개방)'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`fleet-museum__toggle-btn ${carrierLiftRunning ? 'is-active' : ''}`}
+                    onClick={() => setCarrierLiftRunning((v) => !v)}
+                  >
+                    {carrierLiftRunning ? (
+                      <Pause size={15} />
+                    ) : (
+                      <Play size={15} />
+                    )}
+                    <span>
+                      {carrierLiftRunning ? '승강기 정지' : '승강기 작동'}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="fleet-museum__section-label">
+                  추천 관찰 시점 (와스프가 {carrierLengthDiffM}m 더 길어요)
+                </div>
+                <div className="fleet-museum__chips">
+                  {(
+                    [
+                      ['overview', '전체 비교'],
+                      ['elevators', '승강기 근접'],
+                      ['human-plane', '사람·함재기'],
+                      ['hangars', '격납고 비교'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`fleet-museum__chip ${carrierFocus === id ? 'is-active' : ''}`}
+                      onClick={() => handleCarrierFocus(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="fleet-museum__carrier-grid">
+                  {(['wasp', 'taiho'] as const).map((cid) => {
+                    const cSpec = CARRIER_SPECS[cid]
+                    return (
+                      <div
+                        key={cid}
+                        className={`fleet-museum__carrier-card is-${cid}`}
+                      >
+                        <div className="fleet-museum__carrier-card-head">
+                          <span className="fleet-museum__carrier-name">
+                            {cSpec.name} ({cSpec.code})
+                          </span>
+                          <span className="fleet-museum__carrier-era">
+                            {cSpec.era}
+                          </span>
+                        </div>
+                        <div className="fleet-museum__carrier-dims">
+                          길이 <strong>{cSpec.lengthM}m</strong> · 선폭{' '}
+                          <strong>{cSpec.beamM}m</strong>
+                        </div>
+                        <div className="fleet-museum__carrier-meta">
+                          <span>{cSpec.flightDeckM}</span>
+                          <span>{cSpec.deckType}</span>
+                          <span>{cSpec.elevatorType}</span>
+                        </div>
+                        <p className="fleet-museum__carrier-note">
+                          {cSpec.compareNote}
+                        </p>
+                      </div>
+                    )
+                  })}
+                </div>
+
+                <div className="fleet-museum__history-box">
+                  <strong>역사적 사실과 전시 단순화 안내</strong>
+                  <p>{CARRIER_SPECS.wasp.historicalNote}</p>
+                  <p>{CARRIER_SPECS.taiho.historicalNote}</p>
+                </div>
+
+                <div className="fleet-museum__sources">
+                  <span className="fleet-museum__sources-label">참고 출처</span>
+                  <div className="fleet-museum__sources-list">
+                    {[
+                      ...CARRIER_SPECS.wasp.sources,
+                      ...CARRIER_SPECS.taiho.sources,
+                    ].map((src) => (
+                      <a
+                        key={src.url}
+                        href={src.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="fleet-museum__source-link"
+                      >
+                        {src.label} ↗
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
             {mode === 'scale' && (
               <>
                 <p className="fleet-museum__desc">
                   {scaleFocus === 'human-gun'
-                    ? '갑판 위에 서 있는 키 1.65m 사람과 주포탑을 가까이에서 비교해 보세요! 거대한 강철 포탑과 하늘로 뻗은 포신이 얼마나 압도적인지 한눈에 느낄 수 있어요.'
+                    ? '갑판 위에 서 있는 키 1.65m 사람과 주포탑을 가까이에서 비교해 보세요! 전함·순양함·구축함의 체급 차이를 한눈에 느낄 수 있어요.'
                     : scaleFocus === 'bow-diff'
-                      ? `두 전함의 배꼬리(함미)를 0m에 맞춰 나란히 세웠어요. 아이오와(270.4m)가 비스마르크(251.0m)보다 버스 약 1.6대 길이(${lengthDiffM}m)만큼 앞으로 더 뻗어 있어요.`
+                      ? `네 척의 배꼬리(함미)를 0m에 맞춰 나란히 세웠어요. 아이오와(270.4m)가 비스마르크(251.0m)보다 ${lengthDiffM}m 더 길고, 구축함 아사시오(118.0m)의 2.3배나 돼요!`
                       : scaleFocus === 'beam'
-                        ? `정면에서 보면 비스마르크의 선체 폭(36.0m)이 아이오와(33.0m)보다 ${beamDiffM}m 더 넓어요. 아이오와는 파나마 운하를 통과하기 위해 날씬하게 설계됐답니다.`
-                        : '실제 제원 비율 그대로 두 전함을 나란히 세우고 0~270m 눈금자와 1.65m 사람 모형을 배치했어요. 버튼을 눌러 주포와 사람 크기를 가까이서 비교해 보세요!'}
+                        ? `정면에서 보면 비스마르크의 선체 폭(36.0m)이 아이오와(33.0m)보다 ${beamDiffM}m 더 넓고, 순양함 타이거(19.5m)·구축함 아사시오(10.35m)는 훨씬 날렵해요.`
+                        : '전함 아이오와·비스마르크, 전후 경순양함 HMS 타이거(1959), 고속 구축함 아사시오까지 4척을 실제 제원 비율 그대로 0~270m 눈금자와 나란히 세웠어요!'}
                 </p>
 
                 <div className="fleet-museum__stats">
-                  <div className="fleet-museum__stat">
-                    <span className="fleet-museum__stat-label">
-                      아이오와 (BB-61)
-                    </span>
-                    <span className="fleet-museum__stat-val">
-                      길이 {SHIP_SPECS.iowa.lengthM}m · 폭{' '}
-                      {SHIP_SPECS.iowa.beamM}m
-                    </span>
-                    <span className="fleet-museum__stat-sub">
-                      축구장 약 2.6개 길이
-                    </span>
-                  </div>
-                  <div className="fleet-museum__stat">
-                    <span className="fleet-museum__stat-label">
-                      비스마르크 (1941)
-                    </span>
-                    <span className="fleet-museum__stat-val">
-                      길이 {SHIP_SPECS.bismarck.lengthM}m · 폭{' '}
-                      {SHIP_SPECS.bismarck.beamM}m
-                    </span>
-                    <span className="fleet-museum__stat-sub">
-                      더 넓고 묵직한 선체
-                    </span>
-                  </div>
+                  {PLAYABLE_SHIPS.map((id) => {
+                    const s = SHIP_SPECS[id]
+                    return (
+                      <div key={id} className="fleet-museum__stat">
+                        <span className="fleet-museum__stat-label">
+                          {MUSEUM_SHIP_LABELS[id]} ({s.code})
+                        </span>
+                        <span className="fleet-museum__stat-val">
+                          길이 {s.lengthM}m · 폭 {s.beamM}m
+                        </span>
+                        <span className="fleet-museum__stat-sub">
+                          {id === 'tiger'
+                            ? '전후 취역(1959) 경순양함'
+                            : id === 'asashio'
+                              ? '35노트 고속 구축함'
+                              : `${s.role} · ${s.speedKn}kn`}
+                        </span>
+                      </div>
+                    )
+                  })}
                 </div>
 
                 <div className="fleet-museum__section-label">
@@ -3107,10 +4230,14 @@ export default function Museum({ ship, onClose }: MuseumProps) {
                   {underwaterFocus === 'props'
                     ? activeShip === 'iowa'
                       ? '아이오와 뒤쪽에는 4개의 청동 프로펠러(바깥쪽 4날, 안쪽 5날)와 나란히 선 2개의 큰 방향타가 있어 고속에서도 민첩하게 선회해요.'
-                      : '비스마르크는 중앙과 양옆에 3개의 3날 청동 프로펠러가 있고, 살짝 기울어진 2개의 방향타로 5만 톤 선체를 조종해요.'
+                      : activeShip === 'bismarck'
+                        ? '비스마르크는 중앙과 양옆에 3개의 3날 청동 프로펠러가 있고, 살짝 기울어진 2개의 방향타로 5만 톤 선체를 조종해요.'
+                        : activeShip === 'tiger'
+                          ? 'HMS 타이거는 영국 경순양함 특유의 4축 청동 프로펠러와 중앙의 큰 방향타로 31.5노트 속도를 냈어요.'
+                          : '아사시오는 날렵한 구축함 선체 아래 2개의 고속 청동 프로펠러와 중앙 방향타를 갖춰 35노트로 빠르게 달렸어요.'
                     : underwaterFocus === 'bow'
-                      ? '물 아래 앞쪽 선체가 매끈하게 좁아지며 둥근 구상선수를 이뤄요. 이 모양은 배가 달릴 때 생기는 파도 저항을 줄여 연료를 아껴 줘요.'
-                      : '바다 위에서는 보이지 않지만 물 아래 약 10~11m 깊이까지 붉은 방오 도료를 칠한 거대한 하부 선체가 잠겨 있어요. 바닥의 1.65m 사람과 비교해 보세요!'}
+                      ? '물 아래 앞쪽 선체가 매끈하게 좁아지며 파도 저항을 줄여 줘요. 전함·순양함·구축함의 하부 선체 깊이 차이를 비교해 보세요!'
+                      : '바다 위에서는 보이지 않지만 물 아래 깊이까지 붉은 방오 도료를 칠한 하부 선체가 잠겨 있어요. 바닥의 1.65m 사람과 비교해 보세요!'}
                 </p>
 
                 <div className="fleet-museum__fact">
@@ -3168,104 +4295,171 @@ export default function Museum({ ship, onClose }: MuseumProps) {
               </>
             )}
 
-            {mode === 'cutaway' && (
-              <>
-                <p className="fleet-museum__desc">{activeCutawayMeta.desc}</p>
-                <div className="fleet-museum__fact">
-                  <span>
-                    <strong>알고 있나요?</strong>
-                    {activeCutawayMeta.fact}
-                  </span>
-                </div>
+            {mode === 'cutaway' &&
+              (hasDetailedInterior(activeShip) ? (
+                <>
+                  <p className="fleet-museum__desc">{activeCutawayMeta.desc}</p>
+                  <div className="fleet-museum__fact">
+                    <span>
+                      <strong>알고 있나요?</strong>
+                      {activeCutawayMeta.fact}
+                    </span>
+                  </div>
 
-                <div className="fleet-museum__slider-row">
-                  <span>단면 열기</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={cutawayOpen}
-                    aria-label="선체 단면 열기 비율"
-                    onChange={(e) => setCutawayOpen(Number(e.target.value))}
-                  />
-                  <span className="fleet-museum__slider-val">
-                    {cutawayOpen}%
-                  </span>
-                </div>
+                  <div className="fleet-museum__slider-row">
+                    <span>단면 열기</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={cutawayOpen}
+                      aria-label="선체 단면 열기 비율"
+                      onChange={(e) => setCutawayOpen(Number(e.target.value))}
+                    />
+                    <span className="fleet-museum__slider-val">
+                      {cutawayOpen}%
+                    </span>
+                  </div>
 
-                <div className="fleet-museum__section-label">
-                  내부 구역 살펴보기 (예시 모식도)
-                </div>
-                <div className="fleet-museum__chips">
-                  {cutawayZones.map((z) => (
+                  <div className="fleet-museum__section-label">
+                    내부 구역 살펴보기 (예시 모식도)
+                  </div>
+                  <div className="fleet-museum__chips">
+                    {cutawayZones.map((z) => (
+                      <button
+                        key={z.id}
+                        type="button"
+                        className={`fleet-museum__chip ${cutawayZone === z.id ? 'is-active' : ''}`}
+                        onClick={() => {
+                          setCutawayZone(z.id)
+                          setCutawayOpen(100)
+                          camGoalRef.current = computeOrbitGoal(
+                            'cutaway',
+                            activeShip,
+                            scaleFocus,
+                            underwaterFocus,
+                            z.id,
+                          )
+                        }}
+                      >
+                        {z.label}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="fleet-museum__desc">
+                    {MUSEUM_SHIP_LABELS[activeShip]}의 내부 단면도와 갑판 산책은
+                    후속 업데이트에서 추가될 예정이에요. 크기 비교와 물 아래
+                    선체를 먼저 살펴보거나, 아이오와·비스마르크로 전환해
+                    체험해 보세요!
+                  </p>
+                  <div className="fleet-museum__chips">
                     <button
-                      key={z.id}
                       type="button"
-                      className={`fleet-museum__chip ${cutawayZone === z.id ? 'is-active' : ''}`}
-                      onClick={() => {
-                        setCutawayZone(z.id)
-                        setCutawayOpen(100)
-                        camGoalRef.current = computeOrbitGoal(
-                          'cutaway',
-                          activeShip,
-                          scaleFocus,
-                          underwaterFocus,
-                          z.id,
-                        )
+                      className="fleet-museum__chip is-active"
+                      onClick={() => handleModeChange('scale')}
+                    >
+                      4척 크기 비교 보기
+                    </button>
+                    <button
+                      type="button"
+                      className="fleet-museum__chip"
+                      onClick={() => handleModeChange('underwater')}
+                    >
+                      물 아래 선체 보기
+                    </button>
+                    <button
+                      type="button"
+                      className="fleet-museum__chip"
+                      onClick={() => handleShipChange('iowa')}
+                    >
+                      아이오와 단면 보기
+                    </button>
+                  </div>
+                </>
+              ))}
+
+            {mode === 'walk' &&
+              (hasDetailedInterior(activeShip) ? (
+                <>
+                  <p className="fleet-museum__desc">{activeWalkMeta.desc}</p>
+                  <div className="fleet-museum__fact">
+                    <span>
+                      <strong>산책 팁</strong>
+                      {activeWalkMeta.fact}
+                    </span>
+                  </div>
+
+                  <div className="fleet-museum__slider-row">
+                    <span>함수</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(walkProgress * 100)}
+                      aria-label="갑판 산책 위치"
+                      onChange={(e) => {
+                        const nextT = Number(e.target.value) / 100
+                        setAutoWalk(false)
+                        setWalkProgress(nextT)
+                        walkRef.current.t = nextT
+                        walkRef.current.targetT = null
                       }}
-                    >
-                      {z.label}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
+                    />
+                    <span>함미</span>
+                  </div>
 
-            {mode === 'walk' && (
-              <>
-                <p className="fleet-museum__desc">{activeWalkMeta.desc}</p>
-                <div className="fleet-museum__fact">
-                  <span>
-                    <strong>산책 팁</strong>
-                    {activeWalkMeta.fact}
-                  </span>
-                </div>
-
-                <div className="fleet-museum__slider-row">
-                  <span>함수</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round(walkProgress * 100)}
-                    aria-label="갑판 산책 위치"
-                    onChange={(e) => {
-                      const nextT = Number(e.target.value) / 100
-                      setAutoWalk(false)
-                      setWalkProgress(nextT)
-                      walkRef.current.t = nextT
-                      walkRef.current.targetT = null
-                    }}
-                  />
-                  <span>함미</span>
-                </div>
-
-                <div className="fleet-museum__section-label">
-                  주요 지점으로 바로 이동
-                </div>
-                <div className="fleet-museum__chips">
-                  {walkStops.map((st) => (
+                  <div className="fleet-museum__section-label">
+                    주요 지점으로 바로 이동
+                  </div>
+                  <div className="fleet-museum__chips">
+                    {walkStops.map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        className={`fleet-museum__chip ${walkStop === st.id ? 'is-active' : ''}`}
+                        onClick={() => jumpToWalkStop(st.id)}
+                      >
+                        <Compass size={14} />
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="fleet-museum__desc">
+                    {MUSEUM_SHIP_LABELS[activeShip]}의 갑판 산책은 후속
+                    업데이트에서 추가될 예정이에요. 크기 비교와 물 아래 선체를
+                    먼저 살펴보거나, 아이오와·비스마르크로 전환해 걸어 보세요!
+                  </p>
+                  <div className="fleet-museum__chips">
                     <button
-                      key={st.id}
                       type="button"
-                      className={`fleet-museum__chip ${walkStop === st.id ? 'is-active' : ''}`}
-                      onClick={() => jumpToWalkStop(st.id)}
+                      className="fleet-museum__chip is-active"
+                      onClick={() => handleModeChange('scale')}
                     >
-                      <Compass size={14} />
-                      {st.label}
+                      4척 크기 비교 보기
                     </button>
-                  ))}
-                </div>
+                    <button
+                      type="button"
+                      className="fleet-museum__chip"
+                      onClick={() => handleModeChange('underwater')}
+                    >
+                      물 아래 선체 보기
+                    </button>
+                    <button
+                      type="button"
+                      className="fleet-museum__chip"
+                      onClick={() => handleShipChange('iowa')}
+                    >
+                      아이오와 갑판 산책
+                    </button>
+                  </div>
+                </>
+              ))}
               </>
             )}
           </>
@@ -3273,7 +4467,9 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       </aside>
 
       {/* Touch-Friendly Walk & Look Controls in Deck Walk Mode */}
-      {mode === 'walk' && (
+      {exhibit === 'surface' &&
+        mode === 'walk' &&
+        hasDetailedInterior(activeShip) && (
         <div className="fleet-museum__walkpad" aria-label="갑판 이동 조종기">
           <span className="fleet-museum__walkpad-title">이동 · 시선 조종</span>
           <div className="fleet-museum__dpad">
@@ -3341,7 +4537,7 @@ export default function Museum({ ship, onClose }: MuseumProps) {
       {/* Subtle Bottom-Center Interaction Hint (hidden while info card is expanded to prevent overlap) */}
       {cardCollapsed && (
         <div className="fleet-museum__hint">
-          {mode === 'walk'
+          {exhibit === 'surface' && mode === 'walk'
             ? '화면 드래그로 360° 둘러보기 · 방향키(↑↓←→) 또는 우측 패드로 걷기'
             : '화면 드래그로 회전 · 휠/핀치로 확대·축소 · 라벨 클릭으로 자세히 보기'}
         </div>

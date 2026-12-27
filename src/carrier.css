@@ -113,14 +113,14 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
 .carrier-ops .carrier-brand-group {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
@@ -151,7 +151,7 @@
 
 .carrier-ops .carrier-title-text h1 {
   margin: 0;
-  font-size: 20px;
+  font-size: 19px;
   line-height: 1.15;
   font-weight: 900;
   letter-spacing: -0.4px;
@@ -163,7 +163,56 @@
   font-size: 12px;
   font-weight: 700;
   color: var(--c-gold);
-  letter-spacing: 0.6px;
+  letter-spacing: 0.4px;
+}
+
+/* Carrier Switcher Pill (Wasp CV-18 A팀 <-> Taiho B팀) */
+.carrier-ops .carrier-ship-switch {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 15px;
+  background: var(--c-panel-strong);
+  border: 1px solid var(--c-line);
+  box-shadow: 0 6px 20px rgba(0, 14, 30, 0.34);
+  backdrop-filter: blur(8px);
+}
+
+.carrier-ops .carrier-ship-switch button {
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  font-size: 13px;
+  font-weight: 800;
+  color: rgba(226, 243, 255, 0.78);
+  white-space: nowrap;
+}
+
+.carrier-ops .carrier-ship-switch button:hover:enabled {
+  background: rgba(34, 88, 126, 0.55);
+  color: #ffffff;
+}
+
+.carrier-ops .carrier-ship-switch button.is-active.is-team-a {
+  background: linear-gradient(135deg, rgba(24, 96, 152, 0.96), rgba(16, 68, 114, 0.96));
+  border-color: var(--c-sky);
+  color: #eef9ff;
+}
+
+.carrier-ops .carrier-ship-switch button.is-active.is-team-b {
+  background: linear-gradient(135deg, rgba(112, 68, 22, 0.94), rgba(78, 46, 16, 0.94));
+  border-color: var(--c-gold);
+  color: #fff6dc;
+}
+
+.carrier-ops .carrier-ship-switch .sw-short {
+  display: none;
 }
 
 .carrier-ops .carrier-weather-btn {
@@ -232,15 +281,16 @@
   background: rgba(132, 36, 36, 0.95);
 }
 
-/* Middle Side Column (Camera Controls & Telemetry) */
+/* Middle Side Columns (Camera Controls, Telemetry & Helm) */
 .carrier-ops .carrier-middle {
   flex: 1;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 0;
+  padding: 10px 0;
   position: relative;
+  min-height: 0;
 }
 
 .carrier-ops .carrier-cam-stack {
@@ -269,11 +319,18 @@
   line-height: 1.35;
 }
 
-/* Right Mission Telemetry Panel */
+/* Right Stack: Mission Telemetry + Compact Carrier Helm */
+.carrier-ops .carrier-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 262px;
+}
+
 .carrier-ops .carrier-telemetry {
   pointer-events: auto;
-  width: 248px;
-  padding: 12px 14px;
+  width: 100%;
+  padding: 11px 13px;
   border-radius: 16px;
   background: var(--c-panel);
   border: 1px solid var(--c-line);
@@ -281,7 +338,7 @@
   backdrop-filter: blur(8px);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .carrier-ops .carrier-phase-head {
@@ -299,7 +356,7 @@
 }
 
 .carrier-ops .carrier-phase-name {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 900;
   color: #ffffff;
 }
@@ -307,7 +364,7 @@
 .carrier-ops .carrier-plane-list {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
 }
 
 .carrier-ops .carrier-plane-row {
@@ -315,19 +372,24 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 10px;
+  padding: 6px 9px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.08);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 800;
 }
 
 .carrier-ops .carrier-plane-row .p-name {
   color: var(--c-sky);
+  flex-shrink: 0;
 }
 
 .carrier-ops .carrier-plane-row .p-state {
   color: #ffffff;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .carrier-ops .carrier-meter {
@@ -339,7 +401,7 @@
 .carrier-ops .carrier-meter-head {
   display: flex;
   justify-content: space-between;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 800;
   color: #d6eef9;
 }
@@ -354,7 +416,7 @@
 }
 
 .carrier-ops .carrier-bar-track {
-  height: 9px;
+  height: 8px;
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.16);
   overflow: hidden;
@@ -377,6 +439,150 @@
 
 .carrier-ops .carrier-bar-fill.lift {
   background: linear-gradient(90deg, #f5b942, #ffe58a);
+}
+
+/* Compact Carrier Helm Panel */
+.carrier-ops .carrier-helm-panel {
+  pointer-events: auto;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-line);
+  box-shadow: 0 6px 20px rgba(0, 14, 30, 0.34);
+  backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.carrier-ops .carrier-helm-readout {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.carrier-ops .helm-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.carrier-ops .helm-stat .helm-k {
+  color: #9ecce3;
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.carrier-ops .helm-stat strong {
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.carrier-ops .helm-wind-dial {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 8px;
+  background: rgba(26, 76, 108, 0.55);
+  border: 1px solid rgba(154, 218, 252, 0.32);
+  color: var(--c-sky);
+}
+
+.carrier-ops .helm-wind-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--c-gold);
+  transition: transform 0.14s linear;
+}
+
+.carrier-ops .helm-headwind-badge {
+  width: 100%;
+  text-align: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(22, 108, 84, 0.88);
+  border: 1px solid var(--c-mint);
+  color: #e6fff6;
+  font-size: 11.5px;
+  font-weight: 900;
+  letter-spacing: 0.2px;
+}
+
+.carrier-ops .carrier-helm-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.carrier-ops .helm-rudder-group {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.carrier-ops .carrier-helm-panel button {
+  min-height: 34px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  font-size: 12px;
+  gap: 3px;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.carrier-ops .helm-wind-btn {
+  flex-shrink: 0;
+  padding: 4px 8px !important;
+  border-color: rgba(126, 212, 255, 0.45);
+  color: #d8f2ff;
+}
+
+.carrier-ops .helm-wind-btn.is-aligned {
+  border-color: var(--c-mint);
+  background: rgba(20, 92, 76, 0.9);
+  color: #e6fff6;
+}
+
+.carrier-ops .carrier-helm-throttle {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.carrier-ops .carrier-helm-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.carrier-ops .helm-tip {
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(196, 228, 244, 0.78);
+  text-align: center;
+}
+
+.carrier-ops .helm-goal-cancel {
+  width: 100%;
+  min-height: 28px !important;
+  padding: 3px 8px !important;
+  border-radius: 8px !important;
+  font-size: 11.5px !important;
+  background: rgba(18, 92, 74, 0.88) !important;
+  border-color: var(--c-mint) !important;
+  color: #e4fff6 !important;
 }
 
 /* Floating Center Banners (Results, Cues, Paused) */
@@ -702,7 +908,13 @@
 /* Tablet & Compact Responsive Breakpoints */
 @media (max-width: 960px) {
   .carrier-ops .carrier-title-text h1 {
-    font-size: 17px;
+    font-size: 16px;
+  }
+
+  .carrier-ops .carrier-ship-switch button {
+    font-size: 12px;
+    padding: 5px 9px;
+    min-height: 36px;
   }
 
   .carrier-ops .carrier-cam-stack {
@@ -714,9 +926,12 @@
     padding: 9px 11px;
   }
 
+  .carrier-ops .carrier-right-col {
+    width: 234px;
+  }
+
   .carrier-ops .carrier-telemetry {
-    width: 214px;
-    padding: 10px 12px;
+    padding: 9px 11px;
   }
 
   .carrier-ops .carrier-launch-dock {
@@ -759,25 +974,30 @@
   }
 
   .carrier-ops .carrier-title-card {
-    padding: 6px 10px;
-    border-radius: 12px;
-    min-width: 0;
+    display: none;
+  }
+
+  .carrier-ops .carrier-ship-switch {
     flex: 1;
+    min-width: 0;
+    padding: 3px;
+    border-radius: 11px;
   }
 
-  .carrier-ops .carrier-crest {
+  .carrier-ops .carrier-ship-switch button {
+    flex: 1;
+    min-height: 32px;
+    padding: 4px 7px;
+    border-radius: 8px;
+    font-size: 12px;
+  }
+
+  .carrier-ops .carrier-ship-switch .sw-full {
     display: none;
   }
 
-  .carrier-ops .carrier-title-text h1 {
-    font-size: 14px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .carrier-ops .carrier-title-text span {
-    display: none;
+  .carrier-ops .carrier-ship-switch .sw-short {
+    display: inline;
   }
 
   .carrier-ops .carrier-weather-btn {
@@ -838,8 +1058,10 @@
   }
 
   .carrier-ops .carrier-middle {
-    align-items: flex-end;
-    justify-content: center;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-end;
+    gap: 6px;
     padding: 6px 0;
   }
 
@@ -847,6 +1069,33 @@
   .carrier-ops .carrier-cutaway-badge,
   .carrier-ops .carrier-hint-chip {
     display: none;
+  }
+
+  .carrier-ops .carrier-right-col {
+    width: 100%;
+  }
+
+  .carrier-ops .carrier-helm-panel {
+    padding: 7px 9px;
+    border-radius: 13px;
+    gap: 5px;
+  }
+
+  .carrier-ops .carrier-helm-panel button {
+    min-height: 30px;
+    padding: 3px 5px;
+    font-size: 11.5px;
+    border-radius: 8px;
+  }
+
+  .carrier-ops .helm-tip {
+    display: none;
+  }
+
+  .carrier-ops .helm-headwind-badge {
+    width: auto;
+    padding: 2px 7px;
+    font-size: 10.5px;
   }
 
   .carrier-ops .carrier-cam-stack {
@@ -862,8 +1111,8 @@
     min-width: 0;
     width: auto;
     padding: 6px 5px;
-    min-height: 38px;
-    border-radius: 11px;
+    min-height: 34px;
+    border-radius: 10px;
     font-size: 12px;
     justify-content: center;
     white-space: nowrap;
@@ -891,7 +1140,7 @@
   }
 
   .carrier-ops .carrier-kind-btn {
-    min-height: 48px;
+    min-height: 46px;
     padding: 8px 10px;
     border-radius: 12px;
     align-items: center;
@@ -908,9 +1157,9 @@
   }
 
   .carrier-ops .carrier-sortie-btn {
-    min-height: 50px;
+    min-height: 48px;
     padding: 10px 18px;
-    font-size: 19px;
+    font-size: 18px;
     border-radius: 13px;
   }
 
@@ -940,7 +1189,7 @@
 
   .carrier-ops .carrier-drop-btn {
     font-size: 19px;
-    min-height: 52px;
+    min-height: 50px;
     border-radius: 13px;
   }
 
@@ -987,22 +1236,34 @@
   }
 
   .carrier-ops .carrier-title-card {
-    padding: 5px 10px;
+    display: none;
+  }
+
+  .carrier-ops .carrier-ship-switch {
+    padding: 2px;
     border-radius: 10px;
   }
 
-  .carrier-ops .carrier-crest,
-  .carrier-ops .carrier-title-text span,
+  .carrier-ops .carrier-ship-switch button {
+    min-height: 30px;
+    padding: 3px 8px;
+    border-radius: 8px;
+    font-size: 11.5px;
+  }
+
+  .carrier-ops .carrier-ship-switch .sw-full {
+    display: none;
+  }
+
+  .carrier-ops .carrier-ship-switch .sw-short {
+    display: inline;
+  }
+
   .carrier-ops .carrier-weather-btn .w-cue,
   .carrier-ops .carrier-score-pill .score-sorties,
   .carrier-ops .carrier-score-pill .sep,
   .carrier-ops .carrier-pause-label {
     display: none;
-  }
-
-  .carrier-ops .carrier-title-text h1 {
-    font-size: 13px;
-    white-space: nowrap;
   }
 
   .carrier-ops .carrier-top-right {
@@ -1033,15 +1294,34 @@
   }
 
   .carrier-ops .carrier-middle {
+    flex-direction: row;
     padding: 4px 0;
     align-items: center;
-    justify-content: flex-start;
+    justify-content: space-between;
   }
 
   .carrier-ops .carrier-telemetry,
   .carrier-ops .carrier-cutaway-badge,
-  .carrier-ops .carrier-hint-chip {
+  .carrier-ops .carrier-hint-chip,
+  .carrier-ops .helm-tip {
     display: none;
+  }
+
+  .carrier-ops .carrier-right-col {
+    width: 214px;
+  }
+
+  .carrier-ops .carrier-helm-panel {
+    padding: 6px 8px;
+    gap: 4px;
+    border-radius: 12px;
+  }
+
+  .carrier-ops .carrier-helm-panel button {
+    min-height: 26px;
+    padding: 2px 4px;
+    font-size: 11px;
+    border-radius: 7px;
   }
 
   .carrier-ops .carrier-cam-stack {
