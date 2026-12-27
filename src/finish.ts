@@ -77,47 +77,55 @@ function hullPaint() {
       gradient.addColorStop(offset, c)
     ctx.fillStyle = gradient
     ctx.fillRect(0, 0, 4096, 256)
+    ctx.save()
+    ctx.globalAlpha = 0.72
     plates(ctx, r, 42, 165)
+    ctx.restore()
     for (let x = 0; x < 4096; x += 1 + r() * 5) {
       runoff(
         ctx,
         x,
         0,
-        50 + r() * 210,
+        35 + r() * 154,
         1 + r() * 4,
-        r() < 0.5 ? '#231e241b' : '#fffff11b',
+        r() < 0.5 ? '#2334450e' : '#f6fcff12',
       )
       runoff(
         ctx,
         x,
-        162 + r() * 50,
-        40,
-        r() * 9,
-        r() < 0.5 ? '#47392162' : '#bdd7bf48',
+        178 + r() * 38,
+        26,
+        r() * 7,
+        r() < 0.5 ? '#223d4845' : '#b1cfcd34',
       )
     }
-    for (let i = 0; i < 51; i++) {
-      const x = r() * 4096,
-        y = r() < 0.65 ? 5 : 42 * Math.ceil(3 * r())
-      runoff(ctx, x, y, 32 + r() * 68, 5 + r() * 9, '#4b2d2239')
-      for (let k = 0; k < 9; k++) {
-        runoff(
-          ctx,
-          x + (r() - 0.5) * 17,
-          y,
-          9 + r() * r() * 112,
-          0.55 + 2.4 * r(),
-          r() < 0.5 ? '#a14c209b' : '#622d1b60',
-        )
-      }
+    // Keep most of the paint intact. Staining starts only at seams and drains.
+    function oxide(x: number, y: number, length: number) {
+      runoff(ctx, x, y, length, 6, '#70402950')
+      runoff(ctx, x - 1, y, length * 0.86, 2.5, '#9f5527aa')
+      runoff(ctx, x + 3, y, length * 0.47, 1.4, '#bc743a87')
+      runoff(ctx, x, y, 6, 7, '#76401c98')
     }
+    oxide(782, 84, 24)
+    oxide(1996, 42, 32)
+    oxide(3225, 84, 19)
+    const drains: number[] = []
     for (let x = 288; x < 3640; x += 86 + Math.round(r() * 45)) {
       ctx.fillStyle = '#242d34'
       ctx.fillRect(x - 6, 30, 13, 6)
       ctx.fillStyle = '#c0c6c6'
       ctx.fillRect(x - 6, 28, 13, 2)
-      runoff(ctx, x, 36, 25 + r() * 75, 2 + r() * 3, '#52281764')
-      runoff(ctx, x + 3, 36, 10 + 60 * r(), 1.3, '#c7763683')
+      runoff(ctx, x, 36, 14 + r() * 26, 3, '#34475340')
+      drains.push(x)
+    }
+    for (const [index, length] of [
+      [1, 38],
+      [9, 53],
+      [12, 23],
+      [21, 38],
+      [29, 46],
+    ]) {
+      if (index < drains.length) oxide(drains[index], 36, length)
     }
     // Painted bow numerals face out on each side.
     for (const [x, size] of [
@@ -130,8 +138,8 @@ function hullPaint() {
       ctx.fillStyle = '#e1e0d7'
       ctx.fillText('61', x, 100)
     }
-    for (let j = 0; j < 3300; j++) {
-      ctx.fillStyle = r() < 0.5 ? '#3e302278' : '#d5d6cd6b'
+    for (let j = 0; j < 930; j++) {
+      ctx.fillStyle = r() < 0.5 ? '#343f495a' : '#d5d6cd56'
       ctx.fillRect(r() * 4096, r() * 202, r() * 4, 1)
     }
   })
