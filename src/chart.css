@@ -1,0 +1,986 @@
+/* Scoped paper nautical chart overlay — strictly isolated under .navchart */
+
+.navchart {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  pointer-events: auto;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(
+    circle at 50% 48%,
+    #f3ebd5 0%,
+    #e5d8bc 68%,
+    #d2c19d 100%
+  );
+  color: #163044;
+  font-family:
+    'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', system-ui,
+    sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  --nc-paper: #f6efe0;
+  --nc-paper-alt: #ece2ca;
+  --nc-ink: #163044;
+  --nc-ink-soft: #3a5d73;
+  --nc-border: rgba(27, 63, 86, 0.28);
+  --nc-border-strong: rgba(27, 63, 86, 0.5);
+  --nc-brass: #b98324;
+  --nc-magenta: #8d3b5c;
+  --nc-ally: #145994;
+  --nc-enemy: #b83227;
+  --nc-harbor: #1b7859;
+  --nc-shadow:
+    0 8px 24px rgba(17, 42, 58, 0.15), 0 1px 0 rgba(255, 252, 244, 0.8) inset;
+}
+
+.navchart *,
+.navchart *::before,
+.navchart *::after {
+  box-sizing: border-box;
+}
+
+/* Override any global element styles from style.css inside .navchart */
+.navchart button {
+  background: var(--nc-paper);
+  border: 1px solid var(--nc-border-strong);
+  box-shadow: 0 1px 3px rgba(18, 43, 59, 0.12);
+  border-radius: 9px;
+  color: var(--nc-ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 6px 11px;
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  line-height: 1.15;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    transform 0.1s ease,
+    color 0.15s ease;
+}
+
+.navchart button:hover:enabled {
+  background: #fdf9ef;
+  border-color: var(--nc-ink);
+}
+
+.navchart button:active:enabled {
+  transform: translateY(1px);
+}
+
+.navchart button:focus-visible {
+  outline: 2px solid var(--nc-magenta);
+  outline-offset: 2px;
+}
+
+.navchart button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.navchart button svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+/* Top parchment bar */
+.navchart-topbar {
+  position: relative;
+  z-index: 5;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: max(8px, env(safe-area-inset-top))
+    max(14px, env(safe-area-inset-right)) 8px
+    max(14px, env(safe-area-inset-left));
+  background: rgba(244, 236, 217, 0.96);
+  border-bottom: 1px solid var(--nc-border-strong);
+  box-shadow: 0 2px 10px rgba(17, 42, 58, 0.08);
+}
+
+.navchart-topbar-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.navchart-seal {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1.5px solid var(--nc-brass);
+  background: linear-gradient(145deg, #fbf6e8, #e8d8b5);
+  color: var(--nc-ink);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.navchart-titleblock {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.navchart-title {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--nc-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.navchart-sub {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--nc-ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.navchart-telemetry {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: rgba(255, 252, 245, 0.72);
+  border: 1px solid var(--nc-border);
+  border-radius: 10px;
+  padding: 5px 12px;
+}
+
+.navchart-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.navchart-stat-k {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--nc-ink-soft);
+  letter-spacing: 0.02em;
+}
+
+.navchart-stat-v {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--nc-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.navchart-hpwrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.navchart-hpbar {
+  width: 56px;
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(22, 48, 68, 0.14);
+  overflow: hidden;
+  border: 1px solid rgba(22, 48, 68, 0.18);
+}
+
+.navchart-hpfill {
+  height: 100%;
+  background: linear-gradient(90deg, #1b6eb2, #2b9ad6);
+  transition: width 0.2s ease;
+}
+
+.navchart-hpfill--low {
+  background: linear-gradient(90deg, #c63b2f, #e8694a);
+}
+
+.navchart-close-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.navchart .navchart-btn--info {
+  white-space: nowrap;
+  padding: 7px 11px;
+  min-height: 38px;
+}
+
+.navchart .navchart-btn--close {
+  background: #1a3a52;
+  border-color: #102638;
+  color: #f7f1e3;
+  padding: 7px 14px;
+  min-height: 38px;
+  white-space: nowrap;
+}
+
+.navchart .navchart-btn--close:hover:enabled {
+  background: #234c6b;
+  border-color: #102638;
+  color: #ffffff;
+}
+
+/* Middle workspace: chart stage + desktop side panels */
+.navchart-workspace {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Main interactive chart viewport */
+.navchart-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  touch-action: none;
+  overflow: hidden;
+}
+
+.navchart-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+
+.navchart-svg.is-playable {
+  cursor: crosshair;
+}
+
+.navchart-svg.is-panning {
+  cursor: grabbing;
+}
+
+/* SVG animations */
+@keyframes navchart-pulse {
+  0% {
+    opacity: 0.92;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 0.45;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes navchart-ripple {
+  0% {
+    opacity: 0.9;
+    stroke-width: 2.2;
+    transform: scale(0.25);
+  }
+  100% {
+    opacity: 0;
+    stroke-width: 0.5;
+    transform: scale(1.65);
+  }
+}
+
+@keyframes navchart-course {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+@keyframes navchart-wake {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 18;
+  }
+}
+
+@keyframes navchart-windflow {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.navchart-anim-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: navchart-pulse 0.95s ease-in-out infinite alternate;
+}
+
+.navchart-anim-ripple {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: navchart-ripple 0.95s ease-out forwards;
+}
+
+.navchart-anim-course {
+  animation: navchart-course 1.4s linear infinite;
+}
+
+.navchart-anim-wake {
+  animation: navchart-wake 0.85s linear infinite;
+}
+
+.navchart-anim-wind {
+  animation: navchart-windflow 2.1s linear infinite;
+}
+
+.navchart-anim-wind--fast {
+  animation: navchart-windflow 1.15s linear infinite;
+}
+
+.navchart-target-hit {
+  cursor: pointer;
+}
+
+.navchart-target-hit:focus-visible {
+  outline: none;
+}
+
+.navchart-target-hit:focus-visible .navchart-focus-ring {
+  stroke: #8d3b5c;
+  stroke-width: 2.2;
+}
+
+/* Floating side panels on wide desktop (sit in open parchment margins) */
+.navchart-leftcol {
+  position: absolute;
+  top: 12px;
+  left: max(14px, env(safe-area-inset-left));
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 244px;
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  pointer-events: none;
+}
+
+.navchart-card {
+  flex-shrink: 0;
+  pointer-events: auto;
+  background: rgba(246, 239, 224, 0.94);
+  border: 1px solid var(--nc-border-strong);
+  border-radius: 12px;
+  padding: 10px 12px;
+  box-shadow: var(--nc-shadow);
+  backdrop-filter: blur(6px);
+}
+
+.navchart-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  margin-bottom: 7px;
+  border-bottom: 1px dashed var(--nc-border);
+}
+
+.navchart-card-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.navchart .navchart-info-close {
+  display: none;
+}
+
+.navchart-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--nc-ink);
+}
+
+.navchart-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: rgba(22, 48, 68, 0.09);
+  color: var(--nc-ink);
+  white-space: nowrap;
+}
+
+.navchart-badge--ok {
+  background: rgba(27, 120, 89, 0.16);
+  color: #125840;
+}
+
+.navchart-badge--warn {
+  background: rgba(184, 50, 39, 0.15);
+  color: #932219;
+}
+
+.navchart-badge--gold {
+  background: rgba(185, 131, 36, 0.2);
+  color: #744e0b;
+}
+
+/* Weather instrument inside left card */
+.navchart-weather-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.navchart-wind-dial {
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--nc-border-strong);
+  background: radial-gradient(circle, #fbf7ec 0%, #e4f0f2 100%);
+  display: grid;
+  place-items: center;
+  position: relative;
+}
+
+.navchart-wind-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.navchart-wind-meta-main {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--nc-ink);
+}
+
+.navchart-wind-meta-sub {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--nc-ink-soft);
+}
+
+.navchart-weather-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.navchart-weather-cell {
+  background: rgba(255, 252, 245, 0.75);
+  border: 1px solid var(--nc-border);
+  border-radius: 8px;
+  padding: 5px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.navchart-weather-cell span {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--nc-ink-soft);
+}
+
+.navchart-weather-cell b {
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--nc-ink);
+}
+
+.navchart-weather-cell b.is-alert {
+  color: var(--nc-enemy);
+}
+
+.navchart-tactical-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.navchart-tactical-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--nc-ink);
+}
+
+.navchart-tactical-row span {
+  color: var(--nc-ink-soft);
+  font-weight: 600;
+}
+
+.navchart-tactical-row b {
+  font-variant-numeric: tabular-nums;
+}
+
+.navchart-tactical-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.navchart-tactical-note {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--nc-border);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--nc-ink-soft);
+  word-break: keep-all;
+}
+
+/* Right floating legend card */
+.navchart-legend {
+  position: absolute;
+  top: 12px;
+  right: max(14px, env(safe-area-inset-right));
+  z-index: 5;
+  width: 224px;
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+}
+
+.navchart-legend-close {
+  min-height: 28px !important;
+  width: 28px;
+  padding: 0 !important;
+  border-radius: 7px !important;
+}
+
+.navchart-legend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.navchart-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--nc-ink);
+}
+
+.navchart-legend-swatch {
+  width: 26px;
+  height: 16px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.navchart-legend-note {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--nc-border);
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--nc-ink-soft);
+  word-break: keep-all;
+}
+
+/* Bottom control dock */
+.navchart-dock {
+  position: relative;
+  z-index: 5;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px max(14px, env(safe-area-inset-right))
+    max(8px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  background: rgba(244, 236, 217, 0.96);
+  border-top: 1px solid var(--nc-border-strong);
+  box-shadow: 0 -2px 10px rgba(17, 42, 58, 0.08);
+}
+
+.navchart-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.navchart .navchart-btn--active {
+  background: #1b4b6b;
+  border-color: #13354c;
+  color: #f8f3e6;
+}
+
+.navchart .navchart-btn--active:hover:enabled {
+  background: #245c82;
+  border-color: #13354c;
+  color: #ffffff;
+}
+
+.navchart .navchart-btn--fire {
+  background: linear-gradient(180deg, #f5d37f 0%, #dfae46 100%);
+  border-color: #9e6e18;
+  color: #1b2833;
+  font-weight: 800;
+  padding: 7px 14px;
+}
+
+.navchart .navchart-btn--fire:hover:enabled {
+  background: linear-gradient(180deg, #fae09a 0%, #e7ba56 100%);
+  border-color: #7c540e;
+}
+
+.navchart .navchart-btn--icon {
+  min-width: 38px;
+  padding: 6px 8px;
+}
+
+.navchart-zoom-val {
+  min-width: 44px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--nc-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.navchart-cursor-readout {
+  background: rgba(255, 252, 245, 0.78);
+  border: 1px solid var(--nc-border);
+  border-radius: 99px;
+  padding: 5px 12px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--nc-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.navchart-toast {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  pointer-events: none;
+  background: rgba(22, 48, 68, 0.92);
+  color: #f9f3e4;
+  border: 1px solid rgba(243, 213, 141, 0.65);
+  border-radius: 99px;
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 6px 18px rgba(10, 26, 38, 0.28);
+  white-space: nowrap;
+}
+
+/* Tight desktop (1040-1200px): slightly slimmer side panels for ample chart margin */
+@media (max-width: 1200px) and (min-width: 1040px) {
+  .navchart-telemetry {
+    gap: 10px;
+    padding: 5px 10px;
+  }
+
+  .navchart-leftcol {
+    width: 218px;
+  }
+
+  .navchart-legend {
+    width: 204px;
+  }
+}
+
+/* Compact viewports (<1040px width or <680px height): collapsible overlay drawers, zero chart blocking */
+@media (max-width: 1039px), (max-height: 679px) {
+  .navchart-leftcol {
+    position: absolute;
+    top: 8px;
+    left: max(10px, env(safe-area-inset-left));
+    z-index: 6;
+    width: min(286px, calc(100% - 20px));
+    max-height: calc(100% - 16px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: auto;
+  }
+
+  .navchart .navchart-info-close {
+    display: inline-flex;
+  }
+
+  .navchart-legend {
+    top: 8px;
+    bottom: auto;
+    right: max(10px, env(safe-area-inset-right));
+    z-index: 6;
+    width: min(260px, calc(100% - 20px));
+    max-height: calc(100% - 16px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .navchart-cursor-readout {
+    display: none;
+  }
+
+  .navchart-dock {
+    padding: 6px max(10px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    justify-content: space-between;
+  }
+}
+
+@media (max-width: 1039px) {
+  .navchart-topbar {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: max(6px, env(safe-area-inset-top))
+      max(10px, env(safe-area-inset-right)) 6px
+      max(10px, env(safe-area-inset-left));
+  }
+
+  .navchart-telemetry {
+    order: 3;
+    width: 100%;
+    justify-content: space-between;
+    padding: 5px 10px;
+  }
+}
+
+@media (max-height: 679px) {
+  .navchart-topbar {
+    padding: max(4px, env(safe-area-inset-top))
+      max(10px, env(safe-area-inset-right)) 4px
+      max(10px, env(safe-area-inset-left));
+    gap: 6px;
+  }
+
+  .navchart-sub {
+    display: none;
+  }
+
+  .navchart-seal {
+    width: 26px;
+    height: 26px;
+  }
+
+  .navchart-title {
+    font-size: 13px;
+  }
+
+  .navchart-card {
+    padding: 8px 10px;
+  }
+
+  .navchart-card-head {
+    padding-bottom: 4px;
+    margin-bottom: 5px;
+  }
+
+  .navchart-weather-top {
+    margin-bottom: 5px;
+  }
+
+  .navchart-wind-dial {
+    width: 34px;
+    height: 34px;
+  }
+
+  .navchart-dock {
+    padding: 4px max(10px, env(safe-area-inset-right))
+      max(4px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  }
+
+  .navchart button {
+    min-height: 34px;
+    padding: 4px 9px;
+    font-size: 12px;
+  }
+
+  .navchart .navchart-btn--info,
+  .navchart .navchart-btn--close {
+    min-height: 34px;
+    padding: 4px 10px;
+  }
+}
+
+@media (max-height: 679px) and (min-width: 720px) {
+  .navchart-topbar {
+    flex-wrap: nowrap;
+  }
+
+  .navchart-telemetry {
+    order: 0;
+    width: auto;
+    gap: 10px;
+    padding: 3px 9px;
+    flex-shrink: 0;
+  }
+
+  .navchart-hpbar {
+    width: 40px;
+  }
+}
+
+@media (max-width: 640px) {
+  .navchart-topbar {
+    gap: 5px;
+    padding: max(6px, env(safe-area-inset-top))
+      max(8px, env(safe-area-inset-right)) 6px
+      max(8px, env(safe-area-inset-left));
+  }
+
+  .navchart-topbar-group {
+    gap: 6px;
+  }
+
+  .navchart-sub {
+    display: none;
+  }
+
+  .navchart-seal {
+    width: 26px;
+    height: 26px;
+  }
+
+  .navchart-title {
+    font-size: 13px;
+  }
+
+  .navchart-close-wrap {
+    gap: 4px;
+  }
+
+  .navchart .navchart-close-wrap button {
+    min-height: 34px;
+    padding: 5px 8px;
+    font-size: 12px;
+    gap: 4px;
+  }
+
+  .navchart .navchart-close-wrap button svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .navchart-telemetry {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px 10px;
+    padding: 4px 8px;
+  }
+
+  .navchart-stat {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .navchart-stat-k {
+    font-size: 10px;
+    flex-shrink: 0;
+  }
+
+  .navchart-stat-v {
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .navchart-hpwrap {
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .navchart-hpbar {
+    width: 34px;
+    flex-shrink: 0;
+  }
+
+  .navchart-dock {
+    justify-content: space-between;
+    gap: 4px;
+    padding: 6px max(8px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+
+  .navchart-group {
+    gap: 4px;
+  }
+
+  .navchart button {
+    font-size: 12px;
+    padding: 5px 8px;
+    min-height: 36px;
+  }
+
+  .navchart .navchart-btn--fire {
+    padding: 5px 10px;
+  }
+
+  .navchart .navchart-btn--icon {
+    min-width: 34px;
+    padding: 5px 6px;
+  }
+
+  .navchart-zoom-val {
+    min-width: 34px;
+    font-size: 11px;
+  }
+
+  .navchart .navchart-btn-txt {
+    display: none;
+  }
+}
+
+@media (max-width: 380px) {
+  .navchart-seal {
+    display: none;
+  }
+
+  .navchart .navchart-close-wrap button {
+    padding: 4px 7px;
+    font-size: 11.5px;
+  }
+
+  .navchart-hpbar {
+    display: none;
+  }
+}

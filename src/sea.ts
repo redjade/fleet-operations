@@ -1,8 +1,8 @@
 import * as T from 'three'
 import { archipelago, oceanSpan } from './islands'
-import { FULL_SPEED, type Boat, type Mode } from './sim'
+import { FULL_SPEED, type Boat, type Mode, type Weather } from './sim'
 
-export type Weather = 'clear' | 'fog' | 'storm'
+export type { Weather }
 
 const TRAIL_0 = 24
 const TRAIL_1 = 16
@@ -151,6 +151,8 @@ export function sea(
     waveScale: { value: 1 },
     cloudCover: { value: 0 },
     storm: { value: 0 },
+    typhoon: { value: 0 },
+    flash: { value: 0 },
     fogAmt: { value: 0 },
     gridSnap: { value: gridSnap },
     ship0: { value: new T.Vector4() },
@@ -174,18 +176,21 @@ export function sea(
       fragmentShader:
         noise +
         `
-  varying vec3 pos;uniform float t,dusk,cloudCover,storm,fogAmt;
+  varying vec3 pos;uniform float t,dusk,cloudCover,storm,typhoon,flash,fogAmt;
   void main(){
    vec3 d=normalize(pos);
    vec3 c=mix(vec3(.91,.96,.985),vec3(.13,.51,.81),pow(max(d.y,0.),.49));
    float sun=max(dot(d,normalize(vec3(.82,.265,-.56))),0.);
    vec2 p=d.xz/(max(.001,d.y)+.075)*1.65;
-   float clouds=smoothstep(.426-cloudCover*.24,.715,fbm(p+vec2(.006*t*(1.+storm*2.),0.))+.085*fbm(p*7.3))*smoothstep(.01,.16,d.y);
+   float clouds=smoothstep(.426-cloudCover*.24,.715,fbm(p+vec2(.006*t*(1.+storm*2.+typhoon*4.5),0.))+.085*fbm(p*7.3))*smoothstep(.01,.16,d.y);
    vec3 cloudCol=mix(vec3(1.,.995,.97),vec3(.34,.40,.47),storm);
+   cloudCol=mix(cloudCol,vec3(.19,.24,.30),typhoon);
    c=mix(c,cloudCol,clamp(clouds*.9+cloudCover*.35,0.,.95));
    c=mix(c,mix(vec3(1.,.62,.38),vec3(.22,.21,.46),pow(max(0.,d.y),.55))+.18*clouds,dusk*(1.-storm*.65));
    c=mix(c,vec3(.79,.84,.87),fogAmt*.62);
    c=mix(c,mix(vec3(.26,.32,.39),vec3(.16,.21,.28),max(0.,d.y)),storm*.72);
+   c=mix(c,mix(vec3(.15,.21,.27),vec3(.07,.11,.16),max(0.,d.y)),typhoon*.65);
+   c+=vec3(.68,.78,.95)*flash*(.42+.55*clouds);
    float sunMask=1.-storm*.92-fogAmt*.65;
    gl_FragColor=vec4(c+vec3(1.,.87,.67)*sunMask*(.32*pow(sun,14.)+.85*pow(sun,980.)),1.);
   }`,
@@ -240,7 +245,7 @@ export function sea(
       fragmentShader:
         noise +
         `
- varying vec3 pos;varying vec2 slope;uniform float t,dusk,storm,fogAmt;
+ varying vec3 pos;varying vec2 slope;uniform float t,dusk,storm,typhoon,flash,fogAmt;
  uniform vec4 ship0,ship1;
  uniform vec2 shipBeam;
  uniform vec4 trail0[${TRAIL_0}];
@@ -296,10 +301,13 @@ export function sea(
    c=mix(c,vec3(.09,.66,.61)+.09*shade,shelf*.85);
    vec3 reflectedSky=mix(vec3(.29,.61,.79),vec3(.75,.866,.93),1.-smoothstep(.0,.48,reflect(-v,norm).y));
    reflectedSky=mix(reflectedSky,vec3(.31,.38,.44),storm*.78);
+   reflectedSky=mix(reflectedSky,vec3(.20,.26,.32),typhoon*.65);
    c=mix(c,reflectedSky,f*(.75-.19*farWater))+.042*h;
    c=mix(c,vec3(.105,.4,.49),farWater*.25);
    c=mix(c,c*vec3(.64,.53,.76)+vec3(.53,.24,.11)*f,dusk*(1.-storm*.55));
    c=mix(c,c*vec3(.56,.62,.69),storm*.72);
+   c=mix(c,c*vec3(.58,.68,.69),typhoon*.55);
+   c+=vec3(.35,.46,.62)*flash*(.35+f*.65);
    c+=mix(vec3(1.,.98,.87),vec3(1.,.69,.38),dusk)*(1.-storm*.88-fogAmt*.6)*(.91*pow(sun,260.)+.22*pow(sun,57.))*(1.-.46*farWater);
    vec4 proj=mirrorMatrix*vec4(pos.x,0.,pos.z,1.);
    vec2 uv=proj.xy/proj.w*.5+.5;
@@ -323,8 +331,13 @@ export function sea(
    float churn=clamp(.52*bubbles+.30*h+.20*n(p*2.8-vec2(.24,.14)*t)+turb*.25,0.,1.);
    foam*=.12+1.12*smoothstep(.36,.68,churn);
 
-   // Open-ocean whitecaps rise during storms.
+   // Open-ocean whitecaps rise during storms and wind-driven streaks in typhoons.
    foam=max(foam,storm*smoothstep(.66,.90,h+.24*n(p*.55+t*.6))*.62*(1.-farWater*.65));
+   if(typhoon>.5){
+     float streak=n(vec2(p.x*.18+t*1.9,p.y*.95-t*.55));
+     float crest=smoothstep(.58,.86,h+.25*n(p*.45+t*.95));
+     foam=max(foam,max(crest*.78,smoothstep(.76,.92,streak)*.62)*(1.-farWater*.45));
+   }
 
    if(depth<7.){
      float surf=depth+.53*sin(t*1.4+p.y*.16)+h;
@@ -342,8 +355,10 @@ export function sea(
    vec3 hazeCol=mix(vec3(.86,.933,.975),vec3(.86,.55,.43),dusk);
    hazeCol=mix(hazeCol,vec3(.78,.83,.86),fogAmt*.7);
    hazeCol=mix(hazeCol,vec3(.30,.36,.42),storm*.82);
+   hazeCol=mix(hazeCol,vec3(.18,.24,.30),typhoon*.65);
+   hazeCol+=vec3(.42,.50,.62)*flash*.45;
    float hazeNear=mix(95.,36.,fogAmt);
-   float hazeFar=mix(795.,245.,max(fogAmt,storm*.55));
+   float hazeFar=mix(795.,245.,max(fogAmt,max(storm*.55,typhoon*.72)));
    c=mix(c,hazeCol,smoothstep(hazeNear,hazeFar,range*max(.10,1.-v.y*v.y)));
    gl_FragColor=vec4(c,1.);
  }`,
@@ -389,21 +404,43 @@ export function sea(
     cam: T.Camera,
   ) => {
     const isFog = weather === 'fog' ? 1 : 0
-    const isStorm = weather === 'storm' ? 1 : 0
+    const isTyphoon = weather === 'typhoon' ? 1 : 0
+    const isStorm = weather === 'storm' || isTyphoon ? 1 : 0
+    let flashVal = 0
+    if (isTyphoon) {
+      const cyc = Math.floor(t / 8.5)
+      const phase = t - cyc * 8.5
+      const trig = 1.5 + (Math.sin(cyc * 91.7) * 0.5 + 0.5) * 4.5
+      const d = phase - trig
+      if (d >= 0 && d < 0.28) {
+        flashVal = d < 0.08 ? 1.0 : d < 0.14 ? 0.18 : 0.72 * (1 - (d - 0.14) / 0.14)
+      }
+    }
     terrain.setMode(mode)
     uniforms.shore.value =
       mode === 'duel' ? terrain.shoreDuel : terrain.shoreTraining
-    uniforms.waveScale.value = isStorm ? 1.85 : isFog ? 0.78 : 1.0
+    uniforms.waveScale.value = isTyphoon
+      ? 2.75
+      : isStorm
+        ? 1.85
+        : isFog
+          ? 0.78
+          : 1.0
     uniforms.cloudCover.value = isStorm ? 1.0 : isFog ? 0.65 : 0.0
     uniforms.storm.value = terrain.weatherStorm.value = isStorm
+    uniforms.typhoon.value = terrain.weatherTyphoon.value = isTyphoon
+    uniforms.flash.value = terrain.flash.value = flashVal
     uniforms.fogAmt.value = terrain.weatherFog.value = isFog
 
     if (cam.position.y < 140) reflect(cam)
     sky.position.copy(cam.position)
     light.target.position.set(b.x, 1, b.z)
     light.position.set(b.x + 32, dusk ? 14 : 31, b.z - 22)
-    light.intensity = (dusk ? 3.3 : 3.02) * (isStorm ? 0.42 : isFog ? 0.66 : 1)
-    rim.intensity = (dusk ? 0.25 : 0.54) * (isStorm ? 0.55 : 1)
+    light.intensity =
+      (dusk ? 3.3 : 3.02) *
+        (isTyphoon ? 0.28 : isStorm ? 0.42 : isFog ? 0.66 : 1) +
+      flashVal * 3.6
+    rim.intensity = (dusk ? 0.25 : 0.54) * (isStorm ? 0.55 : 1) + flashVal * 1.4
     uniforms.t.value = t
     trail0.update(t, b)
     trail1.update(t, other)
@@ -430,15 +467,31 @@ export function sea(
         ? 0.00048
         : isFog
           ? 0.0052
-          : isStorm
-            ? 0.0038
-            : 0.0021
-    if (isStorm) fog.color.set(0x52616f)
+          : isTyphoon
+            ? 0.0044
+            : isStorm
+              ? 0.0038
+              : 0.0021
+    if (isTyphoon) fog.color.set(flashVal > 0.3 ? 0x6b7f96 : 0x374654)
+    else if (isStorm) fog.color.set(0x52616f)
     else if (isFog) fog.color.set(dusk ? 0xc2a9a2 : 0xcad6dc)
     else fog.color.set(dusk ? 0xe0a186 : 0xc6deec)
-    light.color.set(isStorm ? 0x9fb2c4 : dusk ? 0xffb888 : 0xfff0d4)
-    fill.intensity = isStorm ? 1.55 : isFog ? 1.85 : dusk ? 1.38 : 2.04
+    light.color.set(
+      flashVal > 0.25
+        ? 0xddeaff
+        : isTyphoon
+          ? 0x7d92a8
+          : isStorm
+            ? 0x9fb2c4
+            : dusk
+              ? 0xffb888
+              : 0xfff0d4,
+    )
+    fill.intensity =
+      (isTyphoon ? 1.25 : isStorm ? 1.55 : isFog ? 1.85 : dusk ? 1.38 : 2.04) +
+      flashVal * 1.6
     fill.color.set(isStorm ? 0x8ea2b5 : dusk ? 0xffded6 : 0xd6eaff)
     fill.groundColor.set(isStorm ? 0x3b4856 : dusk ? 0x716584 : 0x6f9cae)
+    return flashVal
   }
 }

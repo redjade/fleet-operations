@@ -1,7 +1,7 @@
 // Zero-dependency procedural Web Audio soundscape (gunfire, reverb, ambience).
 export type AmbienceState = {
   speedRatio: number
-  weather: 'clear' | 'fog' | 'storm'
+  weather: 'clear' | 'fog' | 'storm' | 'typhoon'
   scoutActive: boolean
   active: boolean
 }
@@ -20,9 +20,17 @@ export type AudioController = {
   ) => void
   secondarySalvo: (distance: number) => void
   splash: (distance: number) => void
-  hit: (glance: boolean, isPlayerHurt: boolean, distance: number) => void
+  terrainHit: (distance: number) => void
+  hit: (
+    glance: boolean,
+    isPlayerHurt: boolean,
+    distance: number,
+    critical?: boolean,
+  ) => void
   warning: () => void
   crash: (heavy: boolean) => void
+  thunder: () => void
+  repairTick: () => void
   outcome: (result: 'win' | 'lose' | 'draw') => void
   updateAmbience: (state: AmbienceState) => void
 }
@@ -272,19 +280,45 @@ export function createAudio(): AudioController {
     burst(c, t + 0.08, 0.64, 540, 175, 0.22 * a, 'lowpass', 0.5)
   }
 
-  function hit(glance: boolean, isPlayerHurt: boolean, distance: number) {
+  function terrainHit(distance: number) {
     const c = ensure()
     if (!c) return
-    const a = isPlayerHurt ? 0.95 : atten(distance)
+    const a = atten(distance)
+    const t = c.currentTime
+    tone(c, t, 0.34, 88, 28, 0.46 * a, 'sine')
+    burst(c, t, 0.62, 520, 95, 0.52 * a, 'lowpass', 0.8)
+    burst(c, t + 0.14, 0.55, 760, 180, 0.24 * a, 'bandpass', 0.9)
+  }
+
+  function hit(
+    glance: boolean,
+    isPlayerHurt: boolean,
+    distance: number,
+    critical = false,
+  ) {
+    const c = ensure()
+    if (!c) return
+    const a = (isPlayerHurt ? 0.95 : atten(distance)) * (critical ? 1.15 : 1)
     const t = c.currentTime
     if (glance) {
       tone(c, t, 0.28, 780, 420, 0.26 * a, 'triangle')
       tone(c, t + 0.012, 0.16, 1240, 620, 0.12 * a, 'sine')
       burst(c, t, 0.24, 1500, 420, 0.28 * a, 'bandpass', 2.1)
     } else {
-      tone(c, t, 0.44, isPlayerHurt ? 105 : 125, 28, 0.64 * a, 'sine')
-      burst(c, t, 0.68, 860, 115, 0.68 * a, 'lowpass', 0.85)
+      tone(
+        c,
+        t,
+        critical ? 0.56 : 0.44,
+        critical ? 88 : isPlayerHurt ? 105 : 125,
+        critical ? 22 : 28,
+        (critical ? 0.78 : 0.64) * a,
+        'sine',
+      )
+      burst(c, t, critical ? 0.8 : 0.68, 860, 115, 0.68 * a, 'lowpass', 0.85)
       burst(c, t, 0.22, 1600, 380, 0.3 * a, 'bandpass', 1.1)
+      if (critical) {
+        tone(c, t + 0.03, 0.24, 420, 190, 0.28 * a, 'sawtooth')
+      }
     }
   }
 
@@ -304,6 +338,22 @@ export function createAudio(): AudioController {
     tone(c, t, 0.36, 78, 22, 0.72 * a, 'sine')
     burst(c, t, 0.48, 560, 95, 0.65 * a, 'lowpass', 0.95)
     burst(c, t + 0.03, 0.32, 1120, 260, 0.34 * a, 'bandpass', 1.8)
+  }
+
+  function thunder() {
+    const c = ensure()
+    if (!c) return
+    const t = c.currentTime
+    tone(c, t, 0.95, 72, 24, 0.42, 'sine')
+    burst(c, t, 0.65, 620, 130, 0.44, 'lowpass', 0.65)
+    burst(c, t + 0.22, 2.0, 260, 58, 0.38, 'lowpass', 0.5)
+  }
+
+  function repairTick() {
+    const c = ensure()
+    if (!c) return
+    const t = c.currentTime
+    tone(c, t, 0.14, 587.33, 783.99, 0.14, 'triangle')
   }
 
   function outcome(result: 'win' | 'lose' | 'draw') {
@@ -335,9 +385,21 @@ export function createAudio(): AudioController {
     engineGain.gain.setTargetAtTime(0.015 + sr * 0.05, now, 0.18)
 
     const surfLevel =
-      state.weather === 'storm' ? 0.16 : state.weather === 'fog' ? 0.08 : 0.06
+      state.weather === 'typhoon'
+        ? 0.28
+        : state.weather === 'storm'
+          ? 0.16
+          : state.weather === 'fog'
+            ? 0.08
+            : 0.06
     const surfFreq =
-      state.weather === 'storm' ? 780 : state.weather === 'fog' ? 280 : 380
+      state.weather === 'typhoon'
+        ? 1150
+        : state.weather === 'storm'
+          ? 780
+          : state.weather === 'fog'
+            ? 280
+            : 380
     surfFilter.frequency.setTargetAtTime(surfFreq, now, 0.35)
     surfGain.gain.setTargetAtTime(surfLevel + sr * 0.04, now, 0.28)
 
@@ -353,9 +415,12 @@ export function createAudio(): AudioController {
     salvo,
     secondarySalvo,
     splash,
+    terrainHit,
     hit,
     warning,
     crash,
+    thunder,
+    repairTick,
     outcome,
     updateAmbience,
   }

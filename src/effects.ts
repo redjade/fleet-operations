@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { FULL_SPEED, type Boat, type World } from './sim'
+import { FULL_SPEED, shellArcHeight, type Boat, type World } from './sim'
 import type { TurretRig } from './ship'
 import type { Weather } from './sea'
 
@@ -125,8 +125,8 @@ type LaunchState = {
 }
 
 export function effects(scene: T.Scene) {
-  const cloud = puffs(scene, 2600),
-    fire = puffs(scene, 900, true)
+  const cloud = puffs(scene, 3000),
+    fire = puffs(scene, 950, true)
   const light = new T.PointLight(0xffa33f, 0, 15, 1.65)
   scene.add(light)
   const launches = new Map<string, LaunchState>()
@@ -298,7 +298,7 @@ export function effects(scene: T.Scene) {
       const duration = s.duration || 1.8
       if (age < duration) {
         const u = age / duration
-        const arcH = isSec ? 12 + 4 * duration : 44 + 9 * duration
+        const arcH = shellArcHeight(s.caliber, duration)
         const isFriendly = s.team === player.team
         const trailN = isSec ? 4 : 6
         for (let i = 0; i < trailN; i++) {
@@ -315,9 +315,46 @@ export function effects(scene: T.Scene) {
         }
       } else {
         const a = age - duration
+        const ix = s.ix ?? s.tx
+        const iy = s.iy ?? 0
+        const iz = s.iz ?? s.tz
+        const isTerrain = w.mode === 'duel' && s.result === 'terrain'
         const isShipHit =
           w.mode === 'duel' && (s.result === 'hit' || s.result === 'glance')
-        if (isShipHit) {
+        if (isTerrain) {
+          const scale = isSec ? 0.58 : 1.15
+          const boom = sat(1 - a / 0.45)
+          if (boom > 0) {
+            for (let i = 0; i < (isSec ? 6 : 12); i++) {
+              const ang = i * 2.39
+              const rad = random(i + 15) * 2.8 * scale * (0.35 + a * 1.9)
+              fire.add(
+                ix + Math.cos(ang) * rad,
+                iy + 0.8 + random(i + 9) * 3.0 * scale + a * 3.2,
+                iz + Math.sin(ang) * rad,
+                (1.0 + random(i + 5) * 1.2) * scale * (0.65 + boom * 0.5),
+                boom * 0.9,
+                2,
+                i * 13 + a * 2,
+              )
+            }
+          }
+          for (let i = 0; i < (isSec ? 10 : 22); i++) {
+            const k = i + 307 + s.from * 13
+            const ang = i * 2.4
+            const rad = (0.7 + random(k) * 5.2) * scale * (0.35 + a * 1.7)
+            const h = iy + 0.4 + (3.2 + random(k + 3) * 8.5) * scale * a - 2.6 * a * a
+            cloud.add(
+              ix + Math.cos(ang) * rad - a * 1.2,
+              Math.max(iy - 0.5, h),
+              iz + Math.sin(ang) * rad + a * 0.5,
+              (1.1 + a * 2.2) * scale * (0.7 + random(k + 7) * 0.5),
+              sat(1 - a / 1.2) * 0.82,
+              -sat(1 - a / 0.25) * 0.5,
+              k + 0.3 * a,
+            )
+          }
+        } else if (isShipHit) {
           const scale = (isSec ? 0.52 : 1.0) * (s.result === 'hit' ? 1.0 : 0.68)
           const boom = sat(1 - a / 0.55)
           if (boom > 0) {
@@ -326,16 +363,16 @@ export function effects(scene: T.Scene) {
               const angle = i * 2.39,
                 rad = random(i + 7) * 2.9 * scale * (0.4 + a * 2.2)
               fire.add(
-                s.tx + Math.cos(angle) * rad,
+                ix + Math.cos(angle) * rad,
                 2.0 + (0.6 + random(i + 3) * 3.4) * scale + a * 3.5,
-                s.tz + Math.sin(angle) * rad,
+                iz + Math.sin(angle) * rad,
                 (1.1 + random(i + 19) * 1.4) * scale * (0.65 + boom * 0.55),
                 boom * 0.95,
                 2,
                 i * 11 + a * 3,
               )
             }
-            fire.add(s.tx, 2.6, s.tz, 4.8 * scale, boom * 0.85, 4, 0)
+            fire.add(ix, 2.6, iz, 4.8 * scale, boom * 0.85, 4, 0)
           }
           const sc = isSec ? 10 : 20
           for (let i = 0; i < sc; i++) {
@@ -345,9 +382,9 @@ export function effects(scene: T.Scene) {
             const y = 2.0 + a * (3.8 + random(k + 5) * 4.5)
             const alpha = sat((a + 0.05) * 4) * sat(1 - a / 1.2)
             cloud.add(
-              s.tx + Math.cos(angle) * radial - a * 1.3,
+              ix + Math.cos(angle) * radial - a * 1.3,
               y,
-              s.tz + Math.sin(angle) * radial + a * 0.4,
+              iz + Math.sin(angle) * radial + a * 0.4,
               (1.0 + a * 2.0) * scale * (0.7 + random(k + 9) * 0.6),
               alpha * 0.72,
               -sat(1 - a / 0.4),
@@ -358,15 +395,15 @@ export function effects(scene: T.Scene) {
           const spScale = isSec ? 0.5 : 1.0
           if (!isSec && a < bestSplashAge) {
             bestSplashAge = a
-            impact.set(s.tx, a, s.tz, 1)
+            impact.set(ix, a, iz, 1)
           }
           const ringCount = isSec ? 6 : 12
           for (let i = 0; i < ringCount; i++) {
             const angle = i * 2.4
             cloud.add(
-              s.tx + 5 * spScale * a * Math.cos(angle),
+              ix + 5 * spScale * a * Math.cos(angle),
               1 + a * 1.65 * spScale,
-              s.tz + 5 * spScale * a * Math.sin(angle),
+              iz + 5 * spScale * a * Math.sin(angle),
               (1.4 + 2.4 * a) * spScale,
               0.65 * sat(1 - a / 1.2),
               1,
@@ -382,9 +419,9 @@ export function effects(scene: T.Scene) {
             const y = ((38 - 20 * k + random(i) * 6) * a - 34 * a * a) * spScale
             if (y < 0) continue
             cloud.add(
-              s.tx + radial * Math.cos(angle),
+              ix + radial * Math.cos(angle),
               y,
-              s.tz + radial * Math.sin(angle),
+              iz + radial * Math.sin(angle),
               (i < 24 * spScale ? 1.36 + a * 1.59 : 0.079 + k * 0.18) * spScale,
               sat(1 - a / 1.2),
               i < 24 * spScale ? 1 : 3,
@@ -481,24 +518,46 @@ export function effects(scene: T.Scene) {
         }
       }
     }
-    // Slanted 3D rain streaks around the camera during storms.
-    if (weather === 'storm' && camPos) {
-      for (let i = 0; i < 240; i++) {
+    // Slanted 3D rain streaks & sea-spray gusts during storms and typhoons.
+    if ((weather === 'storm' || weather === 'typhoon') && camPos) {
+      const isTy = weather === 'typhoon'
+      const rainCount = isTy ? 420 : 240
+      for (let i = 0; i < rainCount; i++) {
         const k = i * 17 + 31
-        const rx = (random(k) - 0.5) * 76
-        const rz = (random(k + 5) - 0.5) * 76
-        const fall = fract(w.time * (1.8 + random(k + 9) * 0.9) + random(k + 2))
+        const rx = (random(k) - 0.5) * (isTy ? 86 : 76)
+        const rz = (random(k + 5) - 0.5) * (isTy ? 86 : 76)
+        const fall = fract(
+          w.time * ((isTy ? 2.6 : 1.8) + random(k + 9) * 0.9) + random(k + 2),
+        )
         const ry = 28 - fall * 32
         cloud.add(
-          camPos.x + rx - fall * 2.2,
+          camPos.x + rx - fall * (isTy ? 5.8 : 2.2),
           Math.max(0.2, camPos.y - 12 + ry),
-          camPos.z + rz + fall * 1.1,
-          0.036,
-          0.32 * Math.sin(fall * Math.PI),
+          camPos.z + rz + fall * (isTy ? 2.4 : 1.1),
+          isTy ? 0.044 : 0.036,
+          (isTy ? 0.44 : 0.32) * Math.sin(fall * Math.PI),
           3,
           k,
-          14,
+          isTy ? 18 : 14,
         )
+      }
+      if (isTy) {
+        for (let i = 0; i < 55; i++) {
+          const k = i * 23 + 97
+          const sx = (random(k) - 0.5) * 90
+          const sz = (random(k + 7) - 0.5) * 90
+          const drift = fract(w.time * 0.55 + random(k + 3))
+          cloud.add(
+            camPos.x + sx - drift * 18,
+            0.7 + random(k + 11) * 1.4,
+            camPos.z + sz + drift * 7,
+            1.6 + random(k + 13) * 1.8,
+            0.16 * Math.sin(drift * Math.PI),
+            1,
+            k + drift,
+            0.55,
+          )
+        }
       }
     }
     cloud.flush(dusk)

@@ -1,0 +1,849 @@
+.fleet-museum {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: auto;
+  overflow: hidden;
+  background: #061827;
+  color: #f3f9fc;
+  font-family:
+    'Malgun Gothic',
+    system-ui,
+    -apple-system,
+    sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+  --fm-panel: rgba(7, 29, 48, 0.86);
+  --fm-panel-strong: rgba(8, 34, 56, 0.94);
+  --fm-border: 1px solid rgba(196, 236, 255, 0.28);
+  --fm-gold: #ffd166;
+  --fm-cyan: #7be3ff;
+  --fm-teal: #5ce6b8;
+  --fm-coral: #ff8e72;
+  --fm-shadow: 0 10px 30px rgba(0, 14, 28, 0.45);
+}
+
+.fleet-museum *,
+.fleet-museum *::before,
+.fleet-museum *::after {
+  box-sizing: border-box;
+}
+
+.fleet-museum__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+}
+
+.fleet-museum__canvas.is-dragging {
+  cursor: grabbing;
+}
+
+/* 3D projected callout pins */
+.fleet-museum__pins {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 6;
+}
+
+.fleet-museum__pin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 7px;
+  min-height: 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 224, 140, 0.72);
+  background: rgba(6, 26, 44, 0.86);
+  color: #fff8e3;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 4px 14px rgba(0, 12, 24, 0.55);
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease,
+    opacity 0.18s ease;
+  will-change: transform, opacity;
+}
+
+.fleet-museum .fleet-museum__pin:hover:enabled {
+  background: rgba(24, 72, 106, 0.95);
+  border-color: var(--fm-gold);
+}
+
+.fleet-museum .fleet-museum__pin.is-active,
+.fleet-museum .fleet-museum__pin.is-active:hover:enabled {
+  background: var(--fm-gold);
+  color: #0b2438;
+  border-color: #fff3cb;
+  z-index: 2;
+}
+
+.fleet-museum__pin-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--fm-gold);
+  box-shadow: 0 0 8px rgba(255, 209, 102, 0.9);
+  flex-shrink: 0;
+}
+
+.fleet-museum__pin.is-active .fleet-museum__pin-dot {
+  background: #0b2438;
+  box-shadow: none;
+}
+
+/* Top Navigation Bar */
+.fleet-museum__topbar {
+  position: absolute;
+  top: max(14px, env(safe-area-inset-top));
+  left: max(16px, env(safe-area-inset-left));
+  right: max(16px, env(safe-area-inset-right));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+  z-index: 12;
+  flex-wrap: wrap;
+}
+
+.fleet-museum__brand {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px 6px 8px;
+  border-radius: 999px;
+  background: var(--fm-panel);
+  border: var(--fm-border);
+  box-shadow: var(--fm-shadow);
+  backdrop-filter: blur(10px);
+}
+
+.fleet-museum__crest {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 2px solid var(--fm-gold);
+  background: rgba(12, 48, 76, 0.92);
+  color: var(--fm-gold);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.fleet-museum__brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.fleet-museum__title {
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: -0.3px;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.fleet-museum__subtitle {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--fm-gold);
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+}
+
+.fleet-museum__modes {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 16px;
+  background: var(--fm-panel);
+  border: var(--fm-border);
+  box-shadow: var(--fm-shadow);
+  backdrop-filter: blur(10px);
+}
+
+.fleet-museum__mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 13px;
+  min-height: 40px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cde6f5;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    border-color 0.16s ease;
+  box-shadow: none;
+}
+
+.fleet-museum .fleet-museum__mode-btn:hover:enabled {
+  background: rgba(54, 118, 160, 0.35);
+  color: #ffffff;
+}
+
+.fleet-museum .fleet-museum__mode-btn.is-active,
+.fleet-museum .fleet-museum__mode-btn.is-active:hover:enabled {
+  background: linear-gradient(135deg, #ffd166, #f4b942);
+  color: #0b2235;
+  border-color: #fff2c2;
+  box-shadow: 0 3px 12px rgba(255, 209, 102, 0.35);
+}
+
+.fleet-museum__mode-btn svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
+.fleet-museum__actions {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fleet-museum__ship-toggle {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--fm-panel);
+  border: var(--fm-border);
+  box-shadow: var(--fm-shadow);
+  backdrop-filter: blur(10px);
+}
+
+.fleet-museum__ship-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 11px;
+  min-height: 36px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #c7e2f2;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease;
+  box-shadow: none;
+}
+
+.fleet-museum .fleet-museum__ship-btn:hover:enabled {
+  background: rgba(54, 118, 160, 0.35);
+  color: #ffffff;
+}
+
+.fleet-museum .fleet-museum__ship-btn.is-active,
+.fleet-museum .fleet-museum__ship-btn.is-active:hover:enabled {
+  background: rgba(41, 115, 163, 0.9);
+  color: #ffffff;
+  border-color: rgba(145, 224, 255, 0.65);
+}
+
+.fleet-museum__icon-btn,
+.fleet-museum__close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  min-height: 44px;
+  border-radius: 14px;
+  background: var(--fm-panel);
+  border: var(--fm-border);
+  color: #f0f8fd;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: var(--fm-shadow);
+  backdrop-filter: blur(10px);
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.fleet-museum .fleet-museum__icon-btn:hover:enabled {
+  background: rgba(34, 88, 126, 0.92);
+  border-color: rgba(162, 224, 255, 0.55);
+}
+
+.fleet-museum__close-btn {
+  background: rgba(122, 34, 34, 0.86);
+  border-color: rgba(255, 152, 138, 0.55);
+  color: #fff2ef;
+}
+
+.fleet-museum .fleet-museum__close-btn:hover:enabled {
+  background: rgba(168, 44, 42, 0.95);
+  border-color: #ffb0a2;
+}
+
+.fleet-museum__icon-btn svg,
+.fleet-museum__close-btn svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
+/* Cutaway educational schematic notice */
+.fleet-museum__disclaimer {
+  position: absolute;
+  top: calc(max(14px, env(safe-area-inset-top)) + 60px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 16px;
+  border-radius: 999px;
+  background: rgba(46, 33, 8, 0.9);
+  border: 1px solid rgba(255, 209, 102, 0.72);
+  color: #ffefc2;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  z-index: 11;
+  pointer-events: none;
+}
+
+.fleet-museum__disclaimer-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--fm-gold);
+  color: #162432;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+/* Bottom-left Info & Control Card */
+.fleet-museum__card {
+  position: absolute;
+  left: max(16px, env(safe-area-inset-left));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  width: min(416px, calc(100vw - 32px));
+  max-height: min(68vh, 520px);
+  overflow-y: auto;
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: var(--fm-panel-strong);
+  border: var(--fm-border);
+  box-shadow: var(--fm-shadow);
+  backdrop-filter: blur(12px);
+  z-index: 12;
+  pointer-events: auto;
+}
+
+.fleet-museum__card.is-collapsed {
+  width: auto;
+  max-width: min(320px, calc(100vw - 32px));
+  padding: 10px 14px;
+}
+
+.fleet-museum__card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fleet-museum__card-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fleet-museum__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 209, 102, 0.18);
+  border: 1px solid rgba(255, 209, 102, 0.45);
+  color: var(--fm-gold);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+}
+
+.fleet-museum__card h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 900;
+  line-height: 1.25;
+  color: #ffffff;
+}
+
+.fleet-museum__collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #d6edf9;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: none;
+}
+
+.fleet-museum .fleet-museum__collapse-btn:hover:enabled {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.fleet-museum__desc {
+  margin: 8px 0 10px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: #dceff9;
+  word-break: keep-all;
+}
+
+.fleet-museum__fact {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: rgba(18, 72, 105, 0.45);
+  border: 1px solid rgba(123, 227, 255, 0.25);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #c8f1ff;
+  word-break: keep-all;
+}
+
+.fleet-museum__fact strong {
+  display: inline;
+  margin: 0 5px 0 0;
+  font-size: 12.5px;
+  color: var(--fm-gold);
+}
+
+.fleet-museum__stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.fleet-museum__stat {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.fleet-museum__stat-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: #9ecae0;
+  margin-bottom: 3px;
+}
+
+.fleet-museum__stat-val {
+  display: block;
+  font-size: 14px;
+  font-weight: 900;
+  color: #ffffff;
+}
+
+.fleet-museum__stat-sub {
+  display: block;
+  font-size: 11px;
+  color: var(--fm-gold);
+  margin-top: 2px;
+}
+
+.fleet-museum__section-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: #97c6df;
+  letter-spacing: 0.4px;
+  margin: 10px 0 6px;
+}
+
+.fleet-museum__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fleet-museum__chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 11px;
+  min-height: 35px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(196, 236, 255, 0.22);
+  color: #e4f4fc;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+  box-shadow: none;
+}
+
+.fleet-museum .fleet-museum__chip:hover:enabled {
+  background: rgba(45, 110, 152, 0.6);
+  border-color: rgba(154, 224, 255, 0.55);
+}
+
+.fleet-museum .fleet-museum__chip.is-active,
+.fleet-museum .fleet-museum__chip.is-active:hover:enabled {
+  background: var(--fm-gold);
+  color: #0b2235;
+  border-color: #fff2c4;
+}
+
+.fleet-museum__toggle-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.fleet-museum__toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 10px;
+  min-height: 40px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(196, 236, 255, 0.24);
+  color: #d8effb;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+  box-shadow: none;
+}
+
+.fleet-museum .fleet-museum__toggle-btn:hover:enabled {
+  background: rgba(42, 104, 146, 0.55);
+}
+
+.fleet-museum .fleet-museum__toggle-btn.is-active,
+.fleet-museum .fleet-museum__toggle-btn.is-active:hover:enabled {
+  background: rgba(34, 128, 174, 0.92);
+  border-color: var(--fm-cyan);
+  color: #ffffff;
+}
+
+.fleet-museum__slider-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 4px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.fleet-museum__slider-row span {
+  font-size: 12px;
+  font-weight: 800;
+  color: #b7def2;
+  white-space: nowrap;
+}
+
+.fleet-museum__slider-row input[type='range'] {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--fm-gold);
+  cursor: pointer;
+}
+
+.fleet-museum__slider-val {
+  min-width: 38px;
+  text-align: right;
+  color: var(--fm-gold) !important;
+}
+
+/* Deck Walk Touch Controls */
+.fleet-museum__walkpad {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 20px;
+  background: var(--fm-panel-strong);
+  border: var(--fm-border);
+  box-shadow: var(--fm-shadow);
+  backdrop-filter: blur(12px);
+  z-index: 12;
+  pointer-events: auto;
+}
+
+.fleet-museum__walkpad-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--fm-gold);
+  letter-spacing: 0.4px;
+}
+
+.fleet-museum__dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 48px);
+  grid-template-rows: repeat(3, 46px);
+  gap: 6px;
+}
+
+.fleet-museum__pad-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0;
+  min-height: 0;
+  width: 48px;
+  height: 46px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(196, 236, 255, 0.28);
+  color: #eef8fe;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: none;
+  box-shadow: none;
+  transition:
+    background 0.12s ease,
+    transform 0.08s ease;
+}
+
+.fleet-museum .fleet-museum__pad-btn:hover:enabled {
+  background: rgba(48, 118, 162, 0.65);
+}
+
+.fleet-museum .fleet-museum__pad-btn:active,
+.fleet-museum .fleet-museum__pad-btn.is-pressed,
+.fleet-museum .fleet-museum__pad-btn.is-pressed:hover:enabled {
+  background: var(--fm-gold);
+  color: #0b2235;
+  border-color: #fff2c4;
+  transform: scale(0.95);
+}
+
+.fleet-museum__pad-btn.is-center {
+  background: rgba(20, 74, 108, 0.72);
+  border-color: rgba(123, 227, 255, 0.45);
+  color: var(--fm-cyan);
+}
+
+.fleet-museum .fleet-museum__pad-btn.is-center.is-active,
+.fleet-museum .fleet-museum__pad-btn.is-center.is-active:hover:enabled {
+  background: var(--fm-teal);
+  color: #06221b;
+  border-color: #c2ffea;
+}
+
+.fleet-museum__pad-up {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.fleet-museum__pad-left {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.fleet-museum__pad-center {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.fleet-museum__pad-right {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.fleet-museum__pad-down {
+  grid-column: 2;
+  grid-row: 3;
+}
+
+/* Subtle bottom-center control hint */
+.fleet-museum__hint {
+  position: absolute;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(5, 24, 40, 0.76);
+  border: 1px solid rgba(196, 236, 255, 0.22);
+  color: #cde7f5;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 10;
+}
+
+@media (max-width: 1024px) {
+  .fleet-museum__hint {
+    display: none;
+  }
+  .fleet-museum__topbar {
+    gap: 6px;
+  }
+  .fleet-museum__brand {
+    padding: 5px 11px 5px 6px;
+  }
+  .fleet-museum__crest {
+    width: 32px;
+    height: 32px;
+  }
+  .fleet-museum__title {
+    font-size: 14px;
+  }
+  .fleet-museum__mode-btn {
+    padding: 7px 10px;
+    font-size: 12px;
+    min-height: 36px;
+  }
+  .fleet-museum__icon-btn,
+  .fleet-museum__close-btn {
+    padding: 7px 10px;
+    min-height: 38px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 720px) {
+  .fleet-museum__brand-text .fleet-museum__subtitle {
+    display: none;
+  }
+  .fleet-museum__btn-text {
+    display: none;
+  }
+  .fleet-museum__modes {
+    order: 3;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .fleet-museum__mode-btn {
+    flex: 1;
+    padding: 7px 6px;
+    gap: 4px;
+    font-size: 11.5px;
+  }
+  .fleet-museum__disclaimer {
+    top: calc(max(14px, env(safe-area-inset-top)) + 102px);
+    max-width: calc(100vw - 24px);
+    white-space: normal;
+    text-align: center;
+    font-size: 11px;
+    padding: 6px 12px;
+  }
+  .fleet-museum__card {
+    left: 12px;
+    bottom: 12px;
+    width: calc(100vw - 24px);
+    max-height: 44vh;
+    padding: 13px 14px;
+  }
+  .fleet-museum__walkpad {
+    right: 12px;
+    bottom: 12px;
+    padding: 9px;
+  }
+  .fleet-museum__dpad {
+    grid-template-columns: repeat(3, 42px);
+    grid-template-rows: repeat(3, 40px);
+    gap: 5px;
+  }
+  .fleet-museum__pad-btn {
+    width: 42px;
+    height: 40px;
+  }
+  .fleet-museum.is-walk-mode .fleet-museum__card {
+    width: calc(100vw - 186px);
+    max-height: 42vh;
+  }
+}
+
+@media (max-height: 560px) {
+  .fleet-museum__card {
+    max-height: 54vh;
+    padding: 11px 13px;
+  }
+  .fleet-museum__desc {
+    font-size: 12px;
+    margin: 5px 0 8px;
+  }
+  .fleet-museum__fact {
+    padding: 6px 8px;
+    margin-bottom: 8px;
+    font-size: 11.5px;
+  }
+}

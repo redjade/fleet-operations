@@ -1,0 +1,3492 @@
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import {
+  Anchor,
+  Crosshair,
+  Compass,
+  X,
+  Square,
+  RotateCcw,
+  AlertTriangle,
+  CloudSun,
+  CloudFog,
+  CloudRain,
+  CloudLightning,
+  Target,
+} from 'lucide-react'
+import {
+  DUEL_ISLANDS,
+  FULL_SPEED,
+  HARBOR_ANCHOR,
+  HARBOR_ZONE,
+  MIN_MAIN_RANGE,
+  SECONDARY_RANGE,
+  arenaLimit,
+  clamp,
+  firingArc,
+  isShotBlockedByTerrain,
+  islandContour,
+  islandEval,
+  mainRange,
+  shellDuration,
+  weatherParams,
+  type Boat,
+  type IslandDef,
+  type ShipClass,
+  type Weather,
+  type World,
+} from './sim'
+import './chart.css'
+
+const SHIP_META: Record<
+  ShipClass,
+  { name: string; code: string; speedKn: number }
+> = {
+  iowa: { name: '아이오와', code: 'BB-61', speedKn: 33 },
+  bismarck: { name: '비스마르크', code: '1941', speedKn: 30 },
+}
+
+const WEATHER_LABELS: Record<Weather, string> = {
+  clear: '맑음',
+  fog: '안개',
+  storm: '폭풍우',
+  typhoon: '태풍',
+}
+
+const ISLAND_NAMES = ['북서 암초도', '동남 항만도'] as const
+
+const MIN_ZOOM = 0.85
+const MAX_ZOOM = 3.2
+const DRAG_THRESHOLD_PX = 8
+const COMPACT_WIDTH = 1040
+const COMPACT_HEIGHT = 680
+
+function isCompactViewport(): boolean {
+  if (typeof window === 'undefined') return false
+  return (
+    window.innerWidth < COMPACT_WIDTH || window.innerHeight < COMPACT_HEIGHT
+  )
+}
+
+type Pt = [number, number]
+
+function toHeadingDeg(rad: number): number {
+  return ((Math.round((rad * 180) / Math.PI + 90) % 360) + 360) % 360
+}
+
+function fmtBearing(deg: number): string {
+  return String(((Math.round(deg) % 360) + 360) % 360).padStart(3, '0') + '°'
+}
+
+function cardinalKr(deg: number): string {
+  const dirs = ['북', '북동', '동', '남동', '남', '남서', '서', '북서']
+  const idx = Math.round((((deg % 360) + 360) % 360) / 45) % 8
+  return dirs[idx]
+}
+
+function ptsAttr(pts: Pt[]): string {
+  return pts.map(([x, z]) => `${x.toFixed(1)},${z.toFixed(1)}`).join(' ')
+}
+
+function scaledIslandRing(isl: IslandDef, scale: number, steps = 64): Pt[] {
+  const pts: Pt[] = []
+  const c = Math.cos(isl.angle)
+  const s = Math.sin(isl.angle)
+  for (let i = 0; i < steps; i++) {
+    const theta = (i / steps) * Math.PI * 2
+    const rad =
+      (1 +
+        0.08 * Math.sin(theta * 3 + isl.angle * 5) +
+        0.05 * Math.cos(theta * 5 - isl.angle * 3)) *
+      scale
+    const lx = Math.cos(theta) * rad * isl.rx
+    const lz = Math.sin(theta) * rad * isl.rz
+    pts.push([isl.x + lx * c - lz * s, isl.z + lx * s + lz * c])
+  }
+  return pts
+}
+
+function buildHachures(
+  ring: Pt[],
+  cx: number,
+  cz: number,
+  length: number,
+  step: number,
+): string {
+  const segs: string[] = []
+  for (let i = 0; i < ring.length; i += step) {
+    const [x, z] = ring[i]
+    const dx = x - cx
+    const dz = z - cz
+    const len = Math.hypot(dx, dz) || 1
+    const nx = dx / len
+    const nz = dz / len
+    segs.push(
+      `M ${(x - nx * 0.4).toFixed(1)} ${(z - nz * 0.4).toFixed(1)} L ${(x + nx * length).toFixed(1)} ${(z + nz * length).toFixed(1)}`,
+    )
+  }
+  return segs.join(' ')
+}
+
+type IslandGeometry = {
+  def: IslandDef
+  name: string
+  shore: string
+  reef: string
+  isobath20: string
+  isobath50: string
+  elev1: string
+  elev2: string
+  elev3: string
+  hachure1: string
+  hachure2: string
+}
+
+const DUEL_ISLAND_GEOMS: IslandGeometry[] = DUEL_ISLANDS.map((isl, idx) => {
+  const shorePts = islandContour(isl, 72)
+  const minR = Math.min(isl.rx, isl.rz)
+  const reefScale = 1 + 10 / minR
+  const elev1Pts = scaledIslandRing(isl, 0.78, 56)
+  const elev2Pts = scaledIslandRing(isl, 0.54, 48)
+  const elev3Pts = scaledIslandRing(isl, 0.31, 36)
+  return {
+    def: isl,
+    name: ISLAND_NAMES[idx] ?? `도서 ${idx + 1}`,
+    shore: ptsAttr(shorePts),
+    reef: ptsAttr(scaledIslandRing(isl, reefScale, 64)),
+    isobath20: ptsAttr(scaledIslandRing(isl, 1.48, 60)),
+    isobath50: ptsAttr(scaledIslandRing(isl, 2.02, 56)),
+    elev1: ptsAttr(elev1Pts),
+    elev2: ptsAttr(elev2Pts),
+    elev3: ptsAttr(elev3Pts),
+    hachure1: buildHachures(elev1Pts, isl.x, isl.z, 3.6, 2),
+    hachure2: buildHachures(elev2Pts, isl.x, isl.z, 3.2, 2),
+  }
+})
+
+type ScenicCoast = {
+  id: string
+  label: string
+  labelPos: Pt
+  shore: Pt[]
+  shoal: Pt[]
+  elev: Pt[]
+  lighthouse?: Pt
+  rocks?: Pt[]
+}
+
+function buildScenicCoasts(lim: number, outer: number): ScenicCoast[] {
+  const pad = outer + 6
+  const nwShore: Pt[] = [
+    [-pad, -pad],
+    [-lim * 0.24, -pad],
+    [-lim * 0.27, -lim - 42],
+    [-lim * 0.42, -lim - 26],
+    [-lim * 0.62, -lim - 34],
+    [-lim * 0.82, -lim - 20],
+    [-lim - 18, -lim - 16],
+    [-lim - 28, -lim * 0.78],
+    [-lim - 20, -lim * 0.56],
+    [-lim - 34, -lim * 0.35],
+    [-lim - 24, -lim * 0.16],
+    [-pad, -lim * 0.14],
+  ]
+  const nwShoal: Pt[] = [
+    [-pad, -pad],
+    [-lim * 0.18, -pad],
+    [-lim * 0.21, -lim - 30],
+    [-lim * 0.41, -lim - 15],
+    [-lim * 0.63, -lim - 23],
+    [-lim * 0.84, -lim - 10],
+    [-lim - 10, -lim - 9],
+    [-lim - 17, -lim * 0.77],
+    [-lim - 10, -lim * 0.55],
+    [-lim - 22, -lim * 0.34],
+    [-lim - 12, -lim * 0.14],
+    [-pad, -lim * 0.08],
+  ]
+  const nwElev: Pt[] = [
+    [-pad, -pad],
+    [-lim * 0.45, -pad],
+    [-lim * 0.55, -lim - 46],
+    [-lim * 0.85, -lim - 38],
+    [-lim - 38, -lim - 34],
+    [-lim - 46, -lim * 0.62],
+    [-lim - 44, -lim * 0.32],
+    [-pad, -lim * 0.26],
+  ]
+
+  const neShore: Pt[] = [
+    [lim * 0.38, -pad],
+    [pad, -pad],
+    [pad, -lim * 0.22],
+    [lim + 34, -lim * 0.26],
+    [lim + 24, -lim * 0.48],
+    [lim + 36, -lim * 0.7],
+    [lim + 20, -lim - 18],
+    [lim * 0.84, -lim - 24],
+    [lim * 0.64, -lim - 38],
+    [lim * 0.46, -lim - 32],
+  ]
+  const neShoal: Pt[] = [
+    [lim * 0.32, -pad],
+    [pad, -pad],
+    [pad, -lim * 0.16],
+    [lim + 22, -lim * 0.23],
+    [lim + 12, -lim * 0.48],
+    [lim + 23, -lim * 0.72],
+    [lim + 10, -lim - 10],
+    [lim * 0.82, -lim - 13],
+    [lim * 0.63, -lim - 26],
+    [lim * 0.42, -lim - 22],
+  ]
+  const neElev: Pt[] = [
+    [lim * 0.54, -pad],
+    [pad, -pad],
+    [pad, -lim * 0.42],
+    [lim + 42, -lim * 0.54],
+    [lim + 36, -lim - 34],
+    [lim * 0.74, -lim - 44],
+  ]
+
+  const swShore: Pt[] = [
+    [-pad, lim * 0.26],
+    [-lim - 28, lim * 0.3],
+    [-lim - 20, lim * 0.54],
+    [-lim - 32, lim * 0.76],
+    [-lim - 18, lim + 18],
+    [-lim * 0.82, lim + 24],
+    [-lim * 0.58, lim + 36],
+    [-lim * 0.34, lim + 28],
+    [-lim * 0.22, pad],
+    [-pad, pad],
+  ]
+  const swShoal: Pt[] = [
+    [-pad, lim * 0.18],
+    [-lim - 16, lim * 0.28],
+    [-lim - 10, lim * 0.54],
+    [-lim - 20, lim * 0.78],
+    [-lim - 10, lim + 10],
+    [-lim * 0.82, lim + 14],
+    [-lim * 0.58, lim + 24],
+    [-lim * 0.32, lim + 18],
+    [-lim * 0.16, pad],
+    [-pad, pad],
+  ]
+  const swElev: Pt[] = [
+    [-pad, lim * 0.46],
+    [-lim - 42, lim * 0.58],
+    [-lim - 38, lim + 34],
+    [-lim * 0.72, lim + 44],
+    [-lim * 0.46, pad],
+    [-pad, pad],
+  ]
+
+  const seShore: Pt[] = [
+    [pad, lim * 0.24],
+    [lim + 32, lim * 0.28],
+    [lim + 22, lim * 0.52],
+    [lim + 34, lim * 0.74],
+    [lim + 18, lim + 18],
+    [lim * 0.78, lim + 24],
+    [lim * 0.52, lim + 38],
+    [lim * 0.28, lim + 28],
+    [lim * 0.18, pad],
+    [pad, pad],
+  ]
+  const seShoal: Pt[] = [
+    [pad, lim * 0.17],
+    [lim + 20, lim * 0.25],
+    [lim + 11, lim * 0.52],
+    [lim + 21, lim * 0.76],
+    [lim + 9, lim + 9],
+    [lim * 0.78, lim + 13],
+    [lim * 0.52, lim + 26],
+    [lim * 0.26, lim + 18],
+    [lim * 0.12, pad],
+    [pad, pad],
+  ]
+  const seElev: Pt[] = [
+    [pad, lim * 0.45],
+    [lim + 42, lim * 0.58],
+    [lim + 36, lim + 34],
+    [lim * 0.68, lim + 46],
+    [lim * 0.42, pad],
+    [pad, pad],
+  ]
+
+  return [
+    {
+      id: 'nw',
+      label: '서북 외해 곶',
+      labelPos: [-lim - 32, -lim - 36],
+      shore: nwShore,
+      shoal: nwShoal,
+      elev: nwElev,
+      lighthouse: [-lim - 20, -lim - 20],
+      rocks: [
+        [-lim - 14, -lim * 0.64],
+        [-lim * 0.52, -lim - 18],
+      ],
+    },
+    {
+      id: 'ne',
+      label: '동북 암초 열도',
+      labelPos: [lim + 22, -lim - 42],
+      shore: neShore,
+      shoal: neShoal,
+      elev: neElev,
+      rocks: [
+        [lim + 16, -lim * 0.36],
+        [lim * 0.74, -lim - 16],
+      ],
+    },
+    {
+      id: 'sw',
+      label: '남서 암초곶',
+      labelPos: [-lim - 24, lim + 40],
+      shore: swShore,
+      shoal: swShoal,
+      elev: swElev,
+      rocks: [
+        [-lim - 14, lim * 0.44],
+        [-lim * 0.46, lim + 22],
+      ],
+    },
+    {
+      id: 'se',
+      label: '동남 외해안',
+      labelPos: [lim + 20, lim + 42],
+      shore: seShore,
+      shoal: seShoal,
+      elev: seElev,
+      lighthouse: [lim + 22, lim + 22],
+      rocks: [[lim * 0.64, lim + 20]],
+    },
+  ]
+}
+
+type SoundingPt = { x: number; z: number; depth: number; shoal: boolean }
+
+function generateSoundings(
+  mode: World['mode'],
+  lim: number,
+  outer: number,
+): SoundingPt[] {
+  const pts: SoundingPt[] = []
+  const step = 62
+  const compassX = 0
+  const compassZ = -168
+  for (let gx = -4; gx <= 4; gx++) {
+    for (let gz = -4; gz <= 4; gz++) {
+      const hash = Math.sin(gx * 127.1 + gz * 311.7) * 43758.5453
+      const frac1 = hash - Math.floor(hash)
+      const hash2 = Math.sin(gx * 269.5 + gz * 183.3) * 43758.5453
+      const frac2 = hash2 - Math.floor(hash2)
+      const x = gx * step + (frac1 - 0.5) * 26
+      const z = gz * step + (frac2 - 0.5) * 26
+      if (Math.abs(x) > outer - 18 || Math.abs(z) > outer - 18) continue
+      if (Math.hypot(x - compassX, z - compassZ) < 46) continue
+      if (x < -lim - 8 && z < -lim * 0.08) continue
+      if (x < -lim * 0.16 && z < -lim - 8) continue
+      if (x > lim + 8 && z < -lim * 0.12) continue
+      if (x > lim * 0.28 && z < -lim - 8) continue
+      if (x < -lim - 8 && z > lim * 0.14) continue
+      if (x < -lim * 0.14 && z > lim + 8) continue
+      if (x > lim + 8 && z > lim * 0.14) continue
+      if (x > lim * 0.12 && z > lim + 8) continue
+
+      let minNorm = 9
+      if (mode === 'duel') {
+        for (const isl of DUEL_ISLANDS) {
+          const ev = islandEval(isl, x, z)
+          if (ev.normDist < minNorm) minNorm = ev.normDist
+        }
+        if (minNorm < 1.24) continue
+        if (Math.hypot(x - HARBOR_ZONE.x, z - HARBOR_ZONE.z) < 22) continue
+      }
+
+      let depth =
+        122 +
+        52 * Math.sin(x * 0.011 + 0.6) * Math.cos(z * 0.012 - 0.4) +
+        24 * Math.cos((x - z) * 0.0085)
+
+      if (mode === 'duel' && minNorm < 2.4) {
+        const t = Math.max(0, Math.min(1, (minNorm - 1.24) / 1.16))
+        depth = 12 + t * (depth * 0.65)
+      }
+      const edgeDist = Math.min(outer - Math.abs(x), outer - Math.abs(z))
+      if (edgeDist < 68) {
+        depth *= 0.35 + 0.65 * (edgeDist / 68)
+      }
+      const rounded = Math.max(9, Math.min(235, Math.round(depth)))
+      pts.push({ x, z, depth: rounded, shoal: rounded < 36 })
+    }
+  }
+  return pts
+}
+
+function harborStatusText(
+  b: Boat,
+): { label: string; tone: 'ok' | 'gold' | 'warn' } | null {
+  if (b.harbor === 'repair')
+    return { label: `항구 수리 중 (물자 ${b.supply})`, tone: 'ok' }
+  if (b.harbor === 'resupply') return { label: '항구 탄약 보급 중', tone: 'ok' }
+  if (b.harbor === 'fast')
+    return { label: '정박지 진입 · 감속 시 수리', tone: 'gold' }
+  if (b.harbor === 'contested') return { label: '정박지 교전 중', tone: 'warn' }
+  if (b.harbor === 'empty')
+    return { label: '수리 물자 소진 · 재장전 가속', tone: 'gold' }
+  return null
+}
+
+function ShipSilhouette({
+  ship,
+  fill,
+  stroke,
+  isSelf,
+}: {
+  ship: ShipClass
+  fill: string
+  stroke: string
+  isSelf?: boolean
+}) {
+  const halfBeam = ship === 'bismarck' ? 4.3 : 3.8
+  return (
+    <g>
+      <path
+        d={`M 12.8 0 C 9.2 ${-halfBeam * 0.82}, 4.5 ${-halfBeam}, -2.5 ${-halfBeam} L -10.5 ${-halfBeam * 0.72} L -11.8 0 L -10.5 ${halfBeam * 0.72} L -2.5 ${halfBeam} C 4.5 ${halfBeam}, 9.2 ${halfBeam * 0.82}, 12.8 0 Z`}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={isSelf ? 1.4 : 1.15}
+        strokeLinejoin="round"
+      />
+      <rect
+        x={-4.6}
+        y={-1.5}
+        width={6.8}
+        height={3.0}
+        rx={0.9}
+        fill={stroke}
+        opacity={0.85}
+      />
+      <circle cx={6.2} cy={0} r={1.25} fill={stroke} />
+      <circle cx={-7.2} cy={0} r={1.15} fill={stroke} />
+    </g>
+  )
+}
+
+export default function Chart({
+  w,
+  b,
+  target,
+  act,
+}: {
+  w: World
+  b: Boat
+  target: number
+  act: (k: string, v?: unknown) => void
+}) {
+  const isDuel = w.mode === 'duel'
+  const isNormal = isDuel && w.difficulty === 'normal'
+  const lim = arenaLimit(w.mode)
+  const outer = lim + 68
+  const margin = 22
+  const sheet = outer + margin
+  const fitSpan = (sheet + 8) * 2
+
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const svgRef = useRef<SVGSVGElement | null>(null)
+
+  const [viewport, setViewport] = useState<{ w: number; h: number }>({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1200,
+    h: typeof window !== 'undefined' ? window.innerHeight - 120 : 680,
+  })
+  const [zoom, setZoom] = useState(1)
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  const [isPanning, setIsPanning] = useState(false)
+  const [showRings, setShowRings] = useState(true)
+  const [showInfo, setShowInfo] = useState(() => !isCompactViewport())
+  const [showLegend, setShowLegend] = useState(() => !isCompactViewport())
+  const [cursorWorld, setCursorWorld] = useState<{
+    x: number
+    z: number
+    inside: boolean
+  } | null>(null)
+  const [tapRipple, setTapRipple] = useState<{
+    x: number
+    z: number
+    id: number
+  } | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+
+  // Pointer & pinch tracking refs (prevents accidental sail on drag/pinch)
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map())
+  const dragRef = useRef<{
+    active: boolean
+    pointerId: number
+    startX: number
+    startY: number
+    startPanX: number
+    startPanY: number
+    moved: boolean
+    wasMultiTouch: boolean
+    aimId: number | null
+  }>({
+    active: false,
+    pointerId: -1,
+    startX: 0,
+    startY: 0,
+    startPanX: 0,
+    startPanY: 0,
+    moved: false,
+    wasMultiTouch: false,
+    aimId: null,
+  })
+  const pinchRef = useRef<{
+    dist: number
+    zoom: number
+    panX: number
+    panY: number
+    midX: number
+    midY: number
+  } | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
+  const wheelFnRef = useRef<(e: WheelEvent) => void>(() => {})
+  const winSizeRef = useRef<{ w: number; h: number }>({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1200,
+    h: typeof window !== 'undefined' ? window.innerHeight : 800,
+  })
+
+  useEffect(() => {
+    const onResize = () => {
+      const nextW = window.innerWidth
+      const nextH = window.innerHeight
+      const prev = winSizeRef.current
+      const shrunk = nextW < prev.w || nextH < prev.h
+      const wasCompact = prev.w < COMPACT_WIDTH || prev.h < COMPACT_HEIGHT
+      const nowCompact = nextW < COMPACT_WIDTH || nextH < COMPACT_HEIGHT
+      winSizeRef.current = { w: nextW, h: nextH }
+      if (nowCompact && (shrunk || !wasCompact)) {
+        setShowInfo(false)
+        setShowLegend(false)
+      }
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  const toggleInfo = () => {
+    setShowInfo((prev) => {
+      const next = !prev
+      if (next && isCompactViewport()) {
+        setShowLegend(false)
+      }
+      return next
+    })
+  }
+
+  const toggleLegend = () => {
+    setShowLegend((prev) => {
+      const next = !prev
+      if (next && isCompactViewport()) {
+        setShowInfo(false)
+      }
+      return next
+    })
+  }
+
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el) return
+    const update = () => {
+      const r = el.getBoundingClientRect()
+      if (r.width > 0 && r.height > 0) {
+        setViewport({ w: r.width, h: r.height })
+      }
+    }
+    update()
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(update)
+      ro.observe(el)
+      return () => ro.disconnect()
+    }
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [])
+
+  useEffect(() => {
+    const svg = svgRef.current
+    if (!svg) return
+    const onWheel = (e: WheelEvent) => wheelFnRef.current(e)
+    svg.addEventListener('wheel', onWheel, { passive: false })
+    return () => svg.removeEventListener('wheel', onWheel)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current)
+      }
+    }
+  }, [])
+
+  // Keyboard zoom shortcuts (+, -, 0) without capturing Escape or M
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      )
+        return
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault()
+        setZoom((z) => Math.min(MAX_ZOOM, Number((z * 1.25).toFixed(3))))
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault()
+        setZoom((z) => Math.max(MIN_ZOOM, Number((z / 1.25).toFixed(3))))
+      } else if (e.key === '0') {
+        e.preventDefault()
+        setZoom(1)
+        setPan({ x: 0, y: 0 })
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const showNotice = (msg: string) => {
+    setToast(msg)
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current)
+    }
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 1600)
+  }
+
+  // Isometric viewBox math
+  const baseScale = Math.min(viewport.w / fitSpan, viewport.h / fitSpan) || 1
+  const unitsPerPx = 1 / (baseScale * zoom)
+  const viewW = viewport.w * unitsPerPx
+  const viewH = viewport.h * unitsPerPx
+  const viewX = pan.x - viewW / 2
+  const viewY = pan.y - viewH / 2
+
+  const clampPan = (nx: number, ny: number) => ({
+    x: clamp(nx, sheet * 0.92),
+    y: clamp(ny, sheet * 0.92),
+  })
+
+  const clientToWorld = (clientX: number, clientY: number) => {
+    const svg = svgRef.current
+    if (!svg) return { x: 0, z: 0 }
+    const rect = svg.getBoundingClientRect()
+    const fx = (clientX - rect.left) / (rect.width || 1)
+    const fy = (clientY - rect.top) / (rect.height || 1)
+    return {
+      x: viewX + fx * viewW,
+      z: viewY + fy * viewH,
+    }
+  }
+
+  const zoomAt = (
+    nextZoomRaw: number,
+    anchorClientX?: number,
+    anchorClientY?: number,
+  ) => {
+    const nextZoom = Math.max(
+      MIN_ZOOM,
+      Math.min(MAX_ZOOM, Number(nextZoomRaw.toFixed(3))),
+    )
+    const svg = svgRef.current
+    if (svg && anchorClientX !== undefined && anchorClientY !== undefined) {
+      const rect = svg.getBoundingClientRect()
+      const fx = (anchorClientX - rect.left) / (rect.width || 1)
+      const fy = (anchorClientY - rect.top) / (rect.height || 1)
+      const wx = viewX + fx * viewW
+      const wz = viewY + fy * viewH
+      const nextUpp = 1 / (baseScale * nextZoom)
+      const nextVW = viewport.w * nextUpp
+      const nextVH = viewport.h * nextUpp
+      setZoom(nextZoom)
+      setPan(clampPan(wx - (fx - 0.5) * nextVW, wz - (fy - 0.5) * nextVH))
+    } else {
+      setZoom(nextZoom)
+    }
+  }
+
+  wheelFnRef.current = (e: WheelEvent) => {
+    e.preventDefault()
+    const factor = e.deltaY < 0 ? 1.16 : 1 / 1.16
+    zoomAt(zoom * factor, e.clientX, e.clientY)
+  }
+
+  const handlePointerDown = (e: PointerEvent<SVGSVGElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+    const aimEl = (e.target as Element | null)?.closest?.('[data-aim-id]')
+    const rawAim = aimEl?.getAttribute('data-aim-id')
+    const aimId =
+      rawAim !== null && rawAim !== undefined ? Number(rawAim) : null
+
+    if (pointersRef.current.size === 1) {
+      dragRef.current = {
+        active: true,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        startPanX: pan.x,
+        startPanY: pan.y,
+        moved: false,
+        wasMultiTouch: false,
+        aimId: Number.isFinite(aimId) ? aimId : null,
+      }
+      pinchRef.current = null
+    } else if (pointersRef.current.size === 2) {
+      dragRef.current.wasMultiTouch = true
+      dragRef.current.moved = true
+      setIsPanning(true)
+      const pts = Array.from(pointersRef.current.values())
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1
+      pinchRef.current = {
+        dist,
+        zoom,
+        panX: pan.x,
+        panY: pan.y,
+        midX: (pts[0].x + pts[1].x) * 0.5,
+        midY: (pts[0].y + pts[1].y) * 0.5,
+      }
+    }
+  }
+
+  const handlePointerMove = (e: PointerEvent<SVGSVGElement>) => {
+    const wPt = clientToWorld(e.clientX, e.clientY)
+    if (e.pointerType === 'mouse') {
+      setCursorWorld({
+        x: wPt.x,
+        z: wPt.z,
+        inside: Math.abs(wPt.x) <= lim && Math.abs(wPt.z) <= lim,
+      })
+    }
+
+    if (!pointersRef.current.has(e.pointerId)) return
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+    if (pointersRef.current.size >= 2 && pinchRef.current) {
+      const pts = Array.from(pointersRef.current.values())
+      const curDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1
+      const curMidX = (pts[0].x + pts[1].x) * 0.5
+      const curMidY = (pts[0].y + pts[1].y) * 0.5
+      const ratio = curDist / pinchRef.current.dist
+      const nextZoom = Math.max(
+        MIN_ZOOM,
+        Math.min(MAX_ZOOM, Number((pinchRef.current.zoom * ratio).toFixed(3))),
+      )
+      const upp = 1 / (baseScale * nextZoom)
+      const dxMid = curMidX - pinchRef.current.midX
+      const dyMid = curMidY - pinchRef.current.midY
+      setZoom(nextZoom)
+      setPan(
+        clampPan(
+          pinchRef.current.panX - dxMid * upp,
+          pinchRef.current.panY - dyMid * upp,
+        ),
+      )
+      return
+    }
+
+    const d = dragRef.current
+    if (!d.active || d.pointerId !== e.pointerId || d.wasMultiTouch) return
+    const dx = e.clientX - d.startX
+    const dy = e.clientY - d.startY
+    if (!d.moved && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
+      d.moved = true
+      setIsPanning(true)
+    }
+    if (d.moved) {
+      setPan(
+        clampPan(d.startPanX - dx * unitsPerPx, d.startPanY - dy * unitsPerPx),
+      )
+    }
+  }
+
+  const handlePointerUp = (e: PointerEvent<SVGSVGElement>) => {
+    const hadPointer = pointersRef.current.has(e.pointerId)
+    pointersRef.current.delete(e.pointerId)
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+
+    const d = dragRef.current
+    if (pointersRef.current.size === 0) {
+      const shouldTap =
+        hadPointer &&
+        d.active &&
+        d.pointerId === e.pointerId &&
+        !d.moved &&
+        !d.wasMultiTouch
+
+      dragRef.current.active = false
+      pinchRef.current = null
+      setIsPanning(false)
+
+      if (shouldTap) {
+        if (d.aimId !== null) {
+          act('aim', d.aimId)
+          return
+        }
+        const pt = clientToWorld(e.clientX, e.clientY)
+        if (Math.abs(pt.x) <= lim && Math.abs(pt.z) <= lim) {
+          act('sail', [pt.x, pt.z])
+          setTapRipple({ x: pt.x, z: pt.z, id: Date.now() })
+        } else {
+          showNotice('작전 해역 경계 안쪽 바다를 눌러 항로를 설정하세요')
+        }
+      }
+    } else if (pointersRef.current.size < 2) {
+      pinchRef.current = null
+    }
+  }
+
+  const handlePointerCancel = (e: PointerEvent<SVGSVGElement>) => {
+    pointersRef.current.delete(e.pointerId)
+    if (pointersRef.current.size === 0) {
+      dragRef.current.active = false
+      pinchRef.current = null
+      setIsPanning(false)
+    }
+  }
+
+  // Static chart features memoized per mode
+  const scenicCoasts = useMemo(
+    () => buildScenicCoasts(lim, outer),
+    [lim, outer],
+  )
+  const soundings = useMemo(
+    () => generateSoundings(w.mode, lim, outer),
+    [w.mode, lim, outer],
+  )
+  const gridTicks = useMemo(() => {
+    const ticks: number[] = []
+    const step = 50
+    const maxTick = Math.floor(outer / step) * step
+    for (let v = -maxTick; v <= maxTick; v += step) ticks.push(v)
+    return ticks
+  }, [outer])
+
+  // Live weather & tactical state from weatherParams
+  const weather: Weather = w.weather ?? 'clear'
+  const wp = weatherParams(weather)
+  const driftMag = Math.hypot(wp.driftX, wp.driftZ)
+  const driftRad = driftMag > 0 ? Math.atan2(wp.driftZ, wp.driftX) : 0
+  const driftCompassDeg = driftMag > 0 ? toHeadingDeg(driftRad) : 0
+  const driftSvgDeg = (driftRad * 180) / Math.PI
+
+  const myMeta = SHIP_META[b.ship]
+  const myHeadingDeg = toHeadingDeg(b.yaw)
+  const mySpeedKn = Math.round((b.speed / FULL_SPEED) * myMeta.speedKn)
+  const driftKn =
+    driftMag > 0
+      ? Math.max(0.5, (driftMag / FULL_SPEED) * myMeta.speedKn).toFixed(1)
+      : '0.0'
+  const myMainRange = mainRange(b.ship)
+
+  const boats = w.boats ?? []
+  const shots = w.shots ?? []
+  const targets = w.targets ?? []
+  const crashes = w.crashes ?? []
+
+  const lockedEnemy = isDuel
+    ? (boats.find((o) => o.slot === target && o.team !== b.team && o.hp > 0) ??
+      boats.find((o) => o.team !== b.team && o.hp > 0))
+    : undefined
+  const lockedBuoy =
+    !isDuel && targets[target]?.hp ? targets[target] : undefined
+
+  const activeAimPos: Pt | null = lockedEnemy
+    ? [lockedEnemy.x, lockedEnemy.z]
+    : lockedBuoy
+      ? [lockedBuoy.x, lockedBuoy.z]
+      : null
+
+  const aimDist = activeAimPos
+    ? Math.hypot(activeAimPos[0] - b.x, activeAimPos[1] - b.z)
+    : 0
+  const aimBearingDeg = activeAimPos
+    ? toHeadingDeg(Math.atan2(activeAimPos[1] - b.z, activeAimPos[0] - b.x))
+    : 0
+
+  const outOfRange = isNormal && !!lockedEnemy && aimDist > myMainRange
+  const tooClose = isNormal && !!lockedEnemy && aimDist < MIN_MAIN_RANGE
+  const terrainBlocked =
+    isDuel &&
+    !!lockedEnemy &&
+    isShotBlockedByTerrain(
+      w.mode,
+      b.x,
+      b.z,
+      lockedEnemy.x,
+      lockedEnemy.z,
+      'main',
+      shellDuration(w, b, aimDist),
+    )
+  const arc = lockedEnemy ? firingArc(b, lockedEnemy.x, lockedEnemy.z) : null
+  const arcLabel =
+    arc === 'broadside'
+      ? '일제 사격'
+      : arc === 'fore'
+        ? '선수 포탑'
+        : arc === 'aft'
+          ? '함미 포탑'
+          : ''
+
+  const canFire =
+    w.outcome === 'playing' &&
+    !w.waiting &&
+    !w.win &&
+    b.hp > 0 &&
+    b.reload <= 0 &&
+    (isDuel ? !!lockedEnemy && !outOfRange && !tooClose : !!lockedBuoy)
+
+  const fireLabel =
+    b.reload > 0
+      ? `재장전 ${Math.ceil(b.reload)}초`
+      : outOfRange
+        ? '사거리 밖'
+        : tooClose
+          ? '근접 사각'
+          : !activeAimPos
+            ? '표적 없음'
+            : '주포 발사'
+
+  const goalDist = b.goal ? Math.hypot(b.goal[0] - b.x, b.goal[1] - b.z) : 0
+  const goalBearingDeg = b.goal
+    ? toHeadingDeg(Math.atan2(b.goal[1] - b.z, b.goal[0] - b.x))
+    : 0
+
+  const harborInfo = isDuel ? harborStatusText(b) : null
+  const clearedBuoys = targets.reduce((acc, t) => acc + (t.hp === 0 ? 1 : 0), 0)
+
+  const windAnchors: Pt[] = useMemo(
+    () => [
+      [-155, -75],
+      [15, -88],
+      [148, -62],
+      [-140, 68],
+      [18, 42],
+      [148, 152],
+    ],
+    [],
+  )
+
+  const compassTicks = useMemo(() => {
+    const items: { deg: number; major: boolean; cardinal: boolean }[] = []
+    for (let deg = 0; deg < 360; deg += 5) {
+      items.push({ deg, major: deg % 30 === 0, cardinal: deg % 90 === 0 })
+    }
+    return items
+  }, [])
+
+  const neatSegments = useMemo(() => {
+    const segs: { from: number; to: number; dark: boolean }[] = []
+    const step = 50
+    let cur = -outer
+    let idx = 0
+    while (cur < outer) {
+      const next = Math.min(outer, Math.floor(cur / step + 1) * step)
+      segs.push({ from: cur, to: next, dark: idx % 2 === 0 })
+      cur = next
+      idx++
+    }
+    return segs
+  }, [outer])
+
+  const WeatherIcon =
+    weather === 'clear'
+      ? CloudSun
+      : weather === 'fog'
+        ? CloudFog
+        : weather === 'storm'
+          ? CloudRain
+          : CloudLightning
+
+  return (
+    <div
+      className="navchart"
+      role="dialog"
+      aria-modal="true"
+      aria-label="항해 해도"
+    >
+      {/* ==================== TOP HEADER BAR ==================== */}
+      <div className="navchart-topbar">
+        <div className="navchart-topbar-group">
+          <div className="navchart-seal" aria-hidden="true">
+            <Compass size={19} />
+          </div>
+          <div className="navchart-titleblock">
+            <span className="navchart-title">
+              항해 해도 ·{' '}
+              {isDuel
+                ? `해전 작전 구역 (${w.difficulty === 'normal' ? '중급' : '초급'})`
+                : '표적 부표 훈련 수역'}
+            </span>
+            <span className="navchart-sub">
+              가상 수심 · 게임 전용 · 바다 탭으로 항로 지정, 드래그로 이동
+            </span>
+          </div>
+        </div>
+
+        <div className="navchart-telemetry">
+          <div className="navchart-stat">
+            <span className="navchart-stat-k">기함</span>
+            <span className="navchart-stat-v">
+              {myMeta.name} ({myMeta.code})
+            </span>
+          </div>
+          <div className="navchart-stat">
+            <span className="navchart-stat-k">속력 · 침로</span>
+            <span className="navchart-stat-v">
+              {mySpeedKn} kn · {fmtBearing(myHeadingDeg)}
+            </span>
+          </div>
+          <div className="navchart-stat">
+            <span className="navchart-stat-k">좌표 (km)</span>
+            <span className="navchart-stat-v">
+              {b.x >= 0 ? 'E' : 'W'}
+              {(Math.abs(b.x) * 0.1).toFixed(1)} · {b.z <= 0 ? 'N' : 'S'}
+              {(Math.abs(b.z) * 0.1).toFixed(1)}
+            </span>
+          </div>
+          {isDuel ? (
+            <div className="navchart-stat">
+              <span className="navchart-stat-k">내구도</span>
+              <div className="navchart-hpwrap">
+                <div className="navchart-hpbar" aria-hidden="true">
+                  <div
+                    className={
+                      'navchart-hpfill' +
+                      (b.hp / b.maxHp <= 0.35 ? ' navchart-hpfill--low' : '')
+                    }
+                    style={{
+                      width: `${Math.max(0, (b.hp / b.maxHp) * 100)}%`,
+                    }}
+                  />
+                </div>
+                <span className="navchart-stat-v">
+                  {b.hp}/{b.maxHp}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="navchart-stat">
+              <span className="navchart-stat-k">격파 표적</span>
+              <span className="navchart-stat-v">
+                {clearedBuoys} / {targets.length}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="navchart-close-wrap">
+          <button
+            type="button"
+            className={
+              'navchart-btn--info' + (showInfo ? ' navchart-btn--active' : '')
+            }
+            onClick={toggleInfo}
+            aria-expanded={showInfo}
+            aria-controls="navchart-info-panels"
+            title={showInfo ? '기상·정보 접기' : '기상·정보 펼치기'}
+          >
+            <WeatherIcon size={16} aria-hidden="true" />
+            <span>기상·정보</span>
+          </button>
+          <button
+            type="button"
+            className="navchart-btn--close"
+            onClick={() => act('map')}
+            aria-label="해도 닫고 전장으로 복귀"
+            title="해도 닫기 (M / Esc)"
+          >
+            <X size={17} />
+            <span>복귀</span>
+          </button>
+        </div>
+      </div>
+
+      {/* ==================== MIDDLE WORKSPACE (STAGE + INSTRUMENTS + LEGEND) ==================== */}
+      <div className="navchart-workspace">
+        {/* Weather & Tactical Summary Cards (left margin on desktop, collapsible overlay on compact viewports) */}
+        {showInfo && (
+          <div id="navchart-info-panels" className="navchart-leftcol">
+            <section className="navchart-card" aria-label="기상 및 해류 영향">
+              <div className="navchart-card-head">
+                <span className="navchart-card-title">
+                  <WeatherIcon size={15} />
+                  기상·해류 정보
+                </span>
+                <div className="navchart-card-head-right">
+                  <span
+                    className={
+                      'navchart-badge ' +
+                      (weather === 'typhoon' || weather === 'storm'
+                        ? 'navchart-badge--warn'
+                        : weather === 'fog'
+                          ? 'navchart-badge--gold'
+                          : 'navchart-badge--ok')
+                    }
+                  >
+                    {WEATHER_LABELS[weather]}
+                  </span>
+                  <button
+                    type="button"
+                    className="navchart-legend-close navchart-info-close"
+                    onClick={() => setShowInfo(false)}
+                    aria-label="기상·정보 닫기"
+                    title="기상·정보 닫기"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="navchart-weather-top">
+                <div className="navchart-wind-dial" aria-hidden="true">
+                  <svg width="34" height="34" viewBox="-18 -18 36 36">
+                    <circle
+                      cx="0"
+                      cy="0"
+                      r="15"
+                      fill="none"
+                      stroke="#3a5d73"
+                      strokeWidth="0.8"
+                      strokeDasharray="2 2"
+                    />
+                    <text
+                      x="0"
+                      y="-11.5"
+                      textAnchor="middle"
+                      fontSize="5.2"
+                      fontWeight="800"
+                      fill="#8d3b5c"
+                    >
+                      N
+                    </text>
+                    {driftMag > 0 ? (
+                      <g transform={`rotate(${driftSvgDeg.toFixed(1)})`}>
+                        <line
+                          x1="-9"
+                          y1="0"
+                          x2="7"
+                          y2="0"
+                          stroke="#164b68"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                        />
+                        <polygon
+                          points="11.5,0 5.5,-3.6 5.5,3.6"
+                          fill="#164b68"
+                        />
+                        <line
+                          x1="-9"
+                          y1="0"
+                          x2="-12"
+                          y2="-3.6"
+                          stroke="#164b68"
+                          strokeWidth="1.4"
+                        />
+                        {weather === 'typhoon' && (
+                          <line
+                            x1="-6"
+                            y1="0"
+                            x2="-9"
+                            y2="-3.6"
+                            stroke="#164b68"
+                            strokeWidth="1.4"
+                          />
+                        )}
+                      </g>
+                    ) : (
+                      <circle cx="0" cy="0" r="3" fill="#2d7a64" />
+                    )}
+                  </svg>
+                </div>
+                <div className="navchart-wind-meta">
+                  <span className="navchart-wind-meta-main">
+                    {driftMag > 0
+                      ? `해류 ${fmtBearing(driftCompassDeg)} (${cardinalKr(driftCompassDeg)})`
+                      : '표류 없음 · 잔잔한 바다'}
+                  </span>
+                  <span className="navchart-wind-meta-sub">
+                    {driftMag > 0
+                      ? `${driftKn} kn${isDuel ? ' · 정박지 80% 완화' : ''}`
+                      : '바람·해류 영향 없음'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="navchart-weather-grid">
+                <div className="navchart-weather-cell">
+                  <span>최고 속력</span>
+                  <b className={wp.speedMult < 0.95 ? 'is-alert' : ''}>
+                    {Math.round(wp.speedMult * 100)}%
+                  </b>
+                </div>
+                <div className="navchart-weather-cell">
+                  <span>선회 속도</span>
+                  <b className={wp.turnMult < 0.95 ? 'is-alert' : ''}>
+                    {Math.round(wp.turnMult * 100)}%
+                  </b>
+                </div>
+                <div className="navchart-weather-cell">
+                  <span>탄착 범위</span>
+                  <b className={wp.spreadMult > 1.2 ? 'is-alert' : ''}>
+                    ×{wp.spreadMult.toFixed(2)}
+                  </b>
+                </div>
+              </div>
+            </section>
+
+            <section
+              className="navchart-card"
+              aria-label="전술 조준 및 항로 정보"
+            >
+              <div className="navchart-card-head">
+                <span className="navchart-card-title">
+                  <Target size={15} />
+                  {isDuel ? '조준 표적 · 항로' : '선택 표적 · 항로'}
+                </span>
+                {harborInfo && (
+                  <span
+                    className={
+                      'navchart-badge navchart-badge--' + harborInfo.tone
+                    }
+                  >
+                    <Anchor size={11} />
+                    정박지
+                  </span>
+                )}
+              </div>
+
+              <div className="navchart-tactical-list">
+                {isDuel && lockedEnemy ? (
+                  <>
+                    <div className="navchart-tactical-row">
+                      <span>조준 대상</span>
+                      <b>
+                        {SHIP_META[lockedEnemy.ship].name} ({lockedEnemy.hp}/
+                        {lockedEnemy.maxHp})
+                      </b>
+                    </div>
+                    <div className="navchart-tactical-row">
+                      <span>방위 · 거리</span>
+                      <b>
+                        {fmtBearing(aimBearingDeg)} ·{' '}
+                        {(aimDist * 0.1).toFixed(1)} km
+                      </b>
+                    </div>
+                    <div className="navchart-tactical-tags">
+                      {arcLabel && (
+                        <span
+                          className={
+                            'navchart-badge ' +
+                            (arc === 'broadside' ? 'navchart-badge--gold' : '')
+                          }
+                        >
+                          {arcLabel}
+                        </span>
+                      )}
+                      {isNormal && (
+                        <span
+                          className={
+                            'navchart-badge ' +
+                            (outOfRange || tooClose
+                              ? 'navchart-badge--warn'
+                              : 'navchart-badge--ok')
+                          }
+                        >
+                          {tooClose
+                            ? '근접 사각'
+                            : outOfRange
+                              ? '사거리 밖'
+                              : '사정권 내'}
+                        </span>
+                      )}
+                      {terrainBlocked && (
+                        <span className="navchart-badge navchart-badge--warn">
+                          <AlertTriangle size={11} />
+                          섬에 가림
+                        </span>
+                      )}
+                    </div>
+                  </>
+                ) : !isDuel && lockedBuoy ? (
+                  <>
+                    <div className="navchart-tactical-row">
+                      <span>선택 표적</span>
+                      <b>
+                        표적 {target + 1} (남은 명중 {lockedBuoy.hp})
+                      </b>
+                    </div>
+                    <div className="navchart-tactical-row">
+                      <span>방위 · 거리</span>
+                      <b>
+                        {fmtBearing(aimBearingDeg)} ·{' '}
+                        {(aimDist * 0.1).toFixed(1)} km
+                      </b>
+                    </div>
+                  </>
+                ) : (
+                  <div className="navchart-tactical-row">
+                    <span>조준 대상</span>
+                    <b>없음</b>
+                  </div>
+                )}
+
+                <div className="navchart-tactical-row">
+                  <span>설정 항로</span>
+                  <b>
+                    {b.goal
+                      ? `${fmtBearing(goalBearingDeg)} · ${(goalDist * 0.1).toFixed(1)} km`
+                      : '대기 중'}
+                  </b>
+                </div>
+              </div>
+
+              {harborInfo && (
+                <div className="navchart-tactical-note">{harborInfo.label}</div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* Full-bleed interactive paper nautical chart SVG */}
+        <div className="navchart-stage" ref={stageRef}>
+          <svg
+            ref={svgRef}
+            className={
+              'navchart-svg' +
+              (isPanning
+                ? ' is-panning'
+                : cursorWorld?.inside
+                  ? ' is-playable'
+                  : '')
+            }
+            viewBox={`${viewX.toFixed(2)} ${viewY.toFixed(2)} ${viewW.toFixed(2)} ${viewH.toFixed(2)}`}
+            preserveAspectRatio="none"
+            role="application"
+            aria-label="상호작용 항해 해도 — 바다를 눌러 항로를 설정하고 드래그해 이동하세요"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerCancel}
+            onPointerLeave={() => setCursorWorld(null)}
+          >
+            <defs>
+              {/* Seafoam-blue ocean wash gradient */}
+              <radialGradient id="navchart-ocean" cx="50%" cy="48%" r="68%">
+                <stop offset="0%" stopColor="#e3f2f2" />
+                <stop offset="56%" stopColor="#d3eaee" />
+                <stop offset="100%" stopColor="#bddce4" />
+              </radialGradient>
+
+              {/* Training practice basin deeper tint */}
+              <radialGradient id="navchart-basin" cx="50%" cy="50%" r="55%">
+                <stop offset="0%" stopColor="#e8f5f4" stopOpacity="0.85" />
+                <stop offset="72%" stopColor="#cce6ec" stopOpacity="0.55" />
+                <stop offset="100%" stopColor="#b2d7e2" stopOpacity="0.65" />
+              </radialGradient>
+
+              {/* Fog veil */}
+              <radialGradient id="navchart-fog" cx="50%" cy="50%" r="62%">
+                <stop offset="0%" stopColor="#f4f2ea" stopOpacity="0.06" />
+                <stop offset="75%" stopColor="#ebe8df" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="#e4e0d5" stopOpacity="0.38" />
+              </radialGradient>
+
+              {/* Ivory land stippling pattern */}
+              <pattern
+                id="navchart-stipple"
+                width="7"
+                height="7"
+                patternUnits="userSpaceOnUse"
+              >
+                <circle
+                  cx="1.6"
+                  cy="1.8"
+                  r="0.55"
+                  fill="#8b7752"
+                  opacity="0.32"
+                />
+                <circle
+                  cx="5.2"
+                  cy="4.9"
+                  r="0.48"
+                  fill="#7c6844"
+                  opacity="0.28"
+                />
+                <circle
+                  cx="5.8"
+                  cy="1.4"
+                  r="0.35"
+                  fill="#9c8861"
+                  opacity="0.24"
+                />
+              </pattern>
+
+              {/* Engraved topographic contour hatching */}
+              <pattern
+                id="navchart-hatch"
+                width="6"
+                height="6"
+                patternUnits="userSpaceOnUse"
+                patternTransform="rotate(34)"
+              >
+                <line
+                  x1="0"
+                  y1="0"
+                  x2="0"
+                  y2="6"
+                  stroke="#856e49"
+                  strokeWidth="0.65"
+                  opacity="0.36"
+                />
+              </pattern>
+
+              {/* Subtle paper grain on margin */}
+              <pattern
+                id="navchart-papergrain"
+                width="12"
+                height="12"
+                patternUnits="userSpaceOnUse"
+              >
+                <circle cx="2" cy="3" r="0.45" fill="#7f6c4a" opacity="0.1" />
+                <circle cx="9" cy="8" r="0.4" fill="#6f5e3e" opacity="0.09" />
+                <line
+                  x1="0"
+                  y1="6"
+                  x2="12"
+                  y2="6"
+                  stroke="#8c7a58"
+                  strokeWidth="0.25"
+                  opacity="0.06"
+                />
+              </pattern>
+
+              {/* Outer non-playable sea subtle cross-wash */}
+              <pattern
+                id="navchart-outerwash"
+                width="10"
+                height="10"
+                patternUnits="userSpaceOnUse"
+                patternTransform="rotate(-45)"
+              >
+                <line
+                  x1="0"
+                  y1="0"
+                  x2="0"
+                  y2="10"
+                  stroke="#2c5970"
+                  strokeWidth="0.5"
+                  opacity="0.11"
+                />
+              </pattern>
+
+              <clipPath id="navchart-sea-clip">
+                <rect
+                  x={-outer}
+                  y={-outer}
+                  width={outer * 2}
+                  height={outer * 2}
+                />
+              </clipPath>
+
+              <mask id="navchart-outside-playable">
+                <rect
+                  x={-outer}
+                  y={-outer}
+                  width={outer * 2}
+                  height={outer * 2}
+                  fill="white"
+                />
+                <rect
+                  x={-lim}
+                  y={-lim}
+                  width={lim * 2}
+                  height={lim * 2}
+                  fill="black"
+                />
+              </mask>
+            </defs>
+
+            {/* Chart Paper Sheet Background & Drop Shadow */}
+            <rect
+              x={-sheet + 4}
+              y={-sheet + 5}
+              width={sheet * 2}
+              height={sheet * 2}
+              rx={3}
+              fill="#8e7f61"
+              opacity="0.26"
+            />
+            <rect
+              x={-sheet}
+              y={-sheet}
+              width={sheet * 2}
+              height={sheet * 2}
+              rx={2}
+              fill="#f4ecd8"
+              stroke="#2a485c"
+              strokeWidth="1.6"
+            />
+            <rect
+              x={-sheet}
+              y={-sheet}
+              width={sheet * 2}
+              height={sheet * 2}
+              fill="url(#navchart-papergrain)"
+              pointerEvents="none"
+            />
+
+            {/* ==================== CLIPPED CHART SEA INTERIOR ==================== */}
+            <g clipPath="url(#navchart-sea-clip)">
+              <rect
+                x={-outer}
+                y={-outer}
+                width={outer * 2}
+                height={outer * 2}
+                fill="url(#navchart-ocean)"
+              />
+
+              {!isDuel && (
+                <g pointerEvents="none">
+                  <rect
+                    x={-outer}
+                    y={-outer}
+                    width={outer * 2}
+                    height={outer * 2}
+                    fill="url(#navchart-basin)"
+                  />
+                  <ellipse
+                    cx={0}
+                    cy={0}
+                    rx={lim * 0.92}
+                    ry={lim * 0.88}
+                    fill="none"
+                    stroke="#5d9cb0"
+                    strokeWidth="0.9"
+                    strokeDasharray="6 4"
+                    opacity="0.55"
+                  />
+                  <ellipse
+                    cx={0}
+                    cy={0}
+                    rx={lim * 0.62}
+                    ry={lim * 0.58}
+                    fill="none"
+                    stroke="#6faab9"
+                    strokeWidth="0.8"
+                    strokeDasharray="4 4"
+                    opacity="0.45"
+                  />
+                </g>
+              )}
+
+              {/* Outer non-playable coastal shading */}
+              <rect
+                x={-outer}
+                y={-outer}
+                width={outer * 2}
+                height={outer * 2}
+                fill="url(#navchart-outerwash)"
+                mask="url(#navchart-outside-playable)"
+                pointerEvents="none"
+              />
+
+              {/* Coordinate Graticule Grid (50u = 5km intervals) */}
+              <g pointerEvents="none">
+                {gridTicks.map((v) => (
+                  <g key={v}>
+                    <line
+                      x1={v}
+                      y1={-outer}
+                      x2={v}
+                      y2={outer}
+                      stroke={v === 0 ? '#1e4b64' : '#35667e'}
+                      strokeWidth={v === 0 ? 0.9 : 0.55}
+                      opacity={v === 0 ? 0.32 : 0.19}
+                    />
+                    <line
+                      x1={-outer}
+                      y1={v}
+                      x2={outer}
+                      y2={v}
+                      stroke={v === 0 ? '#1e4b64' : '#35667e'}
+                      strokeWidth={v === 0 ? 0.9 : 0.55}
+                      opacity={v === 0 ? 0.32 : 0.19}
+                    />
+                  </g>
+                ))}
+              </g>
+
+              {/* Surrounding Scenic Coastlines (strictly outside playable ±lim) */}
+              <g pointerEvents="none">
+                {scenicCoasts.map((coast) => (
+                  <g key={coast.id}>
+                    <polygon
+                      points={ptsAttr(coast.shoal)}
+                      fill="#95cad7"
+                      fillOpacity="0.62"
+                      stroke="#3b7e92"
+                      strokeWidth="0.85"
+                      strokeDasharray="3 3"
+                    />
+                    <polygon
+                      points={ptsAttr(coast.shore)}
+                      fill="#ede1c2"
+                      stroke="#44392b"
+                      strokeWidth="1.3"
+                      strokeLinejoin="round"
+                    />
+                    <polygon
+                      points={ptsAttr(coast.shore)}
+                      fill="url(#navchart-stipple)"
+                    />
+                    <polygon
+                      points={ptsAttr(coast.elev)}
+                      fill="#e0cfa4"
+                      stroke="#8e7752"
+                      strokeWidth="0.75"
+                    />
+                    <polygon
+                      points={ptsAttr(coast.elev)}
+                      fill="url(#navchart-hatch)"
+                    />
+                    {coast.rocks?.map(([rx, rz], i) => (
+                      <g
+                        key={i}
+                        transform={`translate(${rx.toFixed(1)}, ${rz.toFixed(1)})`}
+                        stroke="#2a576d"
+                        strokeWidth="0.9"
+                      >
+                        <line x1="-2.4" y1="0" x2="2.4" y2="0" />
+                        <line x1="0" y1="-2.4" x2="0" y2="2.4" />
+                        <circle
+                          cx="0"
+                          cy="0"
+                          r="3.8"
+                          fill="none"
+                          strokeDasharray="1.5 1.8"
+                          strokeWidth="0.6"
+                        />
+                      </g>
+                    ))}
+                    {coast.lighthouse && (
+                      <g
+                        transform={`translate(${coast.lighthouse[0].toFixed(1)}, ${coast.lighthouse[1].toFixed(1)})`}
+                      >
+                        <path
+                          d="M 0 0 L -7 -11 A 13 13 0 0 1 7 -11 Z"
+                          fill="#8d3b5c"
+                          opacity="0.22"
+                        />
+                        <circle
+                          cx="0"
+                          cy="0"
+                          r="2.2"
+                          fill="#8d3b5c"
+                          stroke="#f6efe0"
+                          strokeWidth="0.7"
+                        />
+                      </g>
+                    )}
+                    <text
+                      x={coast.labelPos[0]}
+                      y={coast.labelPos[1]}
+                      textAnchor="middle"
+                      fontSize="8.2"
+                      fontWeight="700"
+                      fill="#4c4030"
+                      letterSpacing="0.8"
+                    >
+                      {coast.label}
+                    </text>
+                  </g>
+                ))}
+                {/* Outer channel maritime labels */}
+                <text
+                  x={-lim - 34}
+                  y={10}
+                  textAnchor="middle"
+                  fontSize="7.4"
+                  fontWeight="700"
+                  fontStyle="italic"
+                  fill="#2c5c72"
+                  opacity="0.72"
+                  transform={`rotate(-90, ${-lim - 34}, 10)`}
+                >
+                  서부 외해 수로
+                </text>
+                <text
+                  x={lim + 34}
+                  y={4}
+                  textAnchor="middle"
+                  fontSize="7.4"
+                  fontWeight="700"
+                  fontStyle="italic"
+                  fill="#2c5c72"
+                  opacity="0.72"
+                  transform={`rotate(90, ${lim + 34}, 4)`}
+                >
+                  동부 외해 수로
+                </text>
+              </g>
+
+              {/* DUEL MODE ONLY: Exact DUEL_ISLANDS bathymetry, shorelines, hatching & HARBOR_ZONE */}
+              {isDuel && (
+                <g pointerEvents="none">
+                  {DUEL_ISLAND_GEOMS.map((ig, idx) => (
+                    <g key={idx}>
+                      <polygon
+                        points={ig.isobath50}
+                        fill="#c3e1e8"
+                        fillOpacity="0.62"
+                        stroke="#5d99ac"
+                        strokeWidth="0.75"
+                        strokeDasharray="6 4"
+                      />
+                      <polygon
+                        points={ig.isobath20}
+                        fill="#a3d0dc"
+                        fillOpacity="0.72"
+                        stroke="#3f8096"
+                        strokeWidth="0.85"
+                        strokeDasharray="4 3"
+                      />
+                      <polygon
+                        points={ig.reef}
+                        fill="#86bfd0"
+                        fillOpacity="0.78"
+                        stroke="#256278"
+                        strokeWidth="1.05"
+                        strokeDasharray="2.2 2.4"
+                      />
+                      <polygon
+                        points={ig.shore}
+                        fill="#efe3c5"
+                        stroke="#608f9f"
+                        strokeWidth="3.0"
+                        strokeLinejoin="round"
+                      />
+                      <polygon
+                        points={ig.shore}
+                        fill="#efe3c5"
+                        stroke="#3c3123"
+                        strokeWidth="1.45"
+                        strokeLinejoin="round"
+                      />
+                      <polygon
+                        points={ig.shore}
+                        fill="url(#navchart-stipple)"
+                      />
+
+                      <polygon
+                        points={ig.elev1}
+                        fill="#e4d3a9"
+                        stroke="#89724d"
+                        strokeWidth="0.7"
+                      />
+                      <polygon points={ig.elev1} fill="url(#navchart-hatch)" />
+                      <path
+                        d={ig.hachure1}
+                        stroke="#7a633f"
+                        strokeWidth="0.65"
+                        opacity="0.65"
+                      />
+
+                      <polygon
+                        points={ig.elev2}
+                        fill="#d7c08e"
+                        stroke="#7c6541"
+                        strokeWidth="0.75"
+                      />
+                      <path
+                        d={ig.hachure2}
+                        stroke="#6b5432"
+                        strokeWidth="0.65"
+                        opacity="0.68"
+                      />
+
+                      <polygon
+                        points={ig.elev3}
+                        fill="#c9ad76"
+                        stroke="#6c5636"
+                        strokeWidth="0.7"
+                      />
+
+                      <g transform={`translate(${ig.def.x}, ${ig.def.z})`}>
+                        <polygon
+                          points="0,-3.2 2.9,2.1 -2.9,2.1"
+                          fill="#4a3925"
+                        />
+                        <text
+                          x={0}
+                          y={-5.8}
+                          textAnchor="middle"
+                          fontSize="7.4"
+                          fontWeight="800"
+                          fill="#372b1d"
+                        >
+                          {ig.name}
+                        </text>
+                        <text
+                          x={0}
+                          y={10.2}
+                          textAnchor="middle"
+                          fontSize="6.6"
+                          fontWeight="700"
+                          fill="#5a472f"
+                        >
+                          ▲ {ig.def.h}m
+                        </text>
+                      </g>
+                    </g>
+                  ))}
+
+                  {/* HARBOR_ZONE & HARBOR_ANCHOR */}
+                  <g>
+                    <circle
+                      cx={HARBOR_ZONE.x}
+                      cy={HARBOR_ZONE.z}
+                      r={HARBOR_ZONE.r}
+                      fill="#26a37a"
+                      fillOpacity="0.16"
+                      stroke="#177858"
+                      strokeWidth="1.65"
+                      strokeDasharray="6 4"
+                    />
+                    <circle
+                      cx={HARBOR_ZONE.x}
+                      cy={HARBOR_ZONE.z}
+                      r={HARBOR_ZONE.r - 3.5}
+                      fill="none"
+                      stroke="#177858"
+                      strokeWidth="0.6"
+                      opacity="0.55"
+                    />
+                    <g
+                      transform={`translate(${HARBOR_ZONE.x}, ${HARBOR_ZONE.z})`}
+                      stroke="#146a4d"
+                      strokeWidth="1.7"
+                      strokeLinecap="round"
+                    >
+                      <line x1="-4.5" y1="0" x2="4.5" y2="0" />
+                      <line x1="0" y1="-4.5" x2="0" y2="4.5" />
+                    </g>
+                    <g
+                      transform={`translate(${HARBOR_ANCHOR.x}, ${HARBOR_ANCHOR.z})`}
+                      fill="none"
+                      stroke="#125b43"
+                      strokeWidth="1.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <circle cx="0" cy="-4.5" r="1.6" />
+                      <line x1="0" y1="-2.9" x2="0" y2="4.8" />
+                      <line x1="-3.4" y1="-1" x2="3.4" y2="-1" />
+                      <path d="M -4.4 2.2 C -3.8 5.2, 3.8 5.2, 4.4 2.2" />
+                    </g>
+                    <text
+                      x={HARBOR_ZONE.x - 2}
+                      y={HARBOR_ZONE.z - HARBOR_ZONE.r - 5}
+                      textAnchor="middle"
+                      fontSize="7.6"
+                      fontWeight="800"
+                      fill="#115c43"
+                    >
+                      보급·수리 정박지
+                    </text>
+                  </g>
+                </g>
+              )}
+
+              {/* TRAINING MODE ONLY: Buoy Field & Firing Range Sector */}
+              {!isDuel && (
+                <g pointerEvents="none">
+                  <rect
+                    x={-lim + 18}
+                    y={-lim + 18}
+                    width={(lim - 18) * 2}
+                    height={(lim - 18) * 2}
+                    fill="none"
+                    stroke="#8d3b5c"
+                    strokeWidth="0.95"
+                    strokeDasharray="7 5"
+                    opacity="0.45"
+                  />
+                  {(
+                    [
+                      [0, -lim + 18, '북표지'],
+                      [lim - 18, 0, '동표지'],
+                      [0, lim - 18, '남표지'],
+                      [-lim + 18, 0, '서표지'],
+                    ] as const
+                  ).map(([bx, bz, lbl]) => (
+                    <g key={lbl} transform={`translate(${bx}, ${bz})`}>
+                      <circle
+                        cx="0"
+                        cy="0"
+                        r="3.2"
+                        fill="#f5e7c3"
+                        stroke="#8d3b5c"
+                        strokeWidth="1.1"
+                      />
+                      <polygon
+                        points="0,-6.2 2.4,-2.6 -2.4,-2.6"
+                        fill="#8d3b5c"
+                      />
+                      <text
+                        x="0"
+                        y="10.2"
+                        textAnchor="middle"
+                        fontSize="6.4"
+                        fontWeight="700"
+                        fill="#743450"
+                      >
+                        {lbl}
+                      </text>
+                    </g>
+                  ))}
+                  <text
+                    x={-lim + 28}
+                    y={-lim + 32}
+                    fontSize="8.2"
+                    fontWeight="800"
+                    fill="#6c304a"
+                    opacity="0.82"
+                  >
+                    표적 부표 훈련 수역 (사격장)
+                  </text>
+                </g>
+              )}
+
+              {/* Fictional Hydrographic Soundings (explicitly game-only) */}
+              <g pointerEvents="none">
+                {soundings.map((s, i) => (
+                  <text
+                    key={i}
+                    x={s.x}
+                    y={s.z}
+                    textAnchor="middle"
+                    fontSize={s.shoal ? '6.6' : '6.3'}
+                    fontStyle="italic"
+                    fontWeight={s.shoal ? '700' : '600'}
+                    fill={s.shoal ? '#1d566c' : '#3a6a80'}
+                    opacity={s.shoal ? 0.72 : 0.56}
+                  >
+                    {s.depth}
+                  </text>
+                ))}
+              </g>
+
+              {/* Playable Operational Area Border (±arenaLimit) */}
+              <g pointerEvents="none">
+                <rect
+                  x={-lim}
+                  y={-lim}
+                  width={lim * 2}
+                  height={lim * 2}
+                  fill="none"
+                  stroke="#18435a"
+                  strokeWidth="1.6"
+                  strokeDasharray="12 5 2 5"
+                />
+                <rect
+                  x={-lim - 2.6}
+                  y={-lim - 2.6}
+                  width={(lim + 2.6) * 2}
+                  height={(lim + 2.6) * 2}
+                  fill="none"
+                  stroke="#18435a"
+                  strokeWidth="0.55"
+                  opacity="0.48"
+                />
+                <text
+                  x={0}
+                  y={-lim - 6.5}
+                  textAnchor="middle"
+                  fontSize="7.4"
+                  fontWeight="800"
+                  fill="#18435a"
+                  letterSpacing="1.1"
+                >
+                  작전 해역 경계 ({(lim * 0.2).toFixed(1)} km ×{' '}
+                  {(lim * 0.2).toFixed(1)} km)
+                </text>
+              </g>
+
+              {/* Ornate Magenta Nautical Compass Rose (True North) */}
+              <g
+                transform="translate(0, -168)"
+                pointerEvents="none"
+                opacity="0.74"
+              >
+                <circle
+                  cx="0"
+                  cy="0"
+                  r="31"
+                  fill="#f6efe0"
+                  fillOpacity="0.22"
+                  stroke="#8d3b5c"
+                  strokeWidth="1.1"
+                />
+                <circle
+                  cx="0"
+                  cy="0"
+                  r="26.5"
+                  fill="none"
+                  stroke="#8d3b5c"
+                  strokeWidth="0.65"
+                />
+                <circle
+                  cx="0"
+                  cy="0"
+                  r="14.5"
+                  fill="none"
+                  stroke="#8d3b5c"
+                  strokeWidth="0.6"
+                  strokeDasharray="2 2"
+                />
+                {compassTicks.map((t) => {
+                  const rad = ((t.deg - 90) * Math.PI) / 180
+                  const rOut = 31
+                  const rIn = t.cardinal ? 23.5 : t.major ? 25.5 : 28.5
+                  return (
+                    <line
+                      key={t.deg}
+                      x1={Math.cos(rad) * rIn}
+                      y1={Math.sin(rad) * rIn}
+                      x2={Math.cos(rad) * rOut}
+                      y2={Math.sin(rad) * rOut}
+                      stroke="#8d3b5c"
+                      strokeWidth={t.cardinal ? 1.15 : t.major ? 0.85 : 0.45}
+                    />
+                  )
+                })}
+                {[45, 135, 225, 315].map((ang) => (
+                  <polygon
+                    key={ang}
+                    points="0,-16 2.6,-2.6 0,0 -2.6,-2.6"
+                    fill="#8d3b5c"
+                    opacity="0.45"
+                    transform={`rotate(${ang})`}
+                  />
+                ))}
+                {[0, 90, 180, 270].map((ang) => (
+                  <g key={ang} transform={`rotate(${ang})`}>
+                    <polygon points="0,-24.5 3.6,-3.6 0,0" fill="#8d3b5c" />
+                    <polygon
+                      points="0,-24.5 -3.6,-3.6 0,0"
+                      fill="#f6efe0"
+                      stroke="#8d3b5c"
+                      strokeWidth="0.65"
+                    />
+                  </g>
+                ))}
+                <polygon points="0,-35.5 3.1,-29.5 -3.1,-29.5" fill="#8d3b5c" />
+                <text
+                  x="0"
+                  y="-37.2"
+                  textAnchor="middle"
+                  fontSize="8.5"
+                  fontWeight="900"
+                  fill="#7a2949"
+                >
+                  북 N
+                </text>
+                <text
+                  x="35.5"
+                  y="2.6"
+                  textAnchor="start"
+                  fontSize="6.8"
+                  fontWeight="800"
+                  fill="#8d3b5c"
+                >
+                  동
+                </text>
+                <text
+                  x="0"
+                  y="38.5"
+                  textAnchor="middle"
+                  fontSize="6.8"
+                  fontWeight="800"
+                  fill="#8d3b5c"
+                >
+                  남
+                </text>
+                <text
+                  x="-35.5"
+                  y="2.6"
+                  textAnchor="end"
+                  fontSize="6.8"
+                  fontWeight="800"
+                  fill="#8d3b5c"
+                >
+                  서
+                </text>
+                <circle
+                  cx="0"
+                  cy="0"
+                  r="2.2"
+                  fill="#f6efe0"
+                  stroke="#8d3b5c"
+                  strokeWidth="1"
+                />
+              </g>
+
+              {/* Chart Scale Bar & Game-Only Cartouche in Bottom Open Margin */}
+              <g transform={`translate(0, ${lim + 34})`} pointerEvents="none">
+                <rect
+                  x="-106"
+                  y="-15"
+                  width="212"
+                  height="30"
+                  rx="3"
+                  fill="#f6efe0"
+                  fillOpacity="0.9"
+                  stroke="#295066"
+                  strokeWidth="0.95"
+                />
+                <text
+                  x="-98"
+                  y="-3.5"
+                  fontSize="6.9"
+                  fontWeight="800"
+                  fill="#173247"
+                >
+                  거리 축척 (km) · 가상 수심(m) 게임 전용
+                </text>
+                <g transform="translate(-98, 2.5)">
+                  <rect x="0" y="0" width="25" height="4.4" fill="#173247" />
+                  <rect
+                    x="25"
+                    y="0"
+                    width="25"
+                    height="4.4"
+                    fill="#f6efe0"
+                    stroke="#173247"
+                    strokeWidth="0.7"
+                  />
+                  <rect x="50" y="0" width="50" height="4.4" fill="#173247" />
+                  <text
+                    x="0"
+                    y="10.8"
+                    fontSize="5.8"
+                    fontWeight="700"
+                    fill="#173247"
+                  >
+                    0
+                  </text>
+                  <text
+                    x="50"
+                    y="10.8"
+                    textAnchor="middle"
+                    fontSize="5.8"
+                    fontWeight="700"
+                    fill="#173247"
+                  >
+                    5 km
+                  </text>
+                  <text
+                    x="100"
+                    y="10.8"
+                    textAnchor="middle"
+                    fontSize="5.8"
+                    fontWeight="700"
+                    fill="#173247"
+                  >
+                    10 km
+                  </text>
+                </g>
+                <g transform="translate(88, 0)">
+                  <line
+                    x1="0"
+                    y1="8"
+                    x2="0"
+                    y2="-8"
+                    stroke="#173247"
+                    strokeWidth="1.2"
+                  />
+                  <polygon points="0,-10 3.2,-4 -3.2,-4" fill="#173247" />
+                  <text
+                    x="0"
+                    y="-11.5"
+                    textAnchor="middle"
+                    fontSize="5.8"
+                    fontWeight="900"
+                    fill="#173247"
+                  >
+                    N
+                  </text>
+                </g>
+              </g>
+
+              {/* Weather Wind/Drift Streamlines across the sea when storm or typhoon */}
+              {driftMag > 0 && (
+                <g
+                  pointerEvents="none"
+                  opacity={weather === 'typhoon' ? 0.62 : 0.44}
+                >
+                  {windAnchors.map(([wx, wz], idx) => (
+                    <g
+                      key={idx}
+                      transform={`translate(${wx}, ${wz}) rotate(${driftSvgDeg.toFixed(1)})`}
+                    >
+                      <line
+                        x1="-22"
+                        y1="0"
+                        x2="18"
+                        y2="0"
+                        stroke="#1b5470"
+                        strokeWidth={weather === 'typhoon' ? 1.5 : 1.15}
+                        strokeDasharray="10 6"
+                        className={
+                          weather === 'typhoon'
+                            ? 'navchart-anim-wind--fast'
+                            : 'navchart-anim-wind'
+                        }
+                      />
+                      <polygon points="22,0 14,-3.8 14,3.8" fill="#1b5470" />
+                      <line
+                        x1="-22"
+                        y1="0"
+                        x2="-26"
+                        y2="-5.2"
+                        stroke="#1b5470"
+                        strokeWidth="1.2"
+                      />
+                      {weather === 'typhoon' && (
+                        <line
+                          x1="-17"
+                          y1="0"
+                          x2="-21"
+                          y2="-5.2"
+                          stroke="#1b5470"
+                          strokeWidth="1.2"
+                        />
+                      )}
+                    </g>
+                  ))}
+                </g>
+              )}
+
+              {/* Subtle fog mist overlay when weather === 'fog' */}
+              {weather === 'fog' && (
+                <rect
+                  x={-outer}
+                  y={-outer}
+                  width={outer * 2}
+                  height={outer * 2}
+                  fill="url(#navchart-fog)"
+                  pointerEvents="none"
+                />
+              )}
+
+              {/* Toggleable Distance Circles & Gunnery Range Rings centered on own ship */}
+              {showRings && b.hp > 0 && (
+                <g pointerEvents="none">
+                  {[50, 100, 150, 200].map((r) => (
+                    <g key={r}>
+                      <circle
+                        cx={b.x}
+                        cy={b.z}
+                        r={r}
+                        fill="none"
+                        stroke="#1f536e"
+                        strokeWidth="0.75"
+                        strokeDasharray="4 5"
+                        opacity="0.44"
+                      />
+                      <text
+                        x={b.x + 3}
+                        y={b.z - r - 2.5}
+                        fontSize="6.4"
+                        fontWeight="700"
+                        fill="#1f536e"
+                        opacity="0.72"
+                      >
+                        {(r * 0.1).toFixed(0)}km
+                      </text>
+                    </g>
+                  ))}
+                  {isDuel && (
+                    <>
+                      <circle
+                        cx={b.x}
+                        cy={b.z}
+                        r={myMainRange}
+                        fill="none"
+                        stroke="#b57a17"
+                        strokeWidth="1.35"
+                        strokeDasharray="10 6"
+                        opacity={isNormal ? 0.85 : 0.45}
+                      />
+                      <text
+                        x={b.x + myMainRange * 0.68}
+                        y={b.z - myMainRange * 0.72}
+                        fontSize="6.8"
+                        fontWeight="800"
+                        fill="#8f5d0c"
+                      >
+                        주포 {(myMainRange * 0.1).toFixed(1)}km
+                      </text>
+                      <circle
+                        cx={b.x}
+                        cy={b.z}
+                        r={SECONDARY_RANGE}
+                        fill="none"
+                        stroke="#2a7d96"
+                        strokeWidth="1"
+                        strokeDasharray="5 4"
+                        opacity="0.58"
+                      />
+                      <circle
+                        cx={b.x}
+                        cy={b.z}
+                        r={MIN_MAIN_RANGE}
+                        fill="#b83227"
+                        fillOpacity={isNormal ? 0.06 : 0.02}
+                        stroke="#b83227"
+                        strokeWidth="1.1"
+                        strokeDasharray="4 4"
+                        opacity={isNormal ? 0.8 : 0.35}
+                      />
+                    </>
+                  )}
+                </g>
+              )}
+
+              {/* Bearing Line from Own Ship to Active Target */}
+              {activeAimPos && b.hp > 0 && (
+                <g pointerEvents="none">
+                  <line
+                    x1={b.x}
+                    y1={b.z}
+                    x2={activeAimPos[0]}
+                    y2={activeAimPos[1]}
+                    stroke={terrainBlocked ? '#b83227' : '#8d3b5c'}
+                    strokeWidth="1.25"
+                    strokeDasharray={terrainBlocked ? '3 3' : '8 5'}
+                    opacity="0.82"
+                  />
+                  {aimDist > 26 && (
+                    <g
+                      transform={`translate(${((b.x + activeAimPos[0]) * 0.5).toFixed(1)}, ${((b.z + activeAimPos[1]) * 0.5).toFixed(1)})`}
+                    >
+                      <rect
+                        x="-32"
+                        y="-7.5"
+                        width="64"
+                        height="14.5"
+                        rx="7"
+                        fill="#f8f2e4"
+                        fillOpacity="0.94"
+                        stroke={terrainBlocked ? '#b83227' : '#8d3b5c'}
+                        strokeWidth="0.9"
+                      />
+                      <text
+                        x="0"
+                        y="2.3"
+                        textAnchor="middle"
+                        fontSize="6.7"
+                        fontWeight="800"
+                        fill={terrainBlocked ? '#9e231a' : '#732947'}
+                      >
+                        {fmtBearing(aimBearingDeg)} ·{' '}
+                        {(aimDist * 0.1).toFixed(1)}
+                        km
+                      </text>
+                    </g>
+                  )}
+                </g>
+              )}
+
+              {/* Dashed Plotted Course to Waypoint (b.goal) */}
+              {b.goal && b.hp > 0 && (
+                <g pointerEvents="none">
+                  <line
+                    x1={b.x}
+                    y1={b.z}
+                    x2={b.goal[0]}
+                    y2={b.goal[1]}
+                    stroke="#12508a"
+                    strokeWidth="1.75"
+                    strokeDasharray="7 5"
+                    className="navchart-anim-course"
+                  />
+                  <g transform={`translate(${b.goal[0]}, ${b.goal[1]})`}>
+                    <polygon
+                      points="0,-6.5 6.5,0 0,6.5 -6.5,0"
+                      fill="#f7f0df"
+                      stroke="#12508a"
+                      strokeWidth="1.5"
+                    />
+                    <circle cx="0" cy="0" r="2" fill="#12508a" />
+                    <text
+                      x="0"
+                      y="-10"
+                      textAnchor="middle"
+                      fontSize="7"
+                      fontWeight="800"
+                      fill="#0f4273"
+                    >
+                      침로 {fmtBearing(goalBearingDeg)} ·{' '}
+                      {(goalDist * 0.1).toFixed(1)}km
+                    </text>
+                  </g>
+                </g>
+              )}
+
+              {/* Tap-to-sail ink ripple feedback */}
+              {tapRipple && (
+                <g
+                  key={tapRipple.id}
+                  transform={`translate(${tapRipple.x}, ${tapRipple.z})`}
+                  pointerEvents="none"
+                >
+                  <circle
+                    cx="0"
+                    cy="0"
+                    r="14"
+                    fill="none"
+                    stroke="#12508a"
+                    className="navchart-anim-ripple"
+                  />
+                </g>
+              )}
+
+              {/* Live Flying Shells & Incoming Danger Circles */}
+              <g pointerEvents="none">
+                {shots.map((s, idx) => {
+                  if (s.resolved) return null
+                  const u = s.duration > 0 ? Math.min(1, s.age / s.duration) : 1
+                  const sx = s.x + (s.tx - s.x) * u
+                  const sz = s.z + (s.tz - s.z) * u
+                  const isHostile = s.team !== b.team
+                  return (
+                    <g key={idx}>
+                      <line
+                        x1={s.x}
+                        y1={s.z}
+                        x2={sx}
+                        y2={sz}
+                        stroke={isHostile ? '#c5362b' : '#b87f1c'}
+                        strokeWidth={s.caliber === 'main' ? 1.15 : 0.75}
+                        strokeDasharray="3 3"
+                        opacity="0.72"
+                      />
+                      <circle
+                        cx={sx}
+                        cy={sz}
+                        r={s.caliber === 'main' ? 2.6 : 1.6}
+                        fill={isHostile ? '#d63e31' : '#c68a1e'}
+                      />
+                      {isDuel && isHostile && s.caliber === 'main' && (
+                        <g transform={`translate(${s.tx}, ${s.tz})`}>
+                          <circle
+                            cx="0"
+                            cy="0"
+                            r="11"
+                            fill="#d63e31"
+                            fillOpacity="0.16"
+                            stroke="#c5362b"
+                            strokeWidth="1.4"
+                            strokeDasharray="4 3"
+                            className="navchart-anim-pulse"
+                          />
+                          <circle cx="0" cy="0" r="2.2" fill="#c5362b" />
+                        </g>
+                      )}
+                    </g>
+                  )
+                })}
+
+                {crashes.map((c, idx) => (
+                  <g key={idx} transform={`translate(${c.x}, ${c.z})`}>
+                    <circle
+                      cx="0"
+                      cy="0"
+                      r="10"
+                      fill="none"
+                      stroke="#b83227"
+                      strokeWidth="1.5"
+                      opacity={Math.max(0, 1 - c.age / 1.5)}
+                    />
+                  </g>
+                ))}
+              </g>
+
+              {/* TRAINING MODE: Interactive Target Buoys */}
+              {!isDuel &&
+                targets.map((t, i) => {
+                  const alive = t.hp > 0
+                  const picked = target === i && alive
+                  return (
+                    <g
+                      key={i}
+                      transform={`translate(${t.x}, ${t.z})`}
+                      data-aim-id={alive ? i : undefined}
+                      className={alive ? 'navchart-target-hit' : undefined}
+                      role={alive ? 'button' : undefined}
+                      tabIndex={alive ? 0 : undefined}
+                      aria-label={
+                        alive
+                          ? `표적 ${i + 1}, 남은 체력 ${t.hp}`
+                          : `표적 ${i + 1} 완료`
+                      }
+                      onKeyDown={(e) => {
+                        if (alive && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault()
+                          act('aim', i)
+                        }
+                      }}
+                    >
+                      {alive && (
+                        <circle cx="0" cy="0" r="18" fill="transparent" />
+                      )}
+                      <circle
+                        cx="0"
+                        cy="0"
+                        r="13.5"
+                        fill="none"
+                        className="navchart-focus-ring"
+                      />
+                      {picked && (
+                        <circle
+                          cx="0"
+                          cy="0"
+                          r="14.5"
+                          fill="none"
+                          stroke="#8d3b5c"
+                          strokeWidth="1.8"
+                          strokeDasharray="5 3"
+                          className="navchart-anim-pulse"
+                        />
+                      )}
+                      {alive ? (
+                        <>
+                          <circle
+                            cx="0"
+                            cy="0"
+                            r="8.5"
+                            fill="#d64a38"
+                            fillOpacity="0.16"
+                            stroke="#b83227"
+                            strokeWidth="1.15"
+                          />
+                          <polygon
+                            points="0,-9.5 5.2,3.5 -5.2,3.5"
+                            fill="#d64a38"
+                            stroke="#591812"
+                            strokeWidth="1"
+                          />
+                          <circle
+                            cx="0"
+                            cy="3.5"
+                            r="2.6"
+                            fill="#f7eed9"
+                            stroke="#591812"
+                            strokeWidth="0.9"
+                          />
+                          <g transform="translate(0, 11)">
+                            {[0, 1, 2].map((pip) => (
+                              <circle
+                                key={pip}
+                                cx={(pip - 1) * 5.2}
+                                cy="0"
+                                r="1.9"
+                                fill={pip < t.hp ? '#c63b2f' : '#efe5cc'}
+                                stroke="#5a241f"
+                                strokeWidth="0.7"
+                              />
+                            ))}
+                          </g>
+                          <text
+                            x="0"
+                            y="-13"
+                            textAnchor="middle"
+                            fontSize="7.4"
+                            fontWeight="800"
+                            fill={picked ? '#7b2246' : '#85241b'}
+                          >
+                            표적 {i + 1}
+                          </text>
+                        </>
+                      ) : (
+                        <g opacity="0.52">
+                          <line
+                            x1="-4.5"
+                            y1="-4.5"
+                            x2="4.5"
+                            y2="4.5"
+                            stroke="#526977"
+                            strokeWidth="1.4"
+                          />
+                          <line
+                            x1="4.5"
+                            y1="-4.5"
+                            x2="-4.5"
+                            y2="4.5"
+                            stroke="#526977"
+                            strokeWidth="1.4"
+                          />
+                          <text
+                            x="0"
+                            y="12"
+                            textAnchor="middle"
+                            fontSize="6.6"
+                            fontWeight="700"
+                            fill="#4a6372"
+                          >
+                            완료
+                          </text>
+                        </g>
+                      )}
+                    </g>
+                  )
+                })}
+
+              {/* Ships: Allies, Enemies, and Own Ship */}
+              {boats.map((p) => {
+                const isSelf = p.slot === b.slot
+                const isFoe = p.team !== b.team
+                const alive = p.hp > 0
+                const picked = isDuel && isFoe && alive && target === p.slot
+                const deg = (p.yaw * 180) / Math.PI
+                const speedRatio = Math.min(1, p.speed / FULL_SPEED)
+                const wakeLen = 8 + speedRatio * 20
+                const meta = SHIP_META[p.ship]
+
+                if (!alive) {
+                  return (
+                    <g
+                      key={p.slot}
+                      transform={`translate(${p.x}, ${p.z})`}
+                      pointerEvents="none"
+                      opacity="0.55"
+                    >
+                      <line
+                        x1="-6"
+                        y1="0"
+                        x2="6"
+                        y2="0"
+                        stroke="#3c4c57"
+                        strokeWidth="1.4"
+                      />
+                      <line
+                        x1="-2.5"
+                        y1="-3"
+                        x2="-2.5"
+                        y2="3"
+                        stroke="#3c4c57"
+                        strokeWidth="1.1"
+                      />
+                      <line
+                        x1="2.5"
+                        y1="-3"
+                        x2="2.5"
+                        y2="3"
+                        stroke="#3c4c57"
+                        strokeWidth="1.1"
+                      />
+                      <text
+                        x="0"
+                        y="10.5"
+                        textAnchor="middle"
+                        fontSize="6.5"
+                        fontWeight="700"
+                        fill="#425563"
+                      >
+                        침몰 ({meta.name})
+                      </text>
+                    </g>
+                  )
+                }
+
+                return (
+                  <g
+                    key={p.slot}
+                    transform={`translate(${p.x}, ${p.z})`}
+                    data-aim-id={isDuel && isFoe ? p.slot : undefined}
+                    className={
+                      isDuel && isFoe ? 'navchart-target-hit' : undefined
+                    }
+                    role={isDuel && isFoe ? 'button' : undefined}
+                    tabIndex={isDuel && isFoe ? 0 : undefined}
+                    aria-label={
+                      isDuel && isFoe
+                        ? `적함 ${meta.name}, 내구도 ${p.hp}/${p.maxHp}`
+                        : undefined
+                    }
+                    onKeyDown={(e) => {
+                      if (
+                        isDuel &&
+                        isFoe &&
+                        (e.key === 'Enter' || e.key === ' ')
+                      ) {
+                        e.preventDefault()
+                        act('aim', p.slot)
+                      }
+                    }}
+                  >
+                    {isDuel && isFoe && (
+                      <circle cx="0" cy="0" r="19" fill="transparent" />
+                    )}
+                    <circle
+                      cx="0"
+                      cy="0"
+                      r="15"
+                      fill="none"
+                      className="navchart-focus-ring"
+                    />
+
+                    {isSelf && (
+                      <circle
+                        cx="0"
+                        cy="0"
+                        r="16.5"
+                        fill="#145994"
+                        fillOpacity="0.09"
+                        stroke="#b98324"
+                        strokeWidth="1.4"
+                        strokeDasharray="4 3"
+                      />
+                    )}
+
+                    {picked && (
+                      <g className="navchart-anim-pulse">
+                        <circle
+                          cx="0"
+                          cy="0"
+                          r="17"
+                          fill="none"
+                          stroke="#b83227"
+                          strokeWidth="1.8"
+                          strokeDasharray="6 3"
+                        />
+                        <line
+                          x1="-21"
+                          y1="0"
+                          x2="-15"
+                          y2="0"
+                          stroke="#b83227"
+                          strokeWidth="1.4"
+                        />
+                        <line
+                          x1="15"
+                          y1="0"
+                          x2="21"
+                          y2="0"
+                          stroke="#b83227"
+                          strokeWidth="1.4"
+                        />
+                        <line
+                          x1="0"
+                          y1="-21"
+                          x2="0"
+                          y2="-15"
+                          stroke="#b83227"
+                          strokeWidth="1.4"
+                        />
+                        <line
+                          x1="0"
+                          y1="15"
+                          x2="0"
+                          y2="21"
+                          stroke="#b83227"
+                          strokeWidth="1.4"
+                        />
+                      </g>
+                    )}
+
+                    {/* Rotated ship orientation, animated wake & bow heading vector */}
+                    <g transform={`rotate(${deg.toFixed(2)})`}>
+                      {speedRatio > 0.05 && (
+                        <g
+                          stroke={isFoe ? '#b85046' : '#2a779e'}
+                          strokeWidth="1.05"
+                          strokeDasharray="4 3"
+                          opacity={0.45 + speedRatio * 0.4}
+                          className="navchart-anim-wake"
+                        >
+                          <line
+                            x1={-11}
+                            y1={-1.8}
+                            x2={-11 - wakeLen}
+                            y2={-4.6 - speedRatio * 3}
+                          />
+                          <line
+                            x1={-11}
+                            y1={1.8}
+                            x2={-11 - wakeLen}
+                            y2={4.6 + speedRatio * 3}
+                          />
+                        </g>
+                      )}
+
+                      <line
+                        x1="13"
+                        y1="0"
+                        x2={isSelf ? 32 : 24}
+                        y2="0"
+                        stroke={
+                          isFoe ? '#b83227' : isSelf ? '#12508a' : '#1b7899'
+                        }
+                        strokeWidth={isSelf ? 1.25 : 0.95}
+                        strokeDasharray="2.5 2.5"
+                        opacity="0.78"
+                      />
+                      <polygon
+                        points={
+                          isSelf ? '34,0 29,-2.4 29,2.4' : '26,0 22,-2 22,2'
+                        }
+                        fill={
+                          isFoe ? '#b83227' : isSelf ? '#12508a' : '#1b7899'
+                        }
+                        opacity="0.82"
+                      />
+
+                      <ShipSilhouette
+                        ship={p.ship}
+                        fill={
+                          isFoe ? '#d84b3e' : isSelf ? '#fdfaf2' : '#3296ba'
+                        }
+                        stroke={
+                          isFoe ? '#6d1711' : isSelf ? '#124a80' : '#0f4961'
+                        }
+                        isSelf={isSelf}
+                      />
+                    </g>
+
+                    {p.flight > 0 && (
+                      <circle
+                        cx="0"
+                        cy="0"
+                        r="25"
+                        fill="none"
+                        stroke="#2a799e"
+                        strokeWidth="0.9"
+                        strokeDasharray="2 4"
+                        opacity="0.65"
+                      />
+                    )}
+
+                    <g transform="translate(0, 18.5)" pointerEvents="none">
+                      <rect
+                        x="-26"
+                        y="-5.5"
+                        width="52"
+                        height={isDuel ? 14.5 : 11}
+                        rx="3"
+                        fill="#f8f2e4"
+                        fillOpacity="0.9"
+                        stroke={
+                          isFoe ? '#b83227' : isSelf ? '#12508a' : '#1c6d8a'
+                        }
+                        strokeWidth="0.7"
+                      />
+                      <text
+                        x="0"
+                        y="2.4"
+                        textAnchor="middle"
+                        fontSize="6.7"
+                        fontWeight="800"
+                        fill={
+                          isFoe ? '#8d1f17' : isSelf ? '#0f3d69' : '#13536b'
+                        }
+                      >
+                        {isSelf
+                          ? `기함 ${meta.name}`
+                          : isFoe
+                            ? `적 ${meta.name}`
+                            : `아군 ${meta.name}`}
+                      </text>
+                      {isDuel && (
+                        <g transform="translate(-20, 5.2)">
+                          <rect
+                            x="0"
+                            y="0"
+                            width="40"
+                            height="2.4"
+                            rx="1"
+                            fill="#d9cfb8"
+                          />
+                          <rect
+                            x="0"
+                            y="0"
+                            width={Math.max(0, (p.hp / p.maxHp) * 40)}
+                            height="2.4"
+                            rx="1"
+                            fill={isFoe ? '#cc3b2e' : '#1b6eb2'}
+                          />
+                        </g>
+                      )}
+                    </g>
+                  </g>
+                )
+              })}
+            </g>
+
+            {/* ==================== GRADUATED NAUTICAL NEATLINE MARGINS ==================== */}
+            <g pointerEvents="none">
+              <rect
+                x={-outer}
+                y={-outer}
+                width={outer * 2}
+                height={outer * 2}
+                fill="none"
+                stroke="#173247"
+                strokeWidth="1.6"
+              />
+              <rect
+                x={-outer - 6}
+                y={-outer - 6}
+                width={(outer + 6) * 2}
+                height={(outer + 6) * 2}
+                fill="none"
+                stroke="#173247"
+                strokeWidth="1.0"
+              />
+
+              {neatSegments.map((seg, i) => (
+                <g key={i}>
+                  <rect
+                    x={seg.from}
+                    y={-outer - 6}
+                    width={seg.to - seg.from}
+                    height={6}
+                    fill={seg.dark ? '#1c3e55' : '#f6efe0'}
+                    stroke="#173247"
+                    strokeWidth="0.6"
+                  />
+                  <rect
+                    x={seg.from}
+                    y={outer}
+                    width={seg.to - seg.from}
+                    height={6}
+                    fill={seg.dark ? '#1c3e55' : '#f6efe0'}
+                    stroke="#173247"
+                    strokeWidth="0.6"
+                  />
+                  <rect
+                    x={-outer - 6}
+                    y={seg.from}
+                    width={6}
+                    height={seg.to - seg.from}
+                    fill={seg.dark ? '#1c3e55' : '#f6efe0'}
+                    stroke="#173247"
+                    strokeWidth="0.6"
+                  />
+                  <rect
+                    x={outer}
+                    y={seg.from}
+                    width={6}
+                    height={seg.to - seg.from}
+                    fill={seg.dark ? '#1c3e55' : '#f6efe0'}
+                    stroke="#173247"
+                    strokeWidth="0.6"
+                  />
+                </g>
+              ))}
+
+              {(
+                [
+                  [-outer - 6, -outer - 6],
+                  [outer, -outer - 6],
+                  [-outer - 6, outer],
+                  [outer, outer],
+                ] as const
+              ).map(([cx, cy], idx) => (
+                <rect
+                  key={idx}
+                  x={cx}
+                  y={cy}
+                  width={6}
+                  height={6}
+                  fill="#173247"
+                />
+              ))}
+
+              {gridTicks.map((v) => {
+                const xLbl =
+                  v === 0
+                    ? '0'
+                    : v > 0
+                      ? `E${(v * 0.1).toFixed(0)}`
+                      : `W${(Math.abs(v) * 0.1).toFixed(0)}`
+                const zLbl =
+                  v === 0
+                    ? '0'
+                    : v < 0
+                      ? `N${(Math.abs(v) * 0.1).toFixed(0)}`
+                      : `S${(v * 0.1).toFixed(0)}`
+                return (
+                  <g key={v}>
+                    <text
+                      x={v}
+                      y={-outer - 10}
+                      textAnchor="middle"
+                      fontSize="7.2"
+                      fontWeight="700"
+                      fill="#1f3f55"
+                    >
+                      {xLbl}
+                    </text>
+                    <text
+                      x={v}
+                      y={outer + 15.5}
+                      textAnchor="middle"
+                      fontSize="7.2"
+                      fontWeight="700"
+                      fill="#1f3f55"
+                    >
+                      {xLbl}
+                    </text>
+                    <text
+                      x={-outer - 10}
+                      y={v + 2.5}
+                      textAnchor="end"
+                      fontSize="7.2"
+                      fontWeight="700"
+                      fill="#1f3f55"
+                    >
+                      {zLbl}
+                    </text>
+                    <text
+                      x={outer + 10}
+                      y={v + 2.5}
+                      textAnchor="start"
+                      fontSize="7.2"
+                      fontWeight="700"
+                      fill="#1f3f55"
+                    >
+                      {zLbl}
+                    </text>
+                  </g>
+                )
+              })}
+            </g>
+          </svg>
+
+          {/* Brief feedback toast */}
+          {toast && (
+            <div className="navchart-toast" role="status" aria-live="polite">
+              {toast}
+            </div>
+          )}
+        </div>
+
+        {/* Collapsible Legend Card */}
+        {showLegend && (
+          <section
+            className="navchart-card navchart-legend"
+            aria-label="해도 범례"
+          >
+            <div className="navchart-card-head">
+              <span className="navchart-card-title">해도 범례</span>
+              <button
+                type="button"
+                className="navchart-legend-close"
+                onClick={() => setShowLegend(false)}
+                aria-label="범례 접기"
+                title="범례 접기"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="navchart-legend-list">
+              <div className="navchart-legend-item">
+                <span className="navchart-legend-swatch" aria-hidden="true">
+                  <svg width="24" height="14" viewBox="-14 -7 28 14">
+                    <ShipSilhouette
+                      ship="iowa"
+                      fill="#fdfaf2"
+                      stroke="#124a80"
+                      isSelf
+                    />
+                  </svg>
+                </span>
+                <span>아군 기함 (선택 함선)</span>
+              </div>
+              <div className="navchart-legend-item">
+                <span className="navchart-legend-swatch" aria-hidden="true">
+                  <svg width="24" height="14" viewBox="-14 -7 28 14">
+                    <ShipSilhouette
+                      ship="iowa"
+                      fill="#3296ba"
+                      stroke="#0f4961"
+                    />
+                  </svg>
+                </span>
+                <span>아군 함선</span>
+              </div>
+              {isDuel ? (
+                <div className="navchart-legend-item">
+                  <span className="navchart-legend-swatch" aria-hidden="true">
+                    <svg width="24" height="14" viewBox="-14 -7 28 14">
+                      <ShipSilhouette
+                        ship="bismarck"
+                        fill="#d84b3e"
+                        stroke="#6d1711"
+                      />
+                    </svg>
+                  </span>
+                  <span>적함 (탭하여 조준)</span>
+                </div>
+              ) : (
+                <div className="navchart-legend-item">
+                  <span className="navchart-legend-swatch" aria-hidden="true">
+                    <svg width="24" height="16" viewBox="-12 -8 24 16">
+                      <polygon
+                        points="0,-6 4.5,4 -4.5,4"
+                        fill="#d64a38"
+                        stroke="#591812"
+                        strokeWidth="1"
+                      />
+                    </svg>
+                  </span>
+                  <span>표적 부표 (탭하여 조준)</span>
+                </div>
+              )}
+              <div className="navchart-legend-item">
+                <span className="navchart-legend-swatch" aria-hidden="true">
+                  <svg width="24" height="12" viewBox="0 0 24 12">
+                    <line
+                      x1="1"
+                      y1="6"
+                      x2="18"
+                      y2="6"
+                      stroke="#12508a"
+                      strokeWidth="2"
+                      strokeDasharray="4 3"
+                    />
+                    <polygon
+                      points="20,2.5 23.5,6 20,9.5 16.5,6"
+                      fill="#f7f0df"
+                      stroke="#12508a"
+                      strokeWidth="1.2"
+                    />
+                  </svg>
+                </span>
+                <span>설정 항로 및 경유점</span>
+              </div>
+              <div className="navchart-legend-item">
+                <span className="navchart-legend-swatch" aria-hidden="true">
+                  <svg width="24" height="12" viewBox="0 0 24 12">
+                    <line
+                      x1="1"
+                      y1="6"
+                      x2="23"
+                      y2="6"
+                      stroke="#8d3b5c"
+                      strokeWidth="1.6"
+                      strokeDasharray="5 3"
+                    />
+                  </svg>
+                </span>
+                <span>조준 방위선</span>
+              </div>
+              {isDuel && (
+                <>
+                  <div className="navchart-legend-item">
+                    <span className="navchart-legend-swatch" aria-hidden="true">
+                      <svg width="24" height="14" viewBox="0 0 24 14">
+                        <ellipse
+                          cx="12"
+                          cy="7"
+                          rx="10"
+                          ry="5.5"
+                          fill="#86bfd0"
+                          stroke="#256278"
+                          strokeWidth="1"
+                          strokeDasharray="2 2"
+                        />
+                        <ellipse
+                          cx="12"
+                          cy="7"
+                          rx="6.5"
+                          ry="3.5"
+                          fill="#efe3c5"
+                          stroke="#3c3123"
+                          strokeWidth="1"
+                        />
+                      </svg>
+                    </span>
+                    <span>섬 지형 · 얕은 암초</span>
+                  </div>
+                  <div className="navchart-legend-item">
+                    <span className="navchart-legend-swatch" aria-hidden="true">
+                      <svg width="24" height="14" viewBox="0 0 24 14">
+                        <circle
+                          cx="12"
+                          cy="7"
+                          r="6"
+                          fill="#26a37a2b"
+                          stroke="#177858"
+                          strokeWidth="1.3"
+                          strokeDasharray="3 2"
+                        />
+                        <line
+                          x1="9.5"
+                          y1="7"
+                          x2="14.5"
+                          y2="7"
+                          stroke="#146a4d"
+                          strokeWidth="1.5"
+                        />
+                        <line
+                          x1="12"
+                          y1="4.5"
+                          x2="12"
+                          y2="9.5"
+                          stroke="#146a4d"
+                          strokeWidth="1.5"
+                        />
+                      </svg>
+                    </span>
+                    <span>보급·수리 정박지</span>
+                  </div>
+                  <div className="navchart-legend-item">
+                    <span className="navchart-legend-swatch" aria-hidden="true">
+                      <svg width="24" height="14" viewBox="0 0 24 14">
+                        <circle
+                          cx="12"
+                          cy="7"
+                          r="5.5"
+                          fill="#d63e3128"
+                          stroke="#c5362b"
+                          strokeWidth="1.3"
+                          strokeDasharray="3 2"
+                        />
+                      </svg>
+                    </span>
+                    <span>적 주포 낙하 예고</span>
+                  </div>
+                </>
+              )}
+              <div className="navchart-legend-item">
+                <span className="navchart-legend-swatch" aria-hidden="true">
+                  <svg width="24" height="14" viewBox="0 0 24 14">
+                    <circle
+                      cx="12"
+                      cy="7"
+                      r="5.5"
+                      fill="none"
+                      stroke="#b57a17"
+                      strokeWidth="1.3"
+                      strokeDasharray="3 2"
+                    />
+                  </svg>
+                </span>
+                <span>거리환 · 사거리 원</span>
+              </div>
+              <div className="navchart-legend-item">
+                <span className="navchart-legend-swatch" aria-hidden="true">
+                  <svg width="24" height="12" viewBox="0 0 24 12">
+                    <line
+                      x1="2"
+                      y1="6"
+                      x2="17"
+                      y2="6"
+                      stroke="#1b5470"
+                      strokeWidth="1.6"
+                    />
+                    <polygon points="22,6 16,3 16,9" fill="#1b5470" />
+                  </svg>
+                </span>
+                <span>바람·해류 이동 방향</span>
+              </div>
+            </div>
+            <div className="navchart-legend-note">
+              표기된 수심(m) 및 외곽 연안 지형은 게임 항해 연출용 가상
+              자료입니다. 실제 항해에 사용할 수 없습니다.
+            </div>
+          </section>
+        )}
+      </div>
+
+      {/* ==================== BOTTOM CONTROLS DOCK ==================== */}
+      <div className="navchart-dock">
+        <div className="navchart-group" role="toolbar" aria-label="함선 명령">
+          <button
+            type="button"
+            onClick={() => act('stop')}
+            disabled={b.hp <= 0 || w.outcome !== 'playing'}
+            title="기관 정지 및 항로 취소"
+            aria-label="기관 정지"
+          >
+            <Square size={15} />
+            <span>정지</span>
+          </button>
+          <button
+            type="button"
+            className="navchart-btn--fire"
+            onClick={() => act('fire')}
+            disabled={!canFire}
+            title="조준 중인 대상에게 주포 발사"
+            aria-label={fireLabel}
+          >
+            <Crosshair size={16} />
+            <span>{fireLabel}</span>
+          </button>
+          <button
+            type="button"
+            className={showRings ? 'navchart-btn--active' : ''}
+            aria-pressed={showRings}
+            onClick={() => setShowRings((v) => !v)}
+            title="거리환 및 사거리 원 표시 전환"
+            aria-label="거리환 표시 전환"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              aria-hidden="true"
+            >
+              <circle cx="10" cy="10" r="7.5" strokeDasharray="3 2" />
+              <circle cx="10" cy="10" r="3.8" />
+              <circle cx="10" cy="10" r="1" fill="currentColor" />
+            </svg>
+            <span className="navchart-btn-txt">거리환</span>
+          </button>
+          <button
+            type="button"
+            className={showLegend ? 'navchart-btn--active' : ''}
+            aria-pressed={showLegend}
+            onClick={toggleLegend}
+            title="해도 범례 열기 또는 닫기"
+            aria-label="범례 표시 전환"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              aria-hidden="true"
+            >
+              <rect x="3" y="3.5" width="14" height="13" rx="2" />
+              <line x1="6.5" y1="7.5" x2="13.5" y2="7.5" />
+              <line x1="6.5" y1="10.5" x2="13.5" y2="10.5" />
+              <line x1="6.5" y1="13.5" x2="11" y2="13.5" />
+            </svg>
+            <span className="navchart-btn-txt">범례</span>
+          </button>
+        </div>
+
+        {cursorWorld && (
+          <div className="navchart-cursor-readout" aria-hidden="true">
+            {cursorWorld.inside ? '항로 지정 가능' : '작전 해역 외곽'} ·{' '}
+            {cursorWorld.x >= 0 ? 'E' : 'W'}
+            {(Math.abs(cursorWorld.x) * 0.1).toFixed(1)}km,{' '}
+            {cursorWorld.z <= 0 ? 'N' : 'S'}
+            {(Math.abs(cursorWorld.z) * 0.1).toFixed(1)}km ·{' '}
+            {fmtBearing(
+              toHeadingDeg(
+                Math.atan2(cursorWorld.z - b.z, cursorWorld.x - b.x),
+              ),
+            )}{' '}
+            (
+            {(
+              Math.hypot(cursorWorld.x - b.x, cursorWorld.z - b.z) * 0.1
+            ).toFixed(1)}
+            km)
+          </div>
+        )}
+
+        <div
+          className="navchart-group"
+          role="toolbar"
+          aria-label="해도 확대 및 시점 조절"
+        >
+          <button
+            type="button"
+            className="navchart-btn--icon"
+            onClick={() => zoomAt(zoom / 1.25)}
+            disabled={zoom <= MIN_ZOOM + 0.001}
+            aria-label="해도 축소"
+            title="축소 (-)"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              aria-hidden="true"
+            >
+              <line x1="4.5" y1="10" x2="15.5" y2="10" strokeLinecap="round" />
+            </svg>
+          </button>
+          <span className="navchart-zoom-val" aria-live="polite">
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            className="navchart-btn--icon"
+            onClick={() => zoomAt(zoom * 1.25)}
+            disabled={zoom >= MAX_ZOOM - 0.001}
+            aria-label="해도 확대"
+            title="확대 (+)"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              aria-hidden="true"
+            >
+              <line x1="10" y1="4.5" x2="10" y2="15.5" strokeLinecap="round" />
+              <line x1="4.5" y1="10" x2="15.5" y2="10" strokeLinecap="round" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPan(clampPan(b.x, b.z))
+              if (zoom < 1.35) setZoom(1.5)
+            }}
+            aria-label="내 함선 중심으로 이동"
+            title="기함 중심 보기"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              aria-hidden="true"
+            >
+              <circle cx="10" cy="10" r="4.5" />
+              <line x1="10" y1="2.2" x2="10" y2="5.2" strokeLinecap="round" />
+              <line x1="10" y1="14.8" x2="10" y2="17.8" strokeLinecap="round" />
+              <line x1="2.2" y1="10" x2="5.2" y2="10" strokeLinecap="round" />
+              <line x1="14.8" y1="10" x2="17.8" y2="10" strokeLinecap="round" />
+            </svg>
+            <span className="navchart-btn-txt">기함</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setZoom(1)
+              setPan({ x: 0, y: 0 })
+            }}
+            aria-label="해도 시점 초기화"
+            title="전체 해역 보기 (0)"
+          >
+            <RotateCcw size={15} />
+            <span className="navchart-btn-txt">초기화</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

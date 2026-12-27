@@ -1,5 +1,12 @@
 import { createRoot } from 'react-dom/client'
-import { useEffect, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import {
   Anchor,
   BookOpen,
@@ -10,7 +17,6 @@ import {
   Map,
   Sun,
   Sunset,
-  Compass,
   X,
   Square,
   Users,
@@ -27,6 +33,7 @@ import {
   CloudSun,
   CloudFog,
   CloudRain,
+  CloudLightning,
   Maximize2,
   Minimize2,
 } from 'lucide-react'
@@ -39,6 +46,9 @@ import {
   arenaLimit,
   mainRange,
   MIN_MAIN_RANGE,
+  HARBOR_ZONE,
+  isShotBlockedByTerrain,
+  shellDuration,
   firingArc,
   DUEL_ISLANDS,
   islandContour,
@@ -51,6 +61,10 @@ import { SHIP_PARTS, SHIP_SPECS, type PartId } from './ship'
 import type { Weather } from './sea'
 import { createAudio } from './audio'
 import './style.css'
+
+const Chart = lazy(() => import('./Chart'))
+const Carrier = lazy(() => import('./Carrier'))
+const Museum = lazy(() => import('./Museum'))
 
 const DUEL_CONTOURS = DUEL_ISLANDS.map((isl) => ({
   harbor: !!isl.harbor,
@@ -77,11 +91,12 @@ let w = solo(),
   target = 0,
   stopped = false,
   dusk = false,
-  weather: Weather = 'clear',
   panel = '',
   bookShip: ShipClass = 'iowa',
   bookTab: BookTab = 'overview',
   pendingFocus = false,
+  pendingReset = false,
+  prevWaiting = false,
   wide = false,
   audioMenu = false,
   isFullscreen = false,
@@ -92,6 +107,8 @@ const seenLaunched = new Set<string>()
 const seenResolved = new Set<string>()
 const seenCrashes = new Set<string>()
 let prevOutcome: World['outcome'] = 'playing'
+let prevFlash = false
+let prevPlayerHp = 100
 const sfx = createAudio()
 let muted = false
 let volume = sfx.getVolume()
@@ -100,6 +117,7 @@ let previous: World | undefined
 let received = 0
 let error = '',
   busy = false
+let joinAttempt = 0
 const isLan = !!(window as unknown as { __FLEET_LAN__?: boolean }).__FLEET_LAN__
 const endpoint =
   (import.meta.env.VITE_GAME_URL as string | undefined) ||
@@ -123,10 +141,14 @@ const resetFeedback = () => {
   seenResolved.clear()
   seenCrashes.clear()
   prevOutcome = 'playing'
+  prevFlash = false
+  prevPlayerHp = 100
 }
 
 const syncFullscreen = () => {
-  const doc = document as Document & { webkitFullscreenElement?: Element | null }
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element | null
+  }
   isFullscreen = !!(doc.fullscreenElement ?? doc.webkitFullscreenElement)
 }
 document.addEventListener('fullscreenchange', syncFullscreen)
@@ -169,7 +191,26 @@ const world = (() => {
   }
 })()
 
+function blurCrewInput(scope?: Node | null) {
+  const el = document.activeElement
+  if (
+    el instanceof HTMLInputElement &&
+    (scope ? scope.contains(el) : el.closest('.crew-form'))
+  )
+    el.blur()
+}
+
 function close() {
+  if (panel === 'crew') {
+    blurCrewInput()
+    joinAttempt++
+    busy = false
+  }
+  if (panel === 'museum') {
+    panel = 'book'
+    pendingFocus = true
+    return
+  }
   if (panel === 'book') {
     bookTab = 'overview'
     pendingFocus = false
@@ -198,8 +239,46 @@ function act(k: string, v?: unknown) {
     return
   }
   if (k === 'weather') {
-    weather =
-      weather === 'clear' ? 'fog' : weather === 'fog' ? 'storm' : 'clear'
+    const cur = w.weather ?? 'clear'
+    const next: Weather =
+      cur === 'clear'
+        ? 'fog'
+        : cur === 'fog'
+          ? 'storm'
+          : cur === 'storm'
+            ? 'typhoon'
+            : 'clear'
+    const label =
+      next === 'clear'
+        ? '맑음'
+        : next === 'fog'
+          ? '안개'
+          : next === 'storm'
+            ? '폭풍우 (파도·산포↑)'
+            : '태풍 (강풍·표류/산포↑)'
+    if (room) {
+      if (w.hostSlot === me()?.slot) {
+        room.send('weather', next)
+        notice = {
+          text: `날씨: ${label}`,
+          tone: next === 'typhoon' ? 'hurt' : 'miss',
+          until: performance.now() + 1500,
+        }
+      } else {
+        notice = {
+          text: '방장만 전장 날씨를 바꿀 수 있어요',
+          tone: 'miss',
+          until: performance.now() + 1500,
+        }
+      }
+    } else {
+      w.weather = next
+      notice = {
+        text: `날씨: ${label}`,
+        tone: next === 'typhoon' ? 'hurt' : 'miss',
+        until: performance.now() + 1500,
+      }
+    }
     return
   }
   if (k === 'audioMenu') {
@@ -224,8 +303,14 @@ function act(k: string, v?: unknown) {
     return
   }
   if (k === 'map') {
+    audioMenu = false
     wide = !wide
-    world.reset(wide)
+    return
+  }
+  if ((k === 'carrier' || k === 'museum') && !room) {
+    audioMenu = false
+    wide = false
+    panel = k
     return
   }
   if (k === 'pause') {
@@ -233,7 +318,8 @@ function act(k: string, v?: unknown) {
     return
   }
   if (k === 'reset') {
-    world.reset((wide = false))
+    wide = false
+    pendingReset = true
     return
   }
   if (k === 'bookShip') {
@@ -265,6 +351,7 @@ function act(k: string, v?: unknown) {
   }
   if (k === 'ship') {
     if (room) return
+    const weather = w.weather
     ship = ship === 'iowa' ? 'bismarck' : 'iowa'
     if (w.mode === 'duel') {
       w = duel(w.difficulty, ship)
@@ -273,15 +360,18 @@ function act(k: string, v?: unknown) {
       w = solo(ship)
       target = 0
     }
+    w.weather = weather
     stopped = false
     audioMenu = false
     resetFeedback()
     close()
-    world.reset((wide = false))
+    wide = false
+    pendingReset = true
     return
   }
   if (k === 'mode') {
     if (room) return
+    const prevWeather = w.weather ?? 'clear'
     if (v === 'training') {
       w = solo(ship)
       slot = 0
@@ -291,16 +381,19 @@ function act(k: string, v?: unknown) {
       slot = 0
       target = 1
     }
+    w.weather = prevWeather
     stopped = false
     audioMenu = false
     resetFeedback()
     close()
-    world.reset((wide = false))
+    wide = false
+    pendingReset = true
     return
   }
   if (k === 'again') {
     if (room) room.send(k)
     else {
+      const prevWeather = w.weather ?? 'clear'
       if (w.mode === 'duel') {
         w = duel(w.difficulty, ship)
         target = 1
@@ -308,11 +401,13 @@ function act(k: string, v?: unknown) {
         w = solo(ship)
         target = 0
       }
+      w.weather = prevWeather
       slot = 0
       stopped = false
       resetFeedback()
       close()
-      world.reset((wide = false))
+      wide = false
+      pendingReset = true
     }
     return
   }
@@ -330,10 +425,12 @@ async function join(
   opts: { createMode: CreateMode; ship: ShipClass },
 ) {
   if (!endpoint || busy) return
+  const attempt = ++joinAttempt
   busy = true
   error = ''
   try {
     const { ColyseusSDK } = await import('@colyseus/sdk')
+    if (attempt !== joinAttempt) return
     const sdk = new ColyseusSDK(endpoint)
     const r = code
       ? await sdk.joinById(code, { invite, ship: opts.ship })
@@ -343,6 +440,10 @@ async function join(
           difficulty: opts.createMode === 'pvp-normal' ? 'normal' : 'easy',
           ship: opts.ship,
         })
+    if (attempt !== joinAttempt || panel !== 'crew') {
+      void r.leave()
+      return
+    }
     room = r
     previous = undefined
     received = 0
@@ -352,7 +453,8 @@ async function join(
     })
     r.onMessage('state', (state: World) => {
       if (room !== r) return
-      previous = received && state.time > w.time && !state.waiting ? w : undefined
+      previous =
+        received && state.time > w.time && !state.waiting ? w : undefined
       received = performance.now()
       w = state
     })
@@ -371,9 +473,10 @@ async function join(
     stopped = false
     close()
   } catch {
-    error = '초대 암호와 방 번호를 확인해 주세요.'
+    if (attempt === joinAttempt && panel === 'crew')
+      error = '초대 암호와 방 번호를 확인해 주세요.'
   } finally {
-    busy = false
+    if (attempt === joinAttempt) busy = false
   }
 }
 
@@ -446,7 +549,11 @@ function frame(now: number) {
             if (s.from === slot) {
               world.shake(s.salvo === 'broadside' ? 0.42 : 0.3)
               if (w.mode === 'duel' && s.salvo === 'broadside') {
-                notice = { text: '전포탑 일제 사격!', tone: 'glance', until: now + 1100 }
+                notice = {
+                  text: '전포탑 일제 사격!',
+                  tone: 'glance',
+                  until: now + 1100,
+                }
               }
             }
             if (w.mode === 'duel' && s.team !== playerTeam) sfx.warning()
@@ -455,15 +562,31 @@ function frame(now: number) {
       }
       if (s.resolved && !seenResolved.has(key)) {
         seenResolved.add(key)
-        const dist = Math.hypot(s.tx - playerBoat.x, s.tz - playerBoat.z)
-        if (w.mode === 'duel' && (s.result === 'hit' || s.result === 'glance')) {
+        const ix = s.ix ?? s.tx
+        const iz = s.iz ?? s.tz
+        const dist = Math.hypot(ix - playerBoat.x, iz - playerBoat.z)
+        if (w.mode === 'duel' && s.result === 'terrain') {
+          sfx.terrainHit(dist)
+          if (s.team === playerTeam && s.caliber === 'main') {
+            notice = {
+              text: '지형 충돌! 산에 가로막힘',
+              tone: 'miss',
+              until: now + 1500,
+            }
+          }
+        } else if (
+          w.mode === 'duel' &&
+          (s.result === 'hit' || s.result === 'glance')
+        ) {
           const playerHurt = s.team !== playerTeam
-          sfx.hit(s.result === 'glance', playerHurt, dist)
-          if (playerHurt) world.shake(s.result === 'hit' ? 0.55 : 0.25)
+          const critical = s.zone === 'citadel' && s.result === 'hit'
+          sfx.hit(s.result === 'glance', playerHurt, dist, critical)
+          if (playerHurt)
+            world.shake(critical ? 0.72 : s.result === 'hit' ? 0.55 : 0.25)
         } else {
           sfx.splash(dist)
         }
-        if (w.mode === 'duel') {
+        if (w.mode === 'duel' && s.result !== 'terrain') {
           if (s.team === playerTeam) {
             if (s.caliber === 'secondary') {
               if (s.damage > 0)
@@ -472,6 +595,30 @@ function frame(now: number) {
                   tone: 'hit',
                   until: now + 1100,
                 }
+            } else if (s.zone === 'citadel' && s.result === 'hit') {
+              notice = {
+                text: '집중방호 관통! -' + s.damage,
+                tone: 'hit',
+                until: now + 1650,
+              }
+            } else if (s.zone === 'turret' && s.result === 'hit') {
+              notice = {
+                text: '포탑 구역 명중! -' + s.damage,
+                tone: 'hit',
+                until: now + 1500,
+              }
+            } else if (s.zone === 'bow' && s.damage > 0) {
+              notice = {
+                text: '함수 피격 -' + s.damage,
+                tone: 'glance',
+                until: now + 1400,
+              }
+            } else if (s.zone === 'stern' && s.damage > 0) {
+              notice = {
+                text: '함미·조타 피격 -' + s.damage,
+                tone: 'glance',
+                until: now + 1400,
+              }
             } else if (s.result === 'hit')
               notice = {
                 text: '명중! -' + s.damage,
@@ -486,13 +633,25 @@ function frame(now: number) {
               }
             else notice = { text: '빗나감', tone: 'miss', until: now + 1300 }
           } else {
-            if (s.damage > 0)
+            if (s.damage > 0) {
+              const hurtText =
+                s.caliber === 'main' &&
+                s.zone === 'citadel' &&
+                s.result === 'hit'
+                  ? '집중방호 피격! -' + s.damage
+                  : s.caliber === 'main' && s.zone === 'turret'
+                    ? '포탑 충격! -' + s.damage
+                    : s.caliber === 'main' && s.zone === 'bow'
+                      ? '함수 피격 -' + s.damage
+                      : s.caliber === 'main' && s.zone === 'stern'
+                        ? '함미·추진 충격! -' + s.damage
+                        : '피격! -' + s.damage
               notice = {
-                text: '피격! -' + s.damage,
+                text: hurtText,
                 tone: 'hurt',
-                until: now + 1600,
+                until: now + 1650,
               }
-            else if (s.caliber === 'main')
+            } else if (s.caliber === 'main')
               notice = { text: '회피 성공!', tone: 'hit', until: now + 1300 }
           }
         }
@@ -519,13 +678,22 @@ function frame(now: number) {
         }
       }
     }
+    if (playerBoat.hp > prevPlayerHp && playerBoat.harbor === 'repair') {
+      sfx.repairTick()
+    }
+    prevPlayerHp = playerBoat.hp
+    const activeWeather = w.weather ?? 'clear'
     sfx.updateAmbience({
       speedRatio: playerBoat.speed / FULL_SPEED,
-      weather,
+      weather: activeWeather,
       scoutActive: playerBoat.flight > 0,
       active: !stopped && !panel && !w.waiting && w.outcome === 'playing',
     })
   }
+  if (prevWaiting && !w.waiting && w.mode === 'duel') {
+    pendingReset = true
+  }
+  prevWaiting = w.waiting
   if (w.mode === 'training') {
     if (w.targets.length > 0 && !w.targets[target]?.hp)
       target = Math.max(
@@ -549,8 +717,25 @@ function frame(now: number) {
   const display = displayState(now)
   const player = display.boats.find((b) => b.slot === slot)
   const inspect = currentInspect()
-  if (player) {
-    world.draw(display, player, target, dusk, weather, inspect)
+  if (w.waiting || myOutcome !== 'playing' || panel) wide = false
+  if (player && !wide && panel !== 'carrier' && panel !== 'museum') {
+    const lightning = world.draw(
+      display,
+      player,
+      target,
+      dusk,
+      display.weather ?? 'clear',
+      inspect,
+    )
+    if (pendingReset && !inspect) {
+      world.reset(wide, display.mode)
+      pendingReset = false
+    }
+    if (lightning && !prevFlash && !stopped && !panel && !w.waiting) {
+      sfx.thunder()
+      world.shake(0.18)
+    }
+    prevFlash = lightning
     if (pendingFocus && inspect) {
       world.focusPart(inspect.ship, inspect.part)
       pendingFocus = false
@@ -564,7 +749,8 @@ addEventListener('keydown', (e) => {
   sfx.unlock()
   if (e.target instanceof HTMLInputElement || e.repeat) return
   if (e.key === 'Escape') {
-    if (audioMenu) audioMenu = false
+    if (wide) wide = false
+    else if (audioMenu) audioMenu = false
     else if (panel) close()
     else act('pause')
     return
@@ -586,11 +772,19 @@ function CrewForm({ defaultShip }: { defaultShip: ShipClass }) {
   const [createMode, setCreateMode] = useState<CreateMode>('training')
   const [joinShip, setJoinShip] = useState<ShipClass>(defaultShip)
   const [code, setCode] = useState('')
+  const formRef = useRef<HTMLFormElement>(null)
+  useLayoutEffect(() => {
+    const form = formRef.current
+    return () => blurCrewInput(form)
+  }, [])
   return (
     <form
+      ref={formRef}
+      className="crew-form"
       onSubmit={(e) => {
         e.preventDefault()
         const data = new FormData(e.currentTarget)
+        blurCrewInput(e.currentTarget)
         void join(String(data.get('key')), code.trim(), {
           createMode,
           ship: joinShip,
@@ -608,10 +802,16 @@ function CrewForm({ defaultShip }: { defaultShip: ShipClass }) {
       />
       <input
         name="code"
+        autoCapitalize="none"
+        autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
         inputMode={isLan ? 'numeric' : undefined}
         value={code}
         onChange={(e) => setCode(e.target.value)}
-        placeholder={isLan ? '방 번호 4자리 · 비우면 새 방' : '방 번호 · 비우면 새 방'}
+        placeholder={
+          isLan ? '방 번호 4자리 · 비우면 새 방' : '방 번호 · 비우면 새 방'
+        }
         maxLength={12}
       />
       {!code.trim() && (
@@ -672,12 +872,15 @@ function App() {
   const b = me()
   if (!b) return null
   const mySpec = SHIP_SPECS[b.ship]
+  const weather: Weather = w.weather ?? 'clear'
   const isDuel = w.mode === 'duel'
   const isNormal = isDuel && w.difficulty === 'normal'
   const lobbyOpen = !!room && isDuel && w.waiting
   const isHost = !room || w.hostSlot === b.slot
   const myOutcome = lobbyOpen ? 'playing' : outcomeFor(w, b.team)
   const overlayOpen = !!panel || lobbyOpen
+  const crewFormOpen =
+    myOutcome === 'playing' && !lobbyOpen && panel === 'crew' && !room
   const team0 = w.boats.filter((o) => o.team === 0)
   const team1 = w.boats.filter((o) => o.team === 1)
   const team0Alive = team0.filter((o) => o.hp > 0).length
@@ -694,10 +897,45 @@ function App() {
     isNormal && !!enemy && enemy.hp > 0 && distToEnemy > maxGunRange
   const tooClose =
     isNormal && !!enemy && enemy.hp > 0 && distToEnemy < MIN_MAIN_RANGE
+  const terrainBlocked =
+    isDuel &&
+    !!enemy &&
+    enemy.hp > 0 &&
+    isShotBlockedByTerrain(
+      w.mode,
+      b.x,
+      b.z,
+      enemy.x,
+      enemy.z,
+      'main',
+      shellDuration(w, b, distToEnemy),
+    )
+  const harborMsg =
+    isDuel && b.hp > 0 && b.harbor !== 'none'
+      ? b.harbor === 'repair'
+        ? {
+            text: `항구 수리·보급 중 (잔여 물자 ${b.supply})`,
+            tone: 'hit',
+          }
+        : b.harbor === 'resupply'
+          ? { text: '항구 탄약 보급 중 (재장전 가속)', tone: 'hit' }
+          : b.harbor === 'fast'
+            ? { text: '항구 도착 · 속력을 줄이면 수리 시작', tone: 'glance' }
+            : b.harbor === 'contested'
+              ? {
+                  text: '항구 교전 중 · 적함 격퇴 후 수리 가능',
+                  tone: 'warn',
+                }
+              : { text: '항구 수리 물자 소진 · 탄약 보급 중', tone: 'miss' }
+      : null
   const arc =
     enemy && enemy.hp > 0 ? firingArc(b, enemy.x, enemy.z) : 'broadside'
   const arcLabel =
-    arc === 'broadside' ? '일제 사격' : arc === 'fore' ? '선수 포탑' : '함미 포탑'
+    arc === 'broadside'
+      ? '일제 사격'
+      : arc === 'fore'
+        ? '선수 포탑'
+        : '함미 포탑'
 
   const lim = arenaLimit(w.mode)
   const hit = w.targets.reduce((n, t) => n + 3 - t.hp, 0)
@@ -707,7 +945,9 @@ function App() {
     myOutcome === 'playing' &&
     !overlayOpen &&
     !stopped &&
-    w.shots.some((s) => !s.resolved && s.team !== b.team && s.caliber === 'main')
+    w.shots.some(
+      (s) => !s.resolved && s.team !== b.team && s.caliber === 'main',
+    )
   const fireDisabled = isDuel
     ? blocked ||
       overlayOpen ||
@@ -725,6 +965,32 @@ function App() {
       ? SHIP_PARTS[bookShip].find((p) => p.id === bookTab)
       : undefined
 
+  if (panel === 'carrier' || panel === 'museum' || wide)
+    return (
+      <Suspense
+        fallback={
+          <button
+            className="scene-loading"
+            onClick={() => (wide ? act('map') : close())}
+          >
+            준비 중 · 돌아가기
+          </button>
+        }
+      >
+        {panel === 'carrier' ? (
+          <Carrier
+            weather={weather}
+            initialMuted={muted || volume <= 0.01}
+            onClose={close}
+          />
+        ) : panel === 'museum' ? (
+          <Museum ship={bookShip} onClose={close} />
+        ) : (
+          <Chart w={w} b={b} target={target} act={act} />
+        )}
+      </Suspense>
+    )
+
   return (
     <>
       <header>
@@ -737,6 +1003,16 @@ function App() {
           </div>
         </div>
         <div className="tools">
+          {!room && !panel && myOutcome === 'playing' && (
+            <button
+              className="flight-entry"
+              title="다이호 항모 출격 훈련"
+              onClick={() => act('carrier')}
+            >
+              <Plane />
+              다이호
+            </button>
+          )}
           {!room && (
             <button title="함선 변경" onClick={() => act('ship')}>
               <Ship />
@@ -777,13 +1053,18 @@ function App() {
           <button title="시간대 변경" onClick={() => act('time')}>
             {dusk ? <Sunset /> : <Sun />}
           </button>
-          <button title="날씨 변경" onClick={() => act('weather')}>
+          <button
+            title={`날씨 변경 (${weather === 'clear' ? '맑음' : weather === 'fog' ? '안개' : weather === 'storm' ? '폭풍우' : '태풍'})`}
+            onClick={() => act('weather')}
+          >
             {weather === 'clear' ? (
               <CloudSun />
             ) : weather === 'fog' ? (
               <CloudFog />
-            ) : (
+            ) : weather === 'storm' ? (
               <CloudRain />
+            ) : (
+              <CloudLightning />
             )}
           </button>
           <div className="audio-wrap">
@@ -848,7 +1129,9 @@ function App() {
               <div className="hp-row">
                 <span>
                   {mySpec.name}
-                  {w.boats.length > 2 ? ` (${b.team === 0 ? 'A팀' : 'B팀'})` : ''}
+                  {w.boats.length > 2
+                    ? ` (${b.team === 0 ? 'A팀' : 'B팀'})`
+                    : ''}
                 </span>
                 <em>
                   {b.hp} / {b.maxHp}
@@ -908,6 +1191,16 @@ function App() {
                     <span className={arc === 'broadside' ? 'tag-gold' : ''}>
                       {arcLabel}
                     </span>
+                    {terrainBlocked && (
+                      <span className="tag-warn">산악 차폐</span>
+                    )}
+                    {(weather === 'storm' || weather === 'typhoon') && (
+                      <span className="tag-warn">
+                        {weather === 'typhoon'
+                          ? '태풍·표류/산포↑'
+                          : '폭풍·산포↑'}
+                      </span>
+                    )}
                   </div>
                 </>
               )}
@@ -915,7 +1208,9 @@ function App() {
           ) : (
             <>
               <small>
-                {room ? '협동 훈련  ·  ' + w.boats.length + ' / 8' : '사격 훈련'}{' '}
+                {room
+                  ? '협동 훈련  ·  ' + w.boats.length + ' / 8'
+                  : '사격 훈련'}{' '}
                 &nbsp; / &nbsp; 01
               </small>
               <strong>
@@ -935,6 +1230,7 @@ function App() {
       {!overlayOpen &&
         (incoming ||
           notice ||
+          harborMsg ||
           (room && isDuel && b.hp <= 0 && myOutcome === 'playing') ||
           performance.now() < fsTipUntil) && (
           <div className="alerts">
@@ -946,7 +1242,12 @@ function App() {
                 <AlertTriangle size={17} />적 포탄 접근! 선회로 회피
               </div>
             )}
-            {notice && <div className={'alert ' + notice.tone}>{notice.text}</div>}
+            {harborMsg && (
+              <div className={'alert ' + harborMsg.tone}>{harborMsg.text}</div>
+            )}
+            {notice && (
+              <div className={'alert ' + notice.tone}>{notice.text}</div>
+            )}
             {performance.now() < fsTipUntil && (
               <div className="alert miss">
                 브라우저 &apos;공유 → 홈 화면에 추가&apos;로 전체화면을 쓸 수
@@ -960,20 +1261,18 @@ function App() {
         !b.goal &&
         b.speed === 0 &&
         !w.shots.length &&
-        (isDuel ? (
-          w.time < 5 && (
-            <div className="hint">
-              {isNormal
-                ? '사정권 안으로 접근하고 측면을 돌려 일제 사격하세요'
-                : '적 포탄의 붉은 원을 보고 선회해 피하세요'}
-            </div>
-          )
-        ) : (
-          hit === 0 &&
-          b.flight === 0 && (
-            <div className="hint">바다를 눌러 이동 · 드래그로 둘러보기</div>
-          )
-        ))}
+        (isDuel
+          ? w.time < 5 && (
+              <div className="hint">
+                {isNormal
+                  ? '사정권 안으로 접근하고 측면을 돌려 일제 사격하세요'
+                  : '적 포탄의 붉은 원을 보고 선회해 피하세요'}
+              </div>
+            )
+          : hit === 0 &&
+            b.flight === 0 && (
+              <div className="hint">바다를 눌러 이동 · 드래그로 둘러보기</div>
+            ))}
       {!overlayOpen && (
         <footer>
           <section className="info">
@@ -1026,8 +1325,8 @@ function App() {
               {b.flight > 0 ? Math.ceil(b.flight) + '초' : '수상기'}
             </button>
             <button onClick={() => act('map')}>
-              {wide ? <Compass /> : <Map />}
-              {wide ? '복귀' : '해도'}
+              <Map />
+              해도
             </button>
           </nav>
           <section className="radar">
@@ -1057,6 +1356,24 @@ function App() {
                       strokeWidth={6}
                     />
                   ))}
+                {isDuel && (
+                  <g>
+                    <circle
+                      cx={HARBOR_ZONE.x}
+                      cy={HARBOR_ZONE.z}
+                      r={HARBOR_ZONE.r}
+                      fill="#2ec49222"
+                      stroke="#55eba8cc"
+                      strokeWidth={3}
+                      strokeDasharray="8 6"
+                    />
+                    <path
+                      d={`M ${HARBOR_ZONE.x - 7} ${HARBOR_ZONE.z} H ${HARBOR_ZONE.x + 7} M ${HARBOR_ZONE.x} ${HARBOR_ZONE.z - 7} V ${HARBOR_ZONE.z + 7}`}
+                      stroke="#a4ffda"
+                      strokeWidth={3}
+                    />
+                  </g>
+                )}
                 {isNormal && b.hp > 0 && (
                   <>
                     <circle
@@ -1200,6 +1517,11 @@ function App() {
               함선 비교
             </button>
           </div>
+          {!room && (
+            <button className="tour-entry" onClick={() => act('museum')}>
+              <Ship /> 3D 전시실 · 단면과 갑판 산책
+            </button>
+          )}
           {bookTab === 'compare' ? (
             <div className="compare">
               <div className="cmp-row">
@@ -1292,18 +1614,19 @@ function App() {
                 수치예요.
               </p>
               <div className="book-sources">
-                {[...SHIP_SPECS.iowa.sources, ...SHIP_SPECS.bismarck.sources].map(
-                  (src) => (
-                    <a
-                      key={src.url}
-                      href={src.url}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {src.label}
-                    </a>
-                  ),
-                )}
+                {[
+                  ...SHIP_SPECS.iowa.sources,
+                  ...SHIP_SPECS.bismarck.sources,
+                ].map((src) => (
+                  <a
+                    key={src.url}
+                    href={src.url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {src.label}
+                  </a>
+                ))}
               </div>
             </div>
           ) : (
@@ -1368,7 +1691,7 @@ function App() {
         lobbyOpen ||
         panel === 'help' ||
         panel === 'crew') && (
-        <div className="shade">
+        <div className={crewFormOpen ? 'shade crew-shade' : 'shade'}>
           <section className="modal">
             {myOutcome !== 'playing' ? (
               isDuel ? (
@@ -1387,10 +1710,10 @@ function App() {
                   </h2>
                   <p>
                     {myOutcome === 'win'
-                      ? (w.boats.length > 2
-                          ? '적 함대를 제압했어요.'
-                          : (enemySpec ? enemySpec.name + '를' : '적함을') +
-                            ' 제압했어요.')
+                      ? w.boats.length > 2
+                        ? '적 함대를 제압했어요.'
+                        : (enemySpec ? enemySpec.name + '를' : '적함을') +
+                          ' 제압했어요.'
                       : myOutcome === 'draw'
                         ? '양측이 동시에 전투력을 잃었어요.'
                         : '다음에는 붉은 예고 원을 보고 선회해 보세요.'}
@@ -1460,9 +1783,7 @@ function App() {
               )
             ) : lobbyOpen && room ? (
               <div className="lobby">
-                <small>
-                  PvP 대기실 &nbsp; · &nbsp; {w.boats.length} / 8
-                </small>
+                <small>PvP 대기실 &nbsp; · &nbsp; {w.boats.length} / 8</small>
                 <h2>방 번호 {room.roomId}</h2>
                 <div className="lobby-row">
                   <span>난이도</span>
@@ -1484,6 +1805,39 @@ function App() {
                   ) : (
                     <span className="spec-chip">
                       {w.difficulty === 'easy' ? '초급' : '중급'}
+                    </span>
+                  )}
+                </div>
+                <div className="lobby-row">
+                  <span>날씨</span>
+                  {isHost ? (
+                    <div className="join-row">
+                      {(
+                        [
+                          ['clear', '맑음'],
+                          ['fog', '안개'],
+                          ['storm', '폭풍'],
+                          ['typhoon', '태풍'],
+                        ] as const
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          className={weather === id ? 'active' : ''}
+                          onClick={() => room?.send('weather', id)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="spec-chip">
+                      {weather === 'clear'
+                        ? '맑음'
+                        : weather === 'fog'
+                          ? '안개'
+                          : weather === 'storm'
+                            ? '폭풍우'
+                            : '태풍'}
                     </span>
                   )}
                 </div>
@@ -1575,10 +1929,35 @@ function App() {
                   <>
                     <small>함장 안내서</small>
                     <h2>사격 훈련과 해전</h2>
+                    {!room && (
+                      <p>
+                        <b>다이호</b>에서 항모 출격 훈련을 시작해요. 전함을
+                        구석구석 살펴보려면 <b>대백과 → 3D 전시실</b>을 눌러요.
+                        돌아올 때까지 혼자 하던 전투는 멈춰요.
+                      </p>
+                    )}
+                    <p>
+                      <b>해도</b>에서 항로와 날씨를 확인해요. 해도를 보는
+                      동안에도 바다에서는 시간이 흘러요.
+                    </p>
                     <p>
                       오른쪽 위 버튼으로 <b>함선</b>(아이오와·비스마르크),{' '}
-                      <b>날씨</b>(맑음·안개·폭풍우), <b>소리/음량</b>,{' '}
+                      <b>날씨</b>(맑음·안개·폭풍우·태풍), <b>소리/음량</b>,{' '}
                       <b>전체화면</b>을 바꿀 수 있어요.
+                    </p>
+                    <p>
+                      파도가 높은 <b>폭풍우·태풍</b>에서는 속력이 줄고 바람에
+                      밀리며(항구 안은 잔잔함), 포탄 분산도 커져요. 선체{' '}
+                      <b>중앙 집중방호</b>에 측면 직각으로 맞으면
+                      치명타(1.35배),
+                      <b>포탑 구역</b>은 재장전 지연, <b>함미</b>는 일시 감속이
+                      발생해요.
+                    </p>
+                    <p>
+                      포탄 경로에 높은 산이 있으면 <b>지형 충돌</b>로 막히니
+                      섬을 돌아 사격하세요. 남동쪽 <b>항구(초록 점선 원)</b>에
+                      들어가 속력을 줄이면 <b>수리와 탄약 보급</b>(재장전
+                      가속)이 이뤄져요.
                     </p>
                     <p>
                       <b>중급 해전</b>에서는 주포 사거리(노란 점선)와{' '}

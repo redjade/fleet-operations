@@ -1,6 +1,13 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { DUEL_ISLANDS, islandEval, type IslandDef, type Mode } from './sim'
+import {
+  DUEL_ISLANDS,
+  HARBOR_ANCHOR,
+  duelIslandHeight,
+  islandEval,
+  type IslandDef,
+  type Mode,
+} from './sim'
 
 // A single seabed height field drives both the shoreline and the offshore reef.
 const size = 1024
@@ -88,6 +95,7 @@ function buildMeshPatches(
   rng: () => number,
   skipFn?: (x: number, z: number) => boolean,
   onVertex?: (x: number, y: number, z: number, ny: number) => void,
+  clearZone?: (x: number, z: number) => boolean,
 ) {
   const trees: number[][] = [],
     boulders: number[][] = []
@@ -120,10 +128,15 @@ function buildMeshPatches(
           y < 31 &&
           n.y > 0.83 &&
           rng() < 0.125 * stride &&
-          Math.max(Math.abs(x), Math.abs(z)) < 400
+          Math.max(Math.abs(x), Math.abs(z)) < 400 &&
+          !(clearZone && clearZone(x, z))
         )
           trees.push([x, y, z, 0.6 + rng() * 1.02])
-        if (Math.abs(y) < 1.2 && rng() < 0.066 * stride)
+        if (
+          Math.abs(y) < 1.2 &&
+          rng() < 0.066 * stride &&
+          !(clearZone && clearZone(x, z))
+        )
           boulders.push([x, y, z, 0.6 + rng() * 2.2])
         return id
       }
@@ -197,11 +210,7 @@ function stampDuelIsland(heights: Float32Array, isl: IslandDef) {
       const rock = relief(x, z)
       let altitude: number
       if (ev.normDist <= 1) {
-        altitude =
-          Math.pow(Math.max(0, 1 - ev.normDist), 0.78) *
-            isl.h *
-            (0.64 + 0.44 * rock) +
-          0.6 * (rock - 0.5)
+        altitude = duelIslandHeight(isl, x, z) + 0.45 * (rock - 0.5)
       } else {
         const drop = (ev.normDist - 1) / 0.85
         altitude = mix(-0.15, -24, Math.min(1, Math.pow(drop, 1.15)))
@@ -262,8 +271,10 @@ export function archipelago(scene: T.Scene, detail: boolean) {
   const fog = { value: 0 }
   const weatherFog = { value: 0 }
   const weatherStorm = { value: 0 }
+  const weatherTyphoon = { value: 0 }
+  const flash = { value: 0 }
   const rockMat = new T.ShaderMaterial({
-    uniforms: { dusk: fog, weatherFog, weatherStorm },
+    uniforms: { dusk: fog, weatherFog, weatherStorm, weatherTyphoon, flash },
     vertexShader: `
   varying vec3 world,nrm;
   void main(){
@@ -275,7 +286,7 @@ export function archipelago(scene: T.Scene, detail: boolean) {
     gl_Position=projectionMatrix*modelViewMatrix*vec4(world,1.);
   }`,
     fragmentShader: `
-  uniform float dusk,weatherFog,weatherStorm;varying vec3 world,nrm;
+  uniform float dusk,weatherFog,weatherStorm,weatherTyphoon,flash;varying vec3 world,nrm;
   float h(vec2 a){
     vec3 p=fract(a.xyx*vec3(.103,.098,.111));
     p+=dot(p,p.yzx+33.33);
@@ -305,14 +316,18 @@ export function archipelago(scene: T.Scene, detail: boolean) {
     base*=.75+.65*light+.13*(grain-.5);
     base*=mix(vec3(1.),vec3(1.,.68,.54),dusk);
     base*=mix(1.,.58,weatherStorm);
+    base*=mix(1.,.68,weatherTyphoon);
+    base+=vec3(.55,.65,.82)*flash*.45;
     float range=length(cameraPosition-world);
-    float density=.00225+weatherFog*.0029+weatherStorm*.0017;
+    float density=.00225+weatherFog*.0029+weatherStorm*.0017+weatherTyphoon*.0008;
     float haze=1.-exp(-pow(range*density,2.)*.70);
     haze+=.09*exp(-max(0.,height)*.08);
     haze*=1.-smoothstep(175.,490.,cameraPosition.y)*.8;
     vec3 mist=mix(vec3(.70,.826,.895),vec3(.81,.53,.48),dusk);
     mist=mix(mist,vec3(.78,.83,.85),weatherFog*.65);
     mist=mix(mist,vec3(.31,.38,.45),weatherStorm*.78);
+    mist=mix(mist,vec3(.19,.25,.31),weatherTyphoon*.7);
+    mist+=vec3(.45,.52,.64)*flash*.5;
     gl_FragColor=vec4(mix(base,mist,clamp(haze,.0,.99)),1.);
   }`,
   })
@@ -344,7 +359,7 @@ export function archipelago(scene: T.Scene, detail: boolean) {
   // Scenic outer harbor & village tucked in the cove near the lighthouse.
   buildHarbor(scene, 78, -262, 0.25, true)
 
-  // Inner duel islands + harbor/village toggled strictly in duel mode.
+  // Inner duel islands + realistic naval supply harbor toggled strictly in duel mode.
   const duelGroup = new T.Group()
   duelGroup.visible = false
   buildMeshPatches(
@@ -355,12 +370,13 @@ export function archipelago(scene: T.Scene, detail: boolean) {
     detail,
     random(9917),
     (x, z) => Math.max(Math.abs(x), Math.abs(z)) > 210,
+    undefined,
+    (x, z) => Math.hypot(x - HARBOR_ANCHOR.x, z - HARBOR_ANCHOR.z) < 23,
   )
   const harborIsl = DUEL_ISLANDS.find((i) => i.harbor)
   if (harborIsl) {
-    // Anchor the harbor on the NW-facing calm bay side of the SE island facing open water.
-    const hx = harborIsl.x - 24
-    const hz = harborIsl.z - 22
+    const hx = HARBOR_ANCHOR.x
+    const hz = HARBOR_ANCHOR.z
     const yaw = Math.atan2(-hx, -hz)
     buildHarbor(duelGroup, hx, hz, yaw, true)
   }
@@ -372,6 +388,8 @@ export function archipelago(scene: T.Scene, detail: boolean) {
     fog,
     weatherFog,
     weatherStorm,
+    weatherTyphoon,
+    flash,
     setMode: (mode: Mode) => {
       duelGroup.visible = mode === 'duel'
     },
@@ -393,8 +411,12 @@ function buildHarbor(
     y: number,
     z: number,
     ry = 0,
+    rx = 0,
+    rz = 0,
   ) {
     const geo = g.index ? g.toNonIndexed() : g
+    if (rx) geo.rotateX(rx)
+    if (rz) geo.rotateZ(rz)
     if (ry) geo.rotateY(ry)
     geo.translate(x, y, z)
     geo.deleteAttribute('uv')
@@ -405,72 +427,314 @@ function buildHarbor(
     geo.setAttribute('color', new T.BufferAttribute(values, 3))
     parts.push(geo)
   }
-  const stone = 0x8f8c84,
-    wood = 0x7c5a3c,
-    dark = 0x323b42,
-    cream = 0xe7dfd0,
-    red = 0xb94c38,
-    slate = 0x41596a,
-    blue = 0x396b85,
-    craneRed = 0xc84e36
 
-  // Stone quay & wooden pier pilings extending out into the harbor water.
-  add(new T.BoxGeometry(15, 2.2, 6.2), stone, 0, 0.5, 0)
-  add(new T.BoxGeometry(3.4, 0.4, 10.5), wood, 0, 1.05, 7.6)
-  for (const px of [-1.2, 1.2]) {
-    for (let pz = 3.6; pz <= 12.2; pz += 2.15) {
-      add(new T.CylinderGeometry(0.18, 0.2, 2.6, 8), dark, px, 0.0, pz)
+  function addGableRoof(
+    w: number,
+    d: number,
+    h: number,
+    roofCol: number,
+    wallCol: number,
+    x: number,
+    y: number,
+    z: number,
+    ry = 0,
+  ) {
+    const cos = Math.cos(ry),
+      sin = Math.sin(ry)
+    const place = (
+      g: T.BufferGeometry,
+      c: number,
+      lx: number,
+      ly: number,
+      lz: number,
+      lrx = 0,
+      lrz = 0,
+    ) => {
+      const geo = g.index ? g.toNonIndexed() : g
+      if (lrx) geo.rotateX(lrx)
+      if (lrz) geo.rotateZ(lrz)
+      if (ry) geo.rotateY(ry)
+      geo.translate(x + lx * cos + lz * sin, y + ly, z - lx * sin + lz * cos)
+      geo.deleteAttribute('uv')
+      if (!geo.attributes.normal) geo.computeVertexNormals()
+      const col = new T.Color(c),
+        vals = new Float32Array(geo.attributes.position.count * 3)
+      for (let i = 0; i < vals.length; i += 3) col.toArray(vals, i)
+      geo.setAttribute('color', new T.BufferAttribute(vals, 3))
+      parts.push(geo)
     }
+    const halfD = d * 0.5
+    const slopeLen = Math.hypot(halfD + 0.28, h)
+    const angle = Math.atan2(h, halfD)
+    // Two sloped roof planes with overhanging eaves + ridge beam.
+    place(
+      new T.BoxGeometry(w + 0.44, 0.14, slopeLen),
+      roofCol,
+      0,
+      h * 0.5,
+      halfD * 0.5 + 0.08,
+      angle,
+    )
+    place(
+      new T.BoxGeometry(w + 0.44, 0.14, slopeLen),
+      roofCol,
+      0,
+      h * 0.5,
+      -(halfD * 0.5 + 0.08),
+      -angle,
+    )
+    place(new T.BoxGeometry(w + 0.5, 0.18, 0.24), dark, 0, h + 0.04, 0)
+    // Triangular gable end walls along X sides.
+    const tri = new T.BufferGeometry()
+    const hw = w * 0.5
+    const verts = new Float32Array([
+      hw, 0, -halfD, hw, 0, halfD, hw, h, 0,
+      -hw, 0, halfD, -hw, 0, -halfD, -hw, h, 0,
+    ])
+    tri.setAttribute('position', new T.BufferAttribute(verts, 3))
+    tri.computeVertexNormals()
+    place(tri, wallCol, 0, 0, 0)
   }
-  // Red-white cargo crane on the quay.
-  add(new T.BoxGeometry(1.4, 1.1, 1.4), dark, 4.2, 2.1, 1.6)
-  add(new T.BoxGeometry(0.45, 3.8, 0.45), craneRed, 4.2, 4.2, 1.6)
-  add(new T.BoxGeometry(0.32, 0.32, 5.2), cream, 4.2, 5.8, 3.5)
-  add(new T.BoxGeometry(0.1, 1.8, 0.1), dark, 4.2, 4.8, 5.8)
-  // Moored small fishing boat beside the pier.
-  add(new T.BoxGeometry(1.15, 0.55, 3.4), blue, 3.1, 0.38, 7.8, 0.12)
-  add(new T.BoxGeometry(0.85, 0.55, 1.2), cream, 3.1, 0.85, 7.4, 0.12)
-  add(new T.BoxGeometry(1.0, 0.48, 2.8), red, -2.9, 0.35, 9.2, -0.18)
 
-  // Pier end harbor beacon.
-  add(new T.CylinderGeometry(0.28, 0.36, 1.8, 10), cream, -1.1, 2.1, 12.1)
-  add(new T.CylinderGeometry(0.26, 0.26, 0.42, 10), 0xffcf66, -1.1, 3.1, 12.1)
+  function addHouse(
+    w: number,
+    bh: number,
+    d: number,
+    rh: number,
+    wall: number,
+    roof: number,
+    x: number,
+    y: number,
+    z: number,
+    ry = 0,
+  ) {
+    const cos = Math.cos(ry),
+      sin = Math.sin(ry)
+    const put = (
+      g: T.BufferGeometry,
+      c: number,
+      lx: number,
+      ly: number,
+      lz: number,
+    ) => add(g, c, x + lx * cos + lz * sin, y + ly, z - lx * sin + lz * cos, ry)
+    // Deep granite foundation seated into sloped coastal terrain.
+    put(new T.BoxGeometry(w + 0.22, 3.4, d + 0.22), granite, 0, -1.7, 0)
+    put(new T.BoxGeometry(w, bh, d), wall, 0, bh * 0.5, 0)
+    // Stone corner trim & recessed dark windows on front/back facades.
+    put(new T.BoxGeometry(w + 0.08, 0.14, d + 0.08), coping, 0, bh, 0)
+    const cols = w > 3.6 ? [-w * 0.28, 0, w * 0.28] : [-w * 0.24, w * 0.24]
+    for (const wx of cols) {
+      put(new T.BoxGeometry(0.46, 0.62, 0.1), windowDark, wx, bh * 0.58, d * 0.5 + 0.01)
+      put(new T.BoxGeometry(0.46, 0.62, 0.1), windowDark, wx, bh * 0.58, -d * 0.5 - 0.01)
+      if (bh > 2.8) {
+        put(new T.BoxGeometry(0.44, 0.56, 0.1), windowDark, wx, bh * 0.22, d * 0.5 + 0.01)
+      }
+    }
+    put(new T.BoxGeometry(0.56, 0.92, 0.11), timber, 0, 0.46, d * 0.5 + 0.02)
+    addGableRoof(w, d, rh, roof, wall, x, y + bh, z, ry)
+    // Brick chimney.
+    put(new T.BoxGeometry(0.36, rh + 0.75, 0.36), terracotta, w * 0.28, bh + rh * 0.45, -d * 0.2)
+  }
+
+  // Weathered 1940s maritime palette (zero toy saturation).
+  const granite = 0x7a7d78,
+    wetBase = 0x434b4e,
+    coping = 0xa3a199,
+    creosote = 0x35302a,
+    timber = 0x685745,
+    steel = 0x4e5b66,
+    dark = 0x2a333b,
+    ochre = 0xb59044,
+    plasterA = 0xcec9be,
+    plasterB = 0xbfb9ac,
+    plasterC = 0xb4bbc0,
+    slate = 0x3c4853,
+    terracotta = 0x7e4f40,
+    windowDark = 0x1d2830,
+    tankSteel = 0x778087,
+    hullDark = 0x2e3942,
+    bootRed = 0x7a342c
+
+  // 1. Tiered stone seawall, quay deck & wet tidal waterline band.
+  add(new T.BoxGeometry(26, 2.2, 11.4), wetBase, 0, -0.5, -1.2)
+  add(new T.BoxGeometry(25.2, 1.55, 10.6), granite, 0, 1.15, -1.2)
+  add(new T.BoxGeometry(25.6, 0.26, 11.0), coping, 0, 1.98, -1.2)
+  // Twin cast-iron bollards & timber fender rub-rails along the quay face.
+  for (let bx = -11; bx <= 11; bx += 3.1) {
+    add(new T.CylinderGeometry(0.16, 0.2, 0.48, 8), dark, bx, 2.3, 3.85)
+    add(new T.BoxGeometry(0.24, 2.2, 0.18), creosote, bx + 0.8, 0.8, 4.18)
+  }
+
+  // 2. Curved rubble-mound stone breakwater sheltering the NW/west approach.
+  const bks: [number, number, number, number, number][] = [
+    [-12.8, 4.8, 4.8, 6.2, 0.22],
+    [-11.8, 9.6, 4.1, 5.4, 0.46],
+    [-9.4, 13.6, 3.6, 4.8, 0.78],
+  ]
+  for (const [kx, kz, kw, kd, kry] of bks) {
+    add(new T.BoxGeometry(kw + 1.2, 2.2, kd + 0.8), wetBase, kx, -0.35, kz, kry)
+    add(new T.BoxGeometry(kw, 1.5, kd), granite, kx, 0.85, kz, kry)
+    add(new T.BoxGeometry(kw * 0.68, 0.65, kd * 0.92), coping, kx, 1.75, kz, kry)
+  }
+  // Breakwater concrete harbor beacon (octagonal pedestal, rail, lantern, sloped cap).
+  add(new T.CylinderGeometry(0.95, 1.18, 2.6, 8), coping, -8.5, 2.4, 15.1)
+  add(new T.CylinderGeometry(1.12, 1.12, 0.16, 8), dark, -8.5, 3.72, 15.1)
+  add(new T.CylinderGeometry(0.55, 0.66, 2.0, 8), plasterA, -8.5, 4.7, 15.1)
+  add(new T.CylinderGeometry(0.46, 0.46, 0.72, 8), 0xffe08a, -8.5, 6.02, 15.1)
+  add(new T.CylinderGeometry(0.14, 0.76, 0.56, 8), slate, -8.5, 6.62, 15.1)
+
+  // 3. Heavy timber & steel supply pier with cross-braced pilings & rail tracks.
+  add(new T.BoxGeometry(4.4, 0.34, 13.6), timber, 0.6, 1.82, 10.6)
+  for (const sx of [-1.2, 2.4]) {
+    add(new T.BoxGeometry(0.26, 0.34, 13.4), dark, sx, 1.52, 10.6)
+    // Steel crane/supply rails along the pier.
+    add(new T.BoxGeometry(0.12, 0.1, 13.2), steel, sx * 0.7 + 0.25, 2.02, 10.6)
+  }
+  for (let pz = 5.0; pz <= 16.6; pz += 2.32) {
+    add(new T.CylinderGeometry(0.2, 0.22, 3.4, 8), creosote, -1.2, 0.2, pz)
+    add(new T.CylinderGeometry(0.2, 0.22, 3.4, 8), creosote, 2.4, 0.2, pz)
+    // Crossbeam & diagonal X-brace timber.
+    add(new T.BoxGeometry(4.1, 0.22, 0.22), creosote, 0.6, 1.32, pz)
+    add(new T.BoxGeometry(3.8, 0.12, 0.12), creosote, 0.6, 0.65, pz, 0, 0, 0.38)
+    add(new T.BoxGeometry(3.8, 0.12, 0.12), creosote, 0.6, 0.65, pz, 0, 0, -0.38)
+  }
+  // Stacked supply crates, tarpaulin pallets & fuel drums on pier/quay.
+  add(new T.BoxGeometry(1.1, 0.78, 1.2), timber, -0.35, 2.38, 12.6, 0.08)
+  add(new T.BoxGeometry(0.9, 0.56, 0.85), ochre, 1.35, 2.27, 14.2, -0.15)
+  add(new T.BoxGeometry(1.4, 0.88, 1.6), plasterB, 6.2, 2.55, 1.2, 0.06)
+  for (let d = 0; d < 4; d++) {
+    add(
+      new T.CylinderGeometry(0.24, 0.24, 0.68, 8),
+      d % 2 ? steel : bootRed,
+      8.1 + (d % 2) * 0.56,
+      2.45,
+      2.0 + Math.floor(d / 2) * 0.56,
+    )
+  }
+
+  // 4. Industrial dockyard portal gantry crane spanning the pier tracks.
+  const cxCrane = 0.6,
+    czCrane = 8.4
+  for (const lx of [-1.25, 1.25]) {
+    for (const lz of [-1.1, 1.1]) {
+      add(new T.BoxGeometry(0.28, 3.2, 0.28), steel, cxCrane + lx, 3.55, czCrane + lz)
+    }
+    add(new T.BoxGeometry(0.22, 0.22, 2.45), ochre, cxCrane + lx, 5.1, czCrane)
+  }
+  add(new T.BoxGeometry(2.85, 0.34, 2.55), steel, cxCrane, 5.2, czCrane)
+  // Rotating machinery house + recessed dark glass cab + counterweight.
+  add(new T.BoxGeometry(1.85, 1.55, 2.3), steel, cxCrane, 6.1, czCrane - 0.1)
+  add(new T.BoxGeometry(1.45, 0.62, 0.1), windowDark, cxCrane, 6.32, czCrane + 1.07)
+  add(new T.BoxGeometry(1.9, 0.9, 0.85), dark, cxCrane, 5.85, czCrane - 1.55)
+  // Angled open lattice-truss jib boom.
+  const boomLen = 7.4
+  const boomAng = 0.56
+  for (const sx of [-0.34, 0.34]) {
+    add(
+      new T.BoxGeometry(0.14, 0.16, boomLen),
+      steel,
+      cxCrane + sx,
+      8.2,
+      czCrane + 3.0,
+      0,
+      -boomAng,
+    )
+    add(
+      new T.BoxGeometry(0.14, 0.16, boomLen),
+      steel,
+      cxCrane + sx,
+      7.75,
+      czCrane + 3.28,
+      0,
+      -boomAng,
+    )
+  }
+  for (let s = -2.6; s <= 2.6; s += 1.3) {
+    const by = 8.0 + s * Math.sin(boomAng)
+    const bz = czCrane + 3.12 + s * Math.cos(boomAng)
+    add(new T.BoxGeometry(0.82, 0.1, 0.1), ochre, cxCrane, by, bz)
+  }
+  // Hoist cables & suspended hook block.
+  add(new T.BoxGeometry(0.06, 4.4, 0.06), dark, cxCrane, 7.6, czCrane + 5.75)
+  add(new T.BoxGeometry(0.32, 0.36, 0.24), ochre, cxCrane, 5.3, czCrane + 5.75)
+
+  // 5. Realistic moored harbor vessels (tugboat + utility launch).
+  // Tugboat moored starboard side of pier.
+  const tx = 4.3,
+    tz = 11.4,
+    tryaw = 0.08
+  add(new T.BoxGeometry(1.85, 0.72, 4.2), bootRed, tx, 0.1, tz, tryaw)
+  add(new T.BoxGeometry(1.9, 0.66, 4.35), hullDark, tx, 0.62, tz, tryaw)
+  add(new T.BoxGeometry(1.25, 0.56, 1.3), hullDark, tx + 0.14, 0.62, tz + 2.35, tryaw + Math.PI / 4)
+  add(new T.BoxGeometry(1.28, 0.88, 2.0), plasterA, tx, 1.32, tz - 0.15, tryaw)
+  add(new T.BoxGeometry(1.16, 0.42, 1.15), plasterA, tx, 1.92, tz + 0.2, tryaw)
+  add(new T.BoxGeometry(1.2, 0.2, 0.82), windowDark, tx, 1.94, tz + 0.28, tryaw)
+  add(new T.CylinderGeometry(0.24, 0.28, 1.18, 10), dark, tx - 0.02, 1.98, tz - 0.82, tryaw)
+  add(new T.CylinderGeometry(0.25, 0.25, 0.22, 10), ochre, tx - 0.02, 2.32, tz - 0.82, tryaw)
+  add(new T.CylinderGeometry(0.05, 0.07, 1.65, 6), steel, tx + 0.02, 2.75, tz + 0.55)
+  // Utility launch port side of pier.
+  add(new T.BoxGeometry(1.2, 0.58, 3.6), steel, -2.9, 0.35, 11.8, -0.1)
+  add(new T.BoxGeometry(0.86, 0.52, 1.35), plasterB, -2.92, 0.82, 11.55, -0.1)
+  add(new T.BoxGeometry(0.9, 0.18, 0.65), windowDark, -2.92, 0.88, 11.68, -0.1)
 
   if (withVillage) {
-    // Harbor warehouse.
-    add(new T.BoxGeometry(5.6, 2.6, 3.6), cream, -3.4, 2.8, -0.8)
-    add(
-      new T.CylinderGeometry(0, 3.7, 1.5, 4).rotateY(Math.PI / 4),
-      slate,
-      -3.4,
-      4.8,
-      -0.8,
-    )
-    // Cozy colorful coastal cottages tucked behind the quay.
-    const houses: [number, number, number, number][] = [
-      [-6.5, 2.4, -6.2, red],
-      [-2.2, 2.9, -7.4, blue],
-      [2.6, 2.5, -6.6, slate],
-      [6.4, 2.2, -5.2, red],
-      [0.6, 3.6, -11.2, red],
-    ]
-    for (const [hx, hy, hz, roof] of houses) {
-      add(new T.BoxGeometry(3.2, 2.3, 2.6), cream, hx, hy, hz, 0.1 * hx)
-      add(
-        new T.CylinderGeometry(0, 2.25, 1.2, 4).rotateY(Math.PI / 4),
-        roof,
-        hx,
-        hy + 1.65,
-        hz,
-        0.1 * hx,
-      )
-      add(new T.BoxGeometry(0.65, 0.9, 0.12), dark, hx, hy - 0.35, hz + 1.32)
+    // 6. Two riveted naval fuel oil storage tanks with conical steel roofs & piping.
+    for (const [fx, fz] of [
+      [8.2, -1.8],
+      [8.4, -5.8],
+    ]) {
+      add(new T.CylinderGeometry(1.9, 1.95, 2.7, 16), tankSteel, fx, 3.4, fz)
+      add(new T.CylinderGeometry(1.96, 1.96, 0.14, 16), dark, fx, 4.72, fz)
+      add(new T.ConeGeometry(2.02, 0.65, 16), steel, fx, 5.1, fz)
+      add(new T.CylinderGeometry(0.14, 0.14, 2.6, 8), dark, fx - 1.5, 3.2, fz + 1.5)
     }
+    // Surface pipe rack running from tanks toward the quay.
+    add(new T.BoxGeometry(6.8, 0.2, 0.22), dark, 4.8, 2.28, -1.4)
+
+    // 7. Large corrugated steel naval supply warehouse / repair shed (real gable roof).
+    add(new T.BoxGeometry(8.6, 3.0, 4.6), plasterC, -5.2, 3.55, -0.8)
+    add(new T.BoxGeometry(9.0, 0.32, 0.9), coping, -5.2, 2.15, 1.75) // loading apron
+    for (const dx of [-7.5, -5.2, -2.9]) {
+      add(new T.BoxGeometry(1.55, 1.9, 0.12), dark, dx, 3.0, 1.52)
+    }
+    addGableRoof(8.6, 4.6, 1.85, slate, plasterC, -5.2, 5.05, -0.8)
+    // Ridge skylight monitor & steel vents.
+    add(new T.BoxGeometry(5.8, 0.45, 0.85), windowDark, -5.2, 6.82, -0.8)
+    add(new T.BoxGeometry(6.0, 0.14, 1.05), steel, -5.2, 7.08, -0.8)
+    add(new T.CylinderGeometry(0.22, 0.22, 0.95, 8), dark, -8.2, 5.9, -2.0)
+
+    // 8. Two-story port master / signal station with timber balcony & signal mast.
+    add(new T.BoxGeometry(3.8, 3.6, 3.2), plasterA, 3.6, 3.85, -1.5)
+    add(new T.BoxGeometry(4.0, 0.16, 1.1), timber, 3.6, 3.9, 0.45)
+    add(new T.BoxGeometry(4.0, 0.12, 0.1), dark, 3.6, 4.35, 0.96)
+    for (const wx of [2.55, 3.6, 4.65]) {
+      add(new T.BoxGeometry(0.55, 0.72, 0.1), windowDark, wx, 4.65, 0.12)
+      add(new T.BoxGeometry(0.55, 0.68, 0.1), windowDark, wx, 3.0, 0.12)
+    }
+    addGableRoof(3.8, 3.2, 1.35, slate, plasterA, 3.6, 5.65, -1.5)
+    // Signal mast & yardarm.
+    add(new T.CylinderGeometry(0.08, 0.14, 4.4, 8), steel, 4.9, 7.6, -1.2)
+    add(new T.BoxGeometry(2.4, 0.08, 0.08), steel, 4.9, 9.0, -1.2)
+
+    // 9. Stone retaining terrace road & coastal village houses stepped gently up slope.
+    add(new T.BoxGeometry(24, 2.2, 5.8), granite, 0, 2.4, -7.8)
+    add(new T.BoxGeometry(23.5, 0.24, 5.2), coping, 0, 3.55, -7.8)
+    // Lower terrace houses.
+    addHouse(4.2, 2.6, 3.1, 1.3, plasterA, terracotta, -8.8, 3.6, -7.2, 0.08)
+    addHouse(3.8, 3.1, 3.0, 1.35, plasterB, slate, -3.8, 3.6, -7.8, -0.04)
+    addHouse(4.4, 2.7, 3.2, 1.4, plasterA, terracotta, 1.4, 3.6, -7.5, 0.05)
+    addHouse(3.5, 2.5, 2.8, 1.2, plasterC, slate, 6.2, 3.8, -9.2, -0.14)
+    // Upper terrace houses nestled behind.
+    add(new T.BoxGeometry(19, 2.6, 5.2), granite, -1.0, 3.9, -12.6)
+    addHouse(4.0, 2.7, 3.0, 1.35, plasterB, terracotta, -6.5, 5.2, -12.0, 0.12)
+    addHouse(4.6, 3.2, 3.2, 1.45, plasterA, slate, -1.2, 5.2, -12.5, -0.05)
+    addHouse(3.8, 2.5, 2.9, 1.25, plasterC, terracotta, 3.9, 5.3, -12.2, 0.09)
+    addHouse(3.6, 2.6, 2.8, 1.3, plasterA, slate, -3.6, 6.8, -15.6, -0.08)
   }
 
   const group = new T.Mesh(
     mergeGeometries(parts),
-    new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.78 }),
+    new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.84 }),
   )
   group.position.set(cx, 0, cz)
   group.rotation.y = yaw

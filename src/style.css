@@ -134,6 +134,27 @@ button svg {
   gap: 5px;
   flex-wrap: nowrap;
 }
+.tools .flight-entry {
+  color: #112e43;
+  background: #ffd577;
+  border: 1px solid #ffe7b1;
+  white-space: nowrap;
+}
+.tools .flight-entry:hover:enabled {
+  background: #ffe5a7;
+}
+.scene-loading {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+.book .tour-entry {
+  width: 100%;
+  margin: 10px 0 5px;
+  color: var(--gold);
+  background: #134363;
+}
 .audio-wrap {
   position: relative;
 }
@@ -640,6 +661,7 @@ h2 {
   position: relative;
   width: min(440px, 94vw);
   max-height: 94vh;
+  max-height: 94dvh;
   overflow: auto;
   background: #0a273efc;
 }
@@ -650,6 +672,36 @@ input {
   padding: 13px;
   width: 100%;
   margin-bottom: 12px;
+}
+.shade.crew-shade {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  padding: max(12px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
+}
+.shade.crew-shade > .modal {
+  margin: auto 0;
+  flex-shrink: 0;
+  width: min(440px, 100%);
+  max-height: none;
+}
+.crew-form input {
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.35;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+.crew-form input[inputmode='numeric'] {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
 }
 a {
   color: #bdddf4;
@@ -744,8 +796,16 @@ a {
   .hint {
     display: none;
   }
+  .shade.crew-shade {
+    padding: max(8px, env(safe-area-inset-top))
+      max(12px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+  .shade.crew-shade > .modal {
+    padding: 16px 20px;
+  }
 }
-@media (max-width: 640px) {
+@media (max-width: 720px) {
   .tools .btn-label {
     display: none;
   }
@@ -753,14 +813,17 @@ a {
     display: none;
   }
 }
-@media (max-width: 440px) {
+@media (max-width: 540px) {
+  .brand > div:last-child {
+    display: none;
+  }
   header {
     align-items: flex-start;
   }
   .tools {
     flex-wrap: wrap;
     justify-content: flex-end;
-    max-width: 68%;
+    max-width: calc(100% - 42px);
   }
   nav {
     gap: 3px;

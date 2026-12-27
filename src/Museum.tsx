@@ -1,0 +1,3351 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
+import * as T from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { Anchor, Compass, Pause, Play, RotateCcw, Ship, X } from 'lucide-react'
+import { createShip, aircraft, SHIP_SPECS, type ShipModel } from './ship'
+import type { ShipClass } from './sim'
+import './museum.css'
+
+type MuseumMode = 'scale' | 'underwater' | 'cutaway' | 'walk'
+type ScaleFocus = 'overview' | 'human-gun' | 'bow-diff' | 'beam'
+type UnderwaterEnv = 'drydock' | 'water'
+type UnderwaterFocus = 'full' | 'props' | 'bow'
+type CutawayZoneId =
+  'armor' | 'ammo-fore' | 'boiler' | 'engine' | 'crew' | 'steering'
+type WalkStopId = 'bow' | 'turret' | 'bridge' | 'stern'
+
+interface MuseumProps {
+  ship: ShipClass
+  onClose: () => void
+}
+
+interface PinItem {
+  id: string
+  label: string
+  worldPos: T.Vector3
+  kind: 'cutaway' | 'underwater' | 'scale'
+}
+
+interface CameraGoal {
+  pos: T.Vector3
+  target: T.Vector3
+}
+
+interface CutawayZoneMeta {
+  id: CutawayZoneId
+  label: string
+  title: string
+  desc: string
+  fact: string
+  pos: [number, number, number]
+  camOffset: [number, number, number]
+}
+
+interface WalkStopMeta {
+  id: WalkStopId
+  label: string
+  t: number
+  lookYaw: number
+  lookPitch: number
+  title: string
+  desc: string
+  fact: string
+}
+
+// Ship models in ship.ts span x in [-16, 16] (32 scene units).
+// Map Iowa (270.4m) to 32 units so 1 scene unit = 8.45 meters universally.
+const MODEL_LEN = 32
+const IOWA_LEN_M = SHIP_SPECS.iowa.lengthM
+const BISMARCK_LEN_M = SHIP_SPECS.bismarck.lengthM
+const UNITS_PER_METER = MODEL_LEN / IOWA_LEN_M
+const HUMAN_HEIGHT_M = 1.65
+const HUMAN_HEIGHT_U = HUMAN_HEIGHT_M * UNITS_PER_METER
+const EYE_HEIGHT_M = 1.56
+const EYE_HEIGHT_U = EYE_HEIGHT_M * UNITS_PER_METER
+
+function shipScale(kind: ShipClass): number {
+  return SHIP_SPECS[kind].lengthM / IOWA_LEN_M
+}
+
+// Exact hull station tables mirrored from ship.ts so underwater hulls join seamlessly.
+const IOWA_STATIONS: [number, number][] = [
+  [-16, 0.64],
+  [-15.78, 1.01],
+  [-15.1, 1.28],
+  [-13, 1.57],
+  [-9, 1.86],
+  [-5, 1.93],
+  [3, 1.96],
+  [6, 1.92],
+  [9, 1.68],
+  [11, 1.29],
+  [14, 0.49],
+  [16, 0.012],
+]
+
+const BIS_STATIONS: [number, number][] = [
+  [-16, 0.72],
+  [-15.65, 1.15],
+  [-14.8, 1.48],
+  [-12.5, 1.84],
+  [-9, 2.12],
+  [-5, 2.22],
+  [3, 2.22],
+  [6, 2.14],
+  [9, 1.84],
+  [11.4, 1.38],
+  [14.2, 0.52],
+  [16, 0.015],
+]
+
+function hullHalfWidth(x: number, kind: ShipClass): number {
+  const list = kind === 'bismarck' ? BIS_STATIONS : IOWA_STATIONS
+  if (x <= list[0][0]) return list[0][1]
+  if (x >= list[list.length - 1][0]) return list[list.length - 1][1]
+  const i = Math.max(
+    1,
+    list.findIndex((s) => s[0] >= x),
+  )
+  const [a, b] = list[i - 1]
+  const [c, d] = list[i]
+  return T.MathUtils.lerp(b, d, (x - a) / (c - a))
+}
+
+function deckSheer(x: number, kind: ShipClass): number {
+  if (kind === 'bismarck') {
+    return 1.18 + 0.26 * Math.pow(Math.max(0, (x - 8) / 8), 2)
+  }
+  return 1.22 + 0.28 * Math.pow(Math.max(0, (x - 8) / 8), 2)
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = T.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1)
+  return t * t * (3 - 2 * t)
+}
+
+function keelDepthAt(x: number, kind: ShipClass): number {
+  const maxDepth = kind === 'bismarck' ? -1.44 : -1.52
+  // Authentic stern cut-up rising toward the transom for propellers & rudders.
+  const sternRise = smoothstep(-10.4, -15.95, x)
+  // Gentle bow forefoot rise near the stem.
+  const bowRise = smoothstep(13.6, 15.95, x) * 0.42
+  return T.MathUtils.lerp(maxDepth, -0.87, Math.max(sternRise, bowRise))
+}
+
+function getCutawayZones(kind: ShipClass): CutawayZoneMeta[] {
+  const isIowa = kind === 'iowa'
+  return [
+    {
+      id: 'armor',
+      label: '집중방호 장갑',
+      title: '집중방호 구역과 두꺼운 강철 장갑',
+      desc: isIowa
+        ? '아이오와는 배의 심장부(기관실·탄약고)를 기울어진 307mm 강철 장갑과 두꺼운 갑판 장갑으로 감싸 포탄을 튕겨 내도록 설계됐어요.'
+        : '비스마르크는 320mm 두께의 수직 측면 주 장갑대와 거북등 모양의 경사 장갑 갑판으로 배의 핵심 구역을 단단히 보호했어요.',
+      fact: '전함의 장갑판 한 장은 작은 자동차 여러 대를 합친 것보다 훨씬 무거워요!',
+      pos: [isIowa ? 4.2 : 4.5, 0.32, 0.08],
+      camOffset: [2.2, 2.2, 10.5],
+    },
+    {
+      id: 'ammo-fore',
+      label: '탄약고·양탄기',
+      title: '전방 탄약고와 포탄 엘리베이터(양탄기)',
+      desc: isIowa
+        ? '16인치 주포탑 바로 아래 깊은 곳에 철갑탄과 장약을 안전하게 나눠 보관해요. 수직 양탄기를 타고 포탑까지 빠르게 올라가요.'
+        : '38cm 안톤·브루노 포탑 아래에 거대한 포탄과 화약통이 보관돼 있어요. 방폭문을 거친 양탄기가 포탑으로 포탄을 올려줘요.',
+      fact: isIowa
+        ? '아이오와 16인치 철갑탄 한 발 무게는 약 1.2톤으로 경차 한 대와 비슷해요!'
+        : '비스마르크 38cm 포탄 한 발 무게는 약 800kg으로 큰 말 한 마리보다 무거워요!',
+      pos: [isIowa ? 7.6 : 8.4, -0.35, 0.08],
+      camOffset: [2.6, 1.4, 9.2],
+    },
+    {
+      id: 'boiler',
+      label: '보일러실',
+      title: '고압 증기를 만드는 보일러실',
+      desc: '연돌(굴뚝) 바로 아래에서 기름을 태워 물을 아주 뜨거운 고압 증기로 끓여 내요. 이 증기가 거대한 터빈을 돌리는 힘이 돼요.',
+      fact: isIowa
+        ? '아이오와의 보일러 8기는 21만 마력이 넘는 힘을 내 33노트(시속 약 61km)로 달렸어요!'
+        : '비스마르크의 보일러 12기는 약 15만 마력의 힘으로 5만 톤 선체를 30노트로 밀어줬어요!',
+      pos: [isIowa ? 0.2 : -0.3, -0.45, 0.08],
+      camOffset: [1.5, 1.5, 9.6],
+    },
+    {
+      id: 'engine',
+      label: '기관실·추진축',
+      title: '증기 터빈 기관실과 긴 추진축',
+      desc: '보일러에서 온 증기가 바람개비 같은 터빈 날개를 초고속으로 돌리고, 감속 기어와 긴 강철 축을 통해 배 뒤쪽 스크루를 돌려요.',
+      fact: isIowa
+        ? '아이오와는 4개의 긴 추진축이 배 뒤쪽 4개의 청동 프로펠러를 각각 돌려요.'
+        : '비스마르크는 3개의 추진축이 중앙과 양옆 3개의 청동 프로펠러를 힘차게 돌려요.',
+      pos: [isIowa ? -3.4 : -3.2, -0.5, 0.08],
+      camOffset: [-1.4, 1.5, 9.6],
+    },
+    {
+      id: 'crew',
+      label: '지휘·생활 구역',
+      title: '지휘 통제실과 승조원 생활 공간',
+      desc: '함교 아래쪽 상부 갑판에는 레이더와 해도를 보며 작전을 짜는 공간과 수천 명의 승조원이 쉬고 식사하던 생활 구역이 있어요.',
+      fact: '전함은 바다 위를 떠다니는 작은 도시 같아서 병원, 빵집, 이발소까지 갖추고 있었어요!',
+      pos: [isIowa ? 2.1 : 2.9, 0.85, 0.08],
+      camOffset: [2.4, 1.8, 9.2],
+    },
+    {
+      id: 'steering',
+      label: '후방 탄약고·조타실',
+      title: '후방 주포 탄약고와 유압 조타기실',
+      desc: '배 뒤쪽 주포 아래에도 탄약고가 있고, 가장 끝부분에는 거대한 두 개의 방향타를 힘차게 움직이는 유압 조타기가 들어 있어요.',
+      fact: '방향타는 전함이 바다 위에서 왼쪽·오른쪽으로 부드럽게 방향을 틀게 해 주는 핸들 역할을 해요.',
+      pos: [isIowa ? -10.8 : -10.2, -0.25, 0.08],
+      camOffset: [-3.2, 1.6, 10.2],
+    },
+  ]
+}
+
+function getWalkStops(kind: ShipClass): WalkStopMeta[] {
+  const isIowa = kind === 'iowa'
+  return [
+    {
+      id: 'bow',
+      label: '함수 (뱃머리)',
+      t: 0.02,
+      lookYaw: Math.PI,
+      lookPitch: 0.14,
+      title: '함수 갑판에서 올려다본 전함',
+      desc: '날카로운 뱃머리 끝에 서 있어요. 눈앞의 굵은 닻줄과 파도를 막아 주는 방파판 너머로 거대한 주포탑과 함교가 산처럼 솟아 있어요!',
+      fact: '실제 키 약 1.65m 사람의 눈높이예요. 난간 바로 위로 드넓은 바다가 펼쳐져요.',
+    },
+    {
+      id: 'turret',
+      label: '주포탑 앞',
+      t: 0.24,
+      lookYaw: -2.25,
+      lookPitch: 0.24,
+      title: isIowa
+        ? '16인치 3연장 주포탑 바로 옆'
+        : '38cm 2연장 주포탑(안톤·브루노) 옆',
+      desc: isIowa
+        ? '머리 위로 길쭉한 16인치(40.6cm) 포신 세 개가 나란히 뻗어 있어요. 포탑 하나만 해도 작은 집 한 채만큼 크답니다!'
+        : '짙은 회색 지붕을 얹은 비스마르크의 주포탑 바로 옆이에요. 양옆에 달린 광학 거리측정기 귀가 아주 독특해요.',
+      fact: '고개를 위로 들어(위로 드래그) 하늘을 향해 뻗은 거대한 포신을 올려다보세요!',
+    },
+    {
+      id: 'bridge',
+      label: '함교 전망대',
+      t: 0.49,
+      lookYaw: 0.2,
+      lookPitch: -0.1,
+      title: isIowa
+        ? '아이오와 함교 날개 전망대'
+        : '비스마르크 제독 함교 전망대',
+      desc: '높은 함교 옆 전망대에 올라왔어요! 함장과 항해사들이 넓은 바다와 앞쪽 주포탑을 한눈에 내려다보며 배를 지휘하던 자리예요.',
+      fact: '여기서 위를 올려다보면 먼 바다를 탐지하는 격자형 레이더 마스트가 우뚝 서 있어요.',
+    },
+    {
+      id: 'stern',
+      label: '함미 (배꼬리)',
+      t: 0.96,
+      lookYaw: 0.08,
+      lookPitch: 0.12,
+      title: isIowa
+        ? '함미 수상기 사출기와 크레인'
+        : '함미 후방 주포와 깃발 갑판',
+      desc: isIowa
+        ? '배 맨 뒤쪽에는 정찰용 수상기를 하늘로 띄우던 사출기와 바다에서 비행기를 끌어올리는 격자 크레인이 놓여 있어요.'
+        : '후방 주포(체자르·도라)를 지나 배 꼬리까지 걸어왔어요. 길고 넓은 티크 나무 갑판 위로 거대한 함교가 멀리 보여요.',
+      fact: '함수에서 함미까지 걸어가면 실제 거리로 250~270m나 되는 긴 산책 코스예요!',
+    },
+  ]
+}
+
+function buildWalkCurve(kind: ShipClass): T.CatmullRomCurve3 {
+  const s = shipScale(kind)
+  const pts: [number, number, number][] =
+    kind === 'iowa'
+      ? [
+          [14.3, deckSheer(14.3, 'iowa'), 0.0],
+          [12.7, deckSheer(12.7, 'iowa'), 0.08],
+          [10.9, deckSheer(10.9, 'iowa'), 1.04],
+          [8.9, deckSheer(8.9, 'iowa'), 1.38],
+          [6.35, 1.22, 1.48],
+          [5.1, 1.65, 1.22],
+          [4.45, 2.17, 0.9],
+          [3.55, 3.04, 0.86],
+          [2.1, 3.04, 0.86],
+          [0.7, 2.95, 0.86],
+          [-0.5, 2.17, 0.86],
+          [-2.8, 2.17, 0.86],
+          [-4.95, 2.98, 0.84],
+          [-6.4, 2.17, 0.88],
+          [-8.15, 1.22, 1.48],
+          [-9.95, 1.22, 1.38],
+          [-12.2, 1.22, 1.06],
+          [-14.3, 1.22, 1.02],
+        ]
+      : [
+          [14.4, deckSheer(14.4, 'bismarck'), 0.0],
+          [13.1, deckSheer(13.1, 'bismarck'), 0.12],
+          [11.35, deckSheer(11.35, 'bismarck'), 1.04],
+          [9.95, 1.18, 1.24],
+          [6.8, 1.18, 1.5],
+          [4.85, 1.74, 1.15],
+          [4.35, 2.05, 1.02],
+          [3.65, 2.96, 0.98],
+          [2.25, 2.96, 0.98],
+          [0.4, 2.65, 0.96],
+          [-1.3, 2.75, 0.94],
+          [-2.4, 2.92, 0.92],
+          [-4.15, 3.05, 0.92],
+          [-5.6, 1.74, 1.18],
+          [-6.8, 1.18, 1.54],
+          [-10.0, 1.18, 1.38],
+          [-12.1, 1.18, 0.86],
+          [-13.4, 1.18, 0.0],
+        ]
+  return new T.CatmullRomCurve3(
+    pts.map(([x, y, z]) => new T.Vector3(x * s, y * s, z * s)),
+    false,
+    'catmullrom',
+    0.35,
+  )
+}
+
+function createHullRedTexture(
+  kind: ShipClass,
+  ownedTextures: Set<T.Texture>,
+): T.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = 1024
+  c.height = 256
+  const ctx = c.getContext('2d')!
+  const g = ctx.createLinearGradient(0, 0, 0, 256)
+  if (kind === 'bismarck') {
+    g.addColorStop(0, '#5a241f')
+    g.addColorStop(0.22, '#792b24')
+    g.addColorStop(0.7, '#6b231d')
+    g.addColorStop(1, '#4c1814')
+  } else {
+    g.addColorStop(0, '#682f28')
+    g.addColorStop(0.22, '#8b2f27')
+    g.addColorStop(0.7, '#79261f')
+    g.addColorStop(1, '#541a15')
+  }
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, 1024, 256)
+  // Subtle hull plate courses and vertical weld seams.
+  let seed = kind === 'bismarck' ? 401 : 610
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  for (let y = 0; y < 256; y += 32) {
+    for (let x = -Math.floor(rand() * 80); x < 1024; x += 92) {
+      ctx.fillStyle =
+        rand() < 0.5 ? 'rgba(20,6,6,0.14)' : 'rgba(255,190,165,0.08)'
+      ctx.fillRect(x, y, 92, 32)
+      ctx.fillStyle = 'rgba(24,8,8,0.28)'
+      ctx.fillRect(x, y, 92, 1.5)
+      ctx.fillRect(x, y, 1.2, 32)
+    }
+  }
+  // White draft marks near bow and stern.
+  ctx.fillStyle = 'rgba(240, 245, 248, 0.72)'
+  ctx.font = 'bold 11px sans-serif'
+  for (const mx of [78, 934]) {
+    for (let i = 0; i < 4; i++) {
+      ctx.fillRect(mx, 26 + i * 48, 12, 2)
+      ctx.fillText(String(10 - i * 2) + 'M', mx + 15, 31 + i * 48)
+    }
+  }
+  const tex = new T.CanvasTexture(c)
+  tex.colorSpace = T.SRGBColorSpace
+  tex.wrapS = T.ClampToEdgeWrapping
+  tex.wrapT = T.ClampToEdgeWrapping
+  tex.anisotropy = 4
+  ownedTextures.add(tex)
+  return tex
+}
+
+function createRulerTexture(ownedTextures: Set<T.Texture>): T.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = 2048
+  c.height = 256
+  const ctx = c.getContext('2d')!
+  ctx.fillStyle = '#0d2336'
+  ctx.fillRect(0, 0, 2048, 256)
+  // Subtle blueprint stripes
+  ctx.fillStyle = '#14334c'
+  ctx.fillRect(0, 0, 2048, 22)
+  ctx.fillRect(0, 234, 2048, 22)
+  ctx.fillStyle = 'rgba(255, 209, 102, 0.45)'
+  ctx.fillRect(0, 22, 2048, 3)
+  ctx.fillRect(0, 231, 2048, 3)
+
+  const pxPerM = 2048 / IOWA_LEN_M
+  for (let m = 0; m <= 270; m += 5) {
+    const x = m * pxPerM
+    const major = m % 50 === 0
+    const mid = m % 10 === 0
+    const tickH = major ? 62 : mid ? 36 : 18
+    ctx.fillStyle = major
+      ? '#ffd166'
+      : mid
+        ? '#8cd8f5'
+        : 'rgba(140,216,245,0.45)'
+    ctx.fillRect(x - (major ? 2.5 : 1), 25, major ? 5 : 2, tickH)
+    ctx.fillRect(x - (major ? 2.5 : 1), 231 - tickH, major ? 5 : 2, tickH)
+    if (major) {
+      ctx.fillStyle = '#fff5d4'
+      ctx.font = '900 44px "Malgun Gothic", sans-serif'
+      ctx.textAlign = m === 0 ? 'left' : 'center'
+      ctx.fillText(`${m}m`, m === 0 ? x + 8 : x, 144)
+    }
+  }
+  // Exact 251.0m Bismarck mark & 270.4m Iowa mark
+  const bisX = BISMARCK_LEN_M * pxPerM
+  ctx.fillStyle = '#ff9878'
+  ctx.fillRect(bisX - 3, 25, 6, 206)
+  ctx.font = '900 28px "Malgun Gothic", sans-serif'
+  ctx.textAlign = 'right'
+  ctx.fillText('251.0m 비스마르크', bisX - 10, 198)
+
+  ctx.fillStyle = '#7be3ff'
+  ctx.fillRect(2042, 25, 6, 206)
+  ctx.textAlign = 'right'
+  ctx.fillText('270.4m 아이오와', 2034, 82)
+
+  const tex = new T.CanvasTexture(c)
+  tex.colorSpace = T.SRGBColorSpace
+  tex.anisotropy = 8
+  ownedTextures.add(tex)
+  return tex
+}
+
+function createPlaqueTexture(
+  title: string,
+  subtitle: string,
+  accent: string,
+  ownedTextures: Set<T.Texture>,
+): T.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = 512
+  c.height = 144
+  const ctx = c.getContext('2d')!
+  ctx.fillStyle = 'rgba(7, 28, 46, 0.92)'
+  ctx.fillRect(0, 0, 512, 144)
+  ctx.strokeStyle = accent
+  ctx.lineWidth = 6
+  ctx.strokeRect(4, 4, 504, 136)
+  ctx.fillStyle = accent
+  ctx.font = '900 46px "Malgun Gothic", sans-serif'
+  ctx.textAlign = 'center'
+  ctx.fillText(title, 256, 66)
+  ctx.fillStyle = '#e8f5fc'
+  ctx.font = '700 28px "Malgun Gothic", sans-serif'
+  ctx.fillText(subtitle, 256, 114)
+  const tex = new T.CanvasTexture(c)
+  tex.colorSpace = T.SRGBColorSpace
+  tex.anisotropy = 4
+  ownedTextures.add(tex)
+  return tex
+}
+
+function createEnvMap(renderer: T.WebGLRenderer): {
+  texture: T.Texture
+  renderTarget: T.WebGLRenderTarget
+} {
+  const pmrem = new T.PMREMGenerator(renderer)
+  pmrem.compileEquirectangularShader()
+  const envScene = new T.Scene()
+  const domeGeo = new T.SphereGeometry(50, 24, 16)
+  const domeMat = new T.ShaderMaterial({
+    side: T.BackSide,
+    uniforms: {},
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vDir;
+      void main() {
+        float y = vDir.y;
+        vec3 col = mix(vec3(0.06, 0.14, 0.22), vec3(0.28, 0.48, 0.68), smoothstep(-0.2, 0.35, y));
+        col = mix(col, vec3(0.75, 0.87, 0.98), smoothstep(0.35, 0.95, y));
+        float sun = pow(max(0.0, dot(vDir, normalize(vec3(0.55, 0.52, 0.65)))), 28.0);
+        col += vec3(1.1, 0.95, 0.72) * sun;
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  })
+  const dome = new T.Mesh(domeGeo, domeMat)
+  envScene.add(dome)
+  const stripMat = new T.MeshBasicMaterial({ color: 0xfff0d4 })
+  const stripGeo = new T.PlaneGeometry(24, 5)
+  const strip1 = new T.Mesh(stripGeo, stripMat)
+  strip1.position.set(16, 22, 18)
+  strip1.lookAt(0, 0, 0)
+  const strip2 = new T.Mesh(
+    stripGeo,
+    new T.MeshBasicMaterial({ color: 0x99d6ff }),
+  )
+  strip2.position.set(-20, 14, -14)
+  strip2.lookAt(0, 0, 0)
+  envScene.add(strip1, strip2)
+
+  const rt = pmrem.fromScene(envScene, 0.04)
+  domeGeo.dispose()
+  domeMat.dispose()
+  stripGeo.dispose()
+  stripMat.dispose()
+  ;(strip2.material as T.Material).dispose()
+  pmrem.dispose()
+  return { texture: rt.texture, renderTarget: rt }
+}
+
+function buildHumanSilhouette(
+  heightU: number,
+  jacketColor: number,
+  accent: number,
+  ownedMaterials: Set<T.Material>,
+  showGauge = false,
+): T.Group {
+  const g = new T.Group()
+  const jacketMat = new T.MeshStandardMaterial({
+    color: jacketColor,
+    roughness: 0.34,
+    metalness: 0.08,
+    emissive: accent,
+    emissiveIntensity: 0.28,
+  })
+  const pantsMat = new T.MeshStandardMaterial({
+    color: 0x162b42,
+    roughness: 0.62,
+    metalness: 0.08,
+  })
+  const skinMat = new T.MeshStandardMaterial({
+    color: 0xf3c69f,
+    roughness: 0.54,
+    metalness: 0.04,
+  })
+  const capMat = new T.MeshStandardMaterial({
+    color: 0xf5f9fc,
+    roughness: 0.42,
+    metalness: 0.06,
+  })
+  const ringMat = new T.MeshBasicMaterial({
+    color: accent,
+    side: T.DoubleSide,
+  })
+  ownedMaterials.add(jacketMat)
+  ownedMaterials.add(pantsMat)
+  ownedMaterials.add(skinMat)
+  ownedMaterials.add(capMat)
+  ownedMaterials.add(ringMat)
+
+  const h = heightU
+  // High-contrast base ring so the 1.65m human stays clearly grounded on deck
+  const baseRing = new T.Mesh(
+    new T.RingGeometry(h * 0.26, h * 0.38, 24),
+    ringMat,
+  )
+  baseRing.rotation.x = -Math.PI / 2
+  baseRing.position.y = 0.002
+  g.add(baseRing)
+
+  // Dark navy trousers for strong contrast beneath the warm yellow jacket
+  for (const s of [-1, 1]) {
+    const leg = new T.Mesh(
+      new T.CylinderGeometry(h * 0.048, h * 0.038, h * 0.46, 10),
+      pantsMat,
+    )
+    leg.position.set(0, h * 0.23, s * h * 0.068)
+    leg.castShadow = true
+    g.add(leg)
+  }
+  // High-contrast warm yellow maritime jacket torso
+  const torso = new T.Mesh(
+    new T.CylinderGeometry(h * 0.125, h * 0.095, h * 0.36, 12),
+    jacketMat,
+  )
+  torso.scale.set(0.76, 1, 1.2)
+  torso.position.y = h * 0.62
+  torso.castShadow = true
+  g.add(torso)
+  // Dark belt band separating jacket and trousers
+  const belt = new T.Mesh(
+    new T.CylinderGeometry(h * 0.098, h * 0.098, h * 0.035, 12),
+    pantsMat,
+  )
+  belt.scale.set(0.78, 1, 1.22)
+  belt.position.y = h * 0.455
+  g.add(belt)
+  // Warm yellow jacket sleeves
+  for (const s of [-1, 1]) {
+    const arm = new T.Mesh(
+      new T.CylinderGeometry(h * 0.036, h * 0.028, h * 0.31, 8),
+      jacketMat,
+    )
+    arm.position.set(0, h * 0.6, s * h * 0.16)
+    arm.rotation.x = s * 0.09
+    arm.castShadow = true
+    g.add(arm)
+  }
+  // Head + crisp naval cap silhouette
+  const head = new T.Mesh(new T.SphereGeometry(h * 0.084, 14, 12), skinMat)
+  head.position.y = h * 0.885
+  head.castShadow = true
+  g.add(head)
+  const capBand = new T.Mesh(
+    new T.CylinderGeometry(h * 0.086, h * 0.086, h * 0.025, 14),
+    pantsMat,
+  )
+  capBand.position.y = h * 0.945
+  g.add(capBand)
+  const cap = new T.Mesh(
+    new T.CylinderGeometry(h * 0.102, h * 0.084, h * 0.042, 14),
+    capMat,
+  )
+  cap.position.y = h * 0.972
+  g.add(cap)
+
+  if (showGauge) {
+    const poleMat = new T.MeshBasicMaterial({ color: 0xffd166 })
+    ownedMaterials.add(poleMat)
+    const pole = new T.Mesh(
+      new T.CylinderGeometry(h * 0.012, h * 0.012, h, 8),
+      poleMat,
+    )
+    pole.position.set(0, h * 0.5, -h * 0.34)
+    g.add(pole)
+    const topTick = new T.Mesh(
+      new T.BoxGeometry(h * 0.02, h * 0.018, h * 0.14),
+      poleMat,
+    )
+    topTick.position.set(0, h, -h * 0.28)
+    g.add(topTick)
+  }
+
+  return g
+}
+
+function buildPropeller(
+  blades: number,
+  radius: number,
+  bronzeMat: T.Material,
+): T.Group {
+  const prop = new T.Group()
+  const hub = new T.Mesh(
+    new T.CylinderGeometry(radius * 0.18, radius * 0.24, radius * 0.48, 14),
+    bronzeMat,
+  )
+  hub.rotation.z = Math.PI / 2
+  prop.add(hub)
+  const cone = new T.Mesh(
+    new T.ConeGeometry(radius * 0.18, radius * 0.28, 14),
+    bronzeMat,
+  )
+  cone.rotation.z = Math.PI / 2
+  cone.position.x = -radius * 0.36
+  prop.add(cone)
+
+  const bladeShape = new T.Shape()
+  bladeShape.moveTo(0, 0)
+  bladeShape.quadraticCurveTo(
+    radius * 0.34,
+    radius * 0.42,
+    radius * 0.14,
+    radius,
+  )
+  bladeShape.quadraticCurveTo(0, radius * 1.06, -radius * 0.14, radius * 0.96)
+  bladeShape.quadraticCurveTo(-radius * 0.26, radius * 0.45, 0, 0)
+  const bladeGeo = new T.ExtrudeGeometry(bladeShape, {
+    depth: radius * 0.055,
+    bevelEnabled: true,
+    bevelThickness: radius * 0.014,
+    bevelSize: radius * 0.014,
+    bevelSegments: 2,
+  })
+  bladeGeo.translate(0, 0, -radius * 0.028)
+
+  for (let i = 0; i < blades; i++) {
+    const holder = new T.Group()
+    holder.rotation.x = (i / blades) * Math.PI * 2
+    const mesh = new T.Mesh(bladeGeo, bronzeMat)
+    mesh.rotation.y = 0.52
+    mesh.castShadow = true
+    holder.add(mesh)
+    prop.add(holder)
+  }
+  return prop
+}
+
+function buildUnderwaterHull(
+  kind: ShipClass,
+  clipPlanes: T.Plane[],
+  ownedMaterials: Set<T.Material>,
+  ownedTextures: Set<T.Texture>,
+): { group: T.Group; propellers: T.Object3D[] } {
+  const group = new T.Group()
+  const propellers: T.Object3D[] = []
+  const isBis = kind === 'bismarck'
+
+  const redTex = createHullRedTexture(kind, ownedTextures)
+  const hullRedMat = new T.MeshStandardMaterial({
+    map: redTex,
+    roughness: 0.48,
+    metalness: 0.15,
+    side: T.DoubleSide,
+    clippingPlanes: clipPlanes,
+    clipShadows: true,
+  })
+  const shaftMat = new T.MeshStandardMaterial({
+    color: 0x6f7c85,
+    roughness: 0.32,
+    metalness: 0.78,
+    clippingPlanes: clipPlanes,
+  })
+  const bronzeMat = new T.MeshStandardMaterial({
+    color: 0xd9a246,
+    roughness: 0.22,
+    metalness: 0.88,
+    clippingPlanes: clipPlanes,
+  })
+  ownedMaterials.add(hullRedMat)
+  ownedMaterials.add(shaftMat)
+  ownedMaterials.add(bronzeMat)
+
+  // Sample finely along x from -16 to 16 so the curved lower hull matches ship.ts exactly.
+  const xs: number[] = []
+  const segCount = 68
+  for (let i = 0; i <= segCount; i++) {
+    xs.push(T.MathUtils.lerp(-16, 16, i / segCount))
+  }
+
+  const ringFracs = [0, 0.26, 0.56, 0.84, 1.0]
+  const widthFracs = [1.0, 0.94, 0.76, 0.44, 0.0]
+
+  const positions: number[] = []
+  const uvs: number[] = []
+  const indices: number[] = []
+
+  const beamMult = isBis ? 0.75 : 0.73
+  const rakeFactor = isBis ? 0.42 : 0.36
+  const rakeTop = isBis ? 1.44 : 1.5
+  const rakePow = isBis ? 4.5 : 5.0
+
+  for (const side of [1, -1]) {
+    const baseVertex = positions.length / 3
+    for (let i = 0; i < xs.length; i++) {
+      const x = xs[i]
+      const w0 = hullHalfWidth(x, kind) * beamMult
+      const rake0 = (rakeTop - -0.86) * Math.pow(Math.max(0, x / 16), rakePow)
+      const xTop = x - rakeFactor * rake0
+      const yKeel = keelDepthAt(x, kind)
+      const sternNarrow = 1 - 0.72 * smoothstep(-11.2, -16.0, x)
+
+      for (let j = 0; j < ringFracs.length; j++) {
+        const f = ringFracs[j]
+        const y = T.MathUtils.lerp(-0.858, yKeel, f)
+        // Subtle hydrodynamic bulbous bow flare near the lower forefoot.
+        const bulbZone =
+          smoothstep(12.8, 15.1, x) * (1 - smoothstep(15.1, 16.0, x))
+        const bulbPushX =
+          (isBis ? 0.16 : 0.34) * bulbZone * Math.sin(f * Math.PI)
+        const bulbPushZ =
+          (isBis ? 0.06 : 0.12) * bulbZone * Math.sin(f * Math.PI)
+
+        const wf =
+          j === 0 ? 0.996 : widthFracs[j] * (1 - (1 - sternNarrow) * f * 0.85)
+        const z = side * (w0 * wf + bulbPushZ)
+        const px = xTop + bulbPushX * (1 - f * 0.25)
+
+        positions.push(px, y, z)
+        uvs.push((x + 16) / 32, 1 - f)
+      }
+    }
+
+    const cols = ringFracs.length
+    for (let i = 0; i < xs.length - 1; i++) {
+      for (let j = 0; j < cols - 1; j++) {
+        const v00 = baseVertex + i * cols + j
+        const v10 = baseVertex + (i + 1) * cols + j
+        const v01 = baseVertex + i * cols + (j + 1)
+        const v11 = baseVertex + (i + 1) * cols + (j + 1)
+        if (side === 1) {
+          indices.push(v00, v01, v10, v10, v01, v11)
+        } else {
+          indices.push(v00, v10, v01, v10, v11, v01)
+        }
+      }
+    }
+  }
+
+  const lowerGeo = new T.BufferGeometry()
+  lowerGeo.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  lowerGeo.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2))
+  lowerGeo.setIndex(indices)
+  lowerGeo.computeVertexNormals()
+  const lowerMesh = new T.Mesh(lowerGeo, hullRedMat)
+  lowerMesh.castShadow = true
+  lowerMesh.receiveShadow = true
+  group.add(lowerMesh)
+
+  // Bilge keels along midship turn of bilge
+  for (const side of [1, -1]) {
+    const bkGeo = new T.BoxGeometry(13.6, 0.055, 0.26)
+    const bk = new T.Mesh(bkGeo, hullRedMat)
+    const midZ = (isBis ? 1.52 : 1.32) * side
+    bk.position.set(-0.6, isBis ? -1.16 : -1.2, midZ)
+    bk.rotation.x = side * 0.62
+    group.add(bk)
+  }
+
+  // Propellers, shafts, skegs & twin rudders
+  if (!isBis) {
+    // Iowa: 4 shafts (2 inboard skeg shafts + 2 outboard shafts with A-brackets) + twin parallel rudders
+    for (const side of [-1, 1]) {
+      // Inboard skeg housing
+      const skeg = new T.Mesh(new T.BoxGeometry(3.4, 0.44, 0.14), hullRedMat)
+      skeg.position.set(-11.55, -1.08, side * 0.54)
+      group.add(skeg)
+
+      // Inboard propeller shaft & 5-blade bronze screw
+      const inShaft = new T.Mesh(
+        new T.CylinderGeometry(0.045, 0.045, 1.35, 10),
+        shaftMat,
+      )
+      inShaft.rotation.z = Math.PI / 2
+      inShaft.position.set(-13.0, -1.24, side * 0.54)
+      group.add(inShaft)
+
+      const inProp = buildPropeller(5, 0.31, bronzeMat)
+      inProp.position.set(-13.52, -1.24, side * 0.54)
+      group.add(inProp)
+      propellers.push(inProp)
+
+      // Outboard exposed shaft & V-struts + 4-blade bronze screw
+      const outShaft = new T.Mesh(
+        new T.CylinderGeometry(0.045, 0.045, 3.6, 10),
+        shaftMat,
+      )
+      outShaft.rotation.z = Math.PI / 2
+      outShaft.position.set(-10.1, -1.17, side * 1.06)
+      group.add(outShaft)
+
+      const strut1 = new T.Mesh(
+        new T.CylinderGeometry(0.025, 0.025, 0.48, 8),
+        hullRedMat,
+      )
+      strut1.position.set(-11.55, -0.98, side * 0.94)
+      strut1.rotation.x = side * 0.48
+      group.add(strut1)
+
+      const strut2 = new T.Mesh(
+        new T.CylinderGeometry(0.025, 0.025, 0.44, 8),
+        hullRedMat,
+      )
+      strut2.position.set(-11.55, -1.04, side * 1.18)
+      strut2.rotation.x = -side * 0.42
+      group.add(strut2)
+
+      const outProp = buildPropeller(4, 0.32, bronzeMat)
+      outProp.position.set(-11.95, -1.17, side * 1.06)
+      group.add(outProp)
+      propellers.push(outProp)
+
+      // Twin parallel streamlined rudders
+      const rudderGeo = new T.BoxGeometry(0.68, 0.62, 0.09)
+      const rudder = new T.Mesh(rudderGeo, hullRedMat)
+      rudder.position.set(-14.62, -1.14, side * 0.5)
+      rudder.castShadow = true
+      group.add(rudder)
+
+      const stock = new T.Mesh(
+        new T.CylinderGeometry(0.045, 0.045, 0.36, 10),
+        shaftMat,
+      )
+      stock.position.set(-14.48, -0.82, side * 0.5)
+      group.add(stock)
+    }
+  } else {
+    // Bismarck: 3 shafts (1 centerline + 2 wing) with 3-blade screws + twin canted rudders
+    const centerSkeg = new T.Mesh(
+      new T.BoxGeometry(3.8, 0.42, 0.16),
+      hullRedMat,
+    )
+    centerSkeg.position.set(-11.4, -1.08, 0)
+    group.add(centerSkeg)
+
+    const cShaft = new T.Mesh(
+      new T.CylinderGeometry(0.045, 0.045, 1.4, 10),
+      shaftMat,
+    )
+    cShaft.rotation.z = Math.PI / 2
+    cShaft.position.set(-13.1, -1.21, 0)
+    group.add(cShaft)
+
+    const cProp = buildPropeller(3, 0.3, bronzeMat)
+    cProp.position.set(-13.68, -1.21, 0)
+    group.add(cProp)
+    propellers.push(cProp)
+
+    for (const side of [-1, 1]) {
+      const wShaft = new T.Mesh(
+        new T.CylinderGeometry(0.044, 0.044, 3.5, 10),
+        shaftMat,
+      )
+      wShaft.rotation.z = Math.PI / 2
+      wShaft.position.set(-10.55, -1.15, side * 0.9)
+      group.add(wShaft)
+
+      const strut = new T.Mesh(
+        new T.CylinderGeometry(0.028, 0.028, 0.45, 8),
+        hullRedMat,
+      )
+      strut.position.set(-11.9, -0.96, side * 0.8)
+      strut.rotation.x = side * 0.4
+      group.add(strut)
+
+      const wProp = buildPropeller(3, 0.3, bronzeMat)
+      wProp.position.set(-12.35, -1.15, side * 0.9)
+      group.add(wProp)
+      propellers.push(wProp)
+
+      // Twin slightly canted rudders (iconic Bismarck stern)
+      const rudder = new T.Mesh(new T.BoxGeometry(0.66, 0.58, 0.09), hullRedMat)
+      rudder.position.set(-14.62, -1.12, side * 0.52)
+      rudder.rotation.x = side * 0.14
+      rudder.castShadow = true
+      group.add(rudder)
+
+      const stock = new T.Mesh(
+        new T.CylinderGeometry(0.045, 0.045, 0.34, 10),
+        shaftMat,
+      )
+      stock.position.set(-14.48, -0.82, side * 0.5)
+      group.add(stock)
+    }
+  }
+
+  return { group, propellers }
+}
+
+function buildCutawayInterior(
+  kind: ShipClass,
+  ownedMaterials: Set<T.Material>,
+): { group: T.Group; glowMeshes: T.Mesh[]; spinningShafts: T.Object3D[] } {
+  const group = new T.Group()
+  const glowMeshes: T.Mesh[] = []
+  const spinningShafts: T.Object3D[] = []
+  const isIowa = kind === 'iowa'
+
+  const bulkheadMat = new T.MeshStandardMaterial({
+    color: 0x16293a,
+    roughness: 0.72,
+    metalness: 0.25,
+  })
+  const deckPlateMat = new T.MeshStandardMaterial({
+    color: 0x2c4254,
+    roughness: 0.62,
+    metalness: 0.35,
+  })
+  const armorMat = new T.MeshStandardMaterial({
+    color: 0xd6b05c,
+    roughness: 0.28,
+    metalness: 0.78,
+    emissive: 0x5c3e0a,
+    emissiveIntensity: 0.22,
+  })
+  const brassMat = new T.MeshStandardMaterial({
+    color: 0xe6b655,
+    roughness: 0.24,
+    metalness: 0.85,
+  })
+  const shellTipMat = new T.MeshStandardMaterial({
+    color: 0xd9483b,
+    roughness: 0.32,
+    metalness: 0.45,
+  })
+  const propellantMat = new T.MeshStandardMaterial({
+    color: 0xe59f4d,
+    roughness: 0.55,
+    metalness: 0.12,
+  })
+  const boilerMat = new T.MeshStandardMaterial({
+    color: 0x556470,
+    roughness: 0.42,
+    metalness: 0.65,
+  })
+  const fireMat = new T.MeshStandardMaterial({
+    color: 0xff9238,
+    emissive: 0xff621a,
+    emissiveIntensity: 1.35,
+    roughness: 0.25,
+  })
+  const turbineMat = new T.MeshStandardMaterial({
+    color: 0x2e8c78,
+    roughness: 0.34,
+    metalness: 0.58,
+  })
+  const steelMat = new T.MeshStandardMaterial({
+    color: 0xb7cad6,
+    roughness: 0.26,
+    metalness: 0.82,
+  })
+  const crewMat = new T.MeshStandardMaterial({
+    color: 0x4580b5,
+    roughness: 0.45,
+    metalness: 0.22,
+  })
+  const radarGlowMat = new T.MeshStandardMaterial({
+    color: 0x62e5ff,
+    emissive: 0x27c4eb,
+    emissiveIntensity: 0.95,
+    roughness: 0.2,
+  })
+  const hydroMat = new T.MeshStandardMaterial({
+    color: 0xc26e45,
+    roughness: 0.38,
+    metalness: 0.62,
+  })
+
+  for (const m of [
+    bulkheadMat,
+    deckPlateMat,
+    armorMat,
+    brassMat,
+    shellTipMat,
+    propellantMat,
+    boilerMat,
+    fireMat,
+    turbineMat,
+    steelMat,
+    crewMat,
+    radarGlowMat,
+    hydroMat,
+  ]) {
+    ownedMaterials.add(m)
+  }
+
+  // Clean recessed dark bulkhead backing wall tucked strictly inside the curved port hull
+  const backWall = new T.Mesh(new T.BoxGeometry(22.2, 2.08, 0.07), bulkheadMat)
+  backWall.position.set(-0.9, 0.02, -0.64)
+  group.add(backWall)
+
+  // Horizontal deck dividers inside the hull
+  for (const y of [-1.02, -0.32, 0.42, 1.06]) {
+    const floor = new T.Mesh(new T.BoxGeometry(22.0, 0.055, 0.6), deckPlateMat)
+    floor.position.set(-0.9, y, -0.32)
+    group.add(floor)
+  }
+
+  // Vertical watertight bulkheads separating compartments
+  const dividers = [-11.9, -8.3, -5.2, -1.6, 1.8, 5.2, 10.1]
+  for (const x of dividers) {
+    const wall = new T.Mesh(new T.BoxGeometry(0.07, 2.08, 0.6), deckPlateMat)
+    wall.position.set(x, 0.02, -0.32)
+    group.add(wall)
+  }
+
+  // 1. Armored Citadel Frame (Main Armor Belt + Armored Deck) — highlighted in metallic gold-steel
+  const citadelSpan = isIowa ? 17.6 : 18.2
+  const citadelX = isIowa ? -0.4 : -0.1
+  // Armored main deck plate
+  const armorDeck = new T.Mesh(
+    new T.BoxGeometry(citadelSpan, 0.11, 0.66),
+    armorMat,
+  )
+  armorDeck.position.set(citadelX, 0.44, -0.31)
+  group.add(armorDeck)
+  // Inclined lower armor belt rim along the cutaway face
+  const beltBar = new T.Mesh(
+    new T.BoxGeometry(citadelSpan, 0.14, 0.11),
+    armorMat,
+  )
+  beltBar.position.set(citadelX, -0.3, -0.02)
+  group.add(beltBar)
+  // Vertical citadel end-bulkheads
+  for (const dx of [-citadelSpan / 2, citadelSpan / 2]) {
+    const endArmor = new T.Mesh(new T.BoxGeometry(0.14, 1.54, 0.64), armorMat)
+    endArmor.position.set(citadelX + dx, -0.28, -0.31)
+    group.add(endArmor)
+  }
+  // Angled internal torpedo bulkhead ribs
+  for (let x = -7.5; x <= 7.5; x += 2.5) {
+    const rib = new T.Mesh(new T.BoxGeometry(0.08, 1.36, 0.14), armorMat)
+    rib.position.set(x, -0.32, -0.56)
+    rib.rotation.x = 0.16
+    group.add(rib)
+  }
+
+  // 2. Ammo Stores & Vertical Shell Hoists beneath main turrets
+  const turretXs = isIowa ? [8.92, 6.36, -9.95] : [10.0, 6.8, -6.8, -10.0]
+  for (const tx of turretXs) {
+    // Armored barbette elevator shaft going straight up to the turret
+    const barbette = new T.Mesh(
+      new T.CylinderGeometry(
+        0.32,
+        0.34,
+        2.18,
+        16,
+        1,
+        false,
+        Math.PI * 0.5,
+        Math.PI,
+      ),
+      armorMat,
+    )
+    barbette.position.set(tx, 0.08, -0.3)
+    group.add(barbette)
+
+    // Internal hoist rail & rising shell visual
+    const rail = new T.Mesh(new T.BoxGeometry(0.08, 2.08, 0.08), steelMat)
+    rail.position.set(tx, 0.05, -0.22)
+    group.add(rail)
+
+    // Rows of gleaming artillery shells in the lower magazine
+    for (let i = -2; i <= 2; i++) {
+      const sx = tx + i * 0.24
+      const shellBody = new T.Mesh(
+        new T.CylinderGeometry(0.055, 0.058, 0.34, 10),
+        brassMat,
+      )
+      shellBody.position.set(sx, -0.82, -0.24)
+      group.add(shellBody)
+      const shellNose = new T.Mesh(
+        new T.ConeGeometry(0.055, 0.12, 10),
+        shellTipMat,
+      )
+      shellNose.position.set(sx, -0.59, -0.24)
+      group.add(shellNose)
+    }
+
+    // Separate propellant charge canisters on upper handling room
+    for (let i = -1; i <= 1; i++) {
+      const can = new T.Mesh(
+        new T.CylinderGeometry(0.075, 0.075, 0.28, 10),
+        propellantMat,
+      )
+      can.rotation.z = Math.PI / 2
+      can.position.set(tx + i * 0.36, -0.1, -0.26)
+      group.add(can)
+    }
+  }
+
+  // 3. Boiler Rooms (glowing furnaces + copper steam drums + funnel uptakes)
+  const boilerXs = isIowa ? [-0.6, 0.8, 2.4, 3.8] : [-1.0, 0.1, 1.2, 2.4]
+  for (const bx of boilerXs) {
+    const casing = new T.Mesh(new T.BoxGeometry(0.95, 0.52, 0.46), boilerMat)
+    casing.position.set(bx, -0.73, -0.32)
+    group.add(casing)
+
+    // Glowing firebox viewport
+    const furnace = new T.Mesh(new T.BoxGeometry(0.62, 0.22, 0.06), fireMat)
+    furnace.position.set(bx, -0.78, -0.08)
+    group.add(furnace)
+    glowMeshes.push(furnace)
+
+    // Steam drum on top
+    const drum = new T.Mesh(
+      new T.CylinderGeometry(0.11, 0.11, 0.86, 14),
+      brassMat,
+    )
+    drum.rotation.z = Math.PI / 2
+    drum.position.set(bx, -0.42, -0.3)
+    group.add(drum)
+
+    // Steam uptake pipes rising toward funnels
+    const pipe = new T.Mesh(
+      new T.CylinderGeometry(0.055, 0.055, 1.46, 10),
+      steelMat,
+    )
+    pipe.position.set(bx, 0.34, -0.4)
+    group.add(pipe)
+  }
+
+  // 4. Engine / Steam Turbine Rooms + Rotating Propeller Shaft
+  for (const ex of [-4.4, -2.5]) {
+    const turbine = new T.Mesh(
+      new T.CylinderGeometry(0.21, 0.26, 1.14, 16),
+      turbineMat,
+    )
+    turbine.rotation.z = Math.PI / 2
+    turbine.position.set(ex, -0.71, -0.3)
+    group.add(turbine)
+
+    const gearBox = new T.Mesh(new T.BoxGeometry(0.46, 0.48, 0.46), boilerMat)
+    gearBox.position.set(ex - 0.65, -0.74, -0.3)
+    group.add(gearBox)
+
+    const gauge = new T.Mesh(
+      new T.CylinderGeometry(0.075, 0.075, 0.04, 12),
+      brassMat,
+    )
+    gauge.rotation.x = Math.PI / 2
+    gauge.position.set(ex + 0.15, -0.58, -0.06)
+    group.add(gauge)
+  }
+  // Long gleaming propeller shaft running aft from turbine room to stern
+  const shaftGroup = new T.Group()
+  shaftGroup.position.set(-7.4, -0.84, -0.22)
+  const mainShaft = new T.Mesh(
+    new T.CylinderGeometry(0.055, 0.055, 9.2, 12),
+    steelMat,
+  )
+  mainShaft.rotation.z = Math.PI / 2
+  shaftGroup.add(mainShaft)
+  for (let i = -4; i <= 4; i++) {
+    const flange = new T.Mesh(
+      new T.CylinderGeometry(0.095, 0.095, 0.08, 12),
+      brassMat,
+    )
+    flange.rotation.z = Math.PI / 2
+    flange.position.x = i * 1.05
+    shaftGroup.add(flange)
+  }
+  group.add(shaftGroup)
+  spinningShafts.push(shaftGroup)
+
+  // 5. Command / CIC & Crew Quarters (Upper hull beneath bridge)
+  const cicX = isIowa ? 2.1 : 2.9
+  const cicTable = new T.Mesh(new T.BoxGeometry(0.9, 0.24, 0.44), crewMat)
+  cicTable.position.set(cicX, 0.62, -0.32)
+  group.add(cicTable)
+  const cicScreen = new T.Mesh(
+    new T.BoxGeometry(0.76, 0.04, 0.34),
+    radarGlowMat,
+  )
+  cicScreen.position.set(cicX, 0.76, -0.32)
+  group.add(cicScreen)
+  const wallRadar = new T.Mesh(
+    new T.BoxGeometry(0.65, 0.34, 0.05),
+    radarGlowMat,
+  )
+  wallRadar.position.set(cicX, 0.88, -0.57)
+  group.add(wallRadar)
+
+  // Crew bunks (clean stylized tiers)
+  for (const cx of [cicX + 1.5, cicX - 1.6]) {
+    for (const cy of [0.58, 0.78, 0.98]) {
+      const bunk = new T.Mesh(new T.BoxGeometry(0.75, 0.06, 0.32), crewMat)
+      bunk.position.set(cx, cy, -0.44)
+      group.add(bunk)
+    }
+  }
+
+  // 6. Stern Hydraulic Steering Gear Room
+  const steerX = -11.15
+  const steerBase = new T.Mesh(new T.BoxGeometry(1.1, 0.36, 0.44), hydroMat)
+  steerBase.position.set(steerX, -0.81, -0.3)
+  group.add(steerBase)
+  const ram = new T.Mesh(
+    new T.CylinderGeometry(0.075, 0.075, 1.25, 12),
+    steelMat,
+  )
+  ram.rotation.z = Math.PI / 2
+  ram.position.set(steerX - 0.1, -0.62, -0.2)
+  group.add(ram)
+  const rudderLink = new T.Mesh(
+    new T.CylinderGeometry(0.07, 0.07, 0.72, 10),
+    brassMat,
+  )
+  rudderLink.position.set(-11.72, -0.78, -0.26)
+  group.add(rudderLink)
+
+  return { group, glowMeshes, spinningShafts }
+}
+
+function buildDrydock(
+  ownedMaterials: Set<T.Material>,
+  ownedTextures: Set<T.Texture>,
+): { group: T.Group; keelBlocks: T.Group } {
+  const dock = new T.Group()
+  const concreteMat = new T.MeshStandardMaterial({
+    color: 0x3b4854,
+    roughness: 0.88,
+    metalness: 0.06,
+  })
+  const stepMat = new T.MeshStandardMaterial({
+    color: 0x4b5b69,
+    roughness: 0.82,
+    metalness: 0.08,
+  })
+  const woodBlockMat = new T.MeshStandardMaterial({
+    color: 0x6b5239,
+    roughness: 0.86,
+    metalness: 0.04,
+  })
+  const safetyMat = new T.MeshStandardMaterial({
+    color: 0xe6b84c,
+    roughness: 0.45,
+    metalness: 0.25,
+  })
+  const waterlineMat = new T.MeshBasicMaterial({
+    color: 0x5ce6ff,
+    transparent: true,
+    opacity: 0.65,
+  })
+  for (const m of [
+    concreteMat,
+    stepMat,
+    woodBlockMat,
+    safetyMat,
+    waterlineMat,
+  ]) {
+    ownedMaterials.add(m)
+  }
+
+  // Main drydock basin floor at y = -2.25 (open near-side & ends so hull is never occluded)
+  const floor = new T.Mesh(new T.BoxGeometry(42, 0.4, 14.4), concreteMat)
+  floor.position.set(0, -2.45, -0.6)
+  floor.receiveShadow = true
+  dock.add(floor)
+
+  // Stepped architectural altars only on the far (-z) backdrop wall so front, overview, and stern stay completely unobstructed
+  const steps: [number, number, number][] = [
+    [-1.95, 0.6, -5.8],
+    [-1.25, 0.8, -6.6],
+    [-0.35, 1.0, -7.4],
+    [0.65, 1.0, -8.2],
+  ]
+  for (const [y, h, zPos] of steps) {
+    const altar = new T.Mesh(new T.BoxGeometry(42, h, 1.1), stepMat)
+    altar.position.set(0, y, zPos)
+    altar.receiveShadow = true
+    dock.add(altar)
+  }
+  // Yellow safety coping stripe along far top quay
+  const coping = new T.Mesh(new T.BoxGeometry(41.8, 0.08, 0.2), safetyMat)
+  coping.position.set(0, 1.18, -7.72)
+  dock.add(coping)
+
+  // Glowing waterline 0m guide line along far drydock wall
+  const wl = new T.Mesh(new T.BoxGeometry(36, 0.04, 0.05), waterlineMat)
+  wl.position.set(0, 0.0, -6.82)
+  dock.add(wl)
+
+  // Low floor uplight floodlight fixtures illuminating the red lower hull
+  for (const s of [-1, 1]) {
+    for (let x = -13; x <= 13; x += 6.5) {
+      const lamp = new T.Mesh(new T.BoxGeometry(0.42, 0.22, 0.32), safetyMat)
+      lamp.position.set(x, -2.14, s * 3.1)
+      dock.add(lamp)
+    }
+  }
+
+  // Keel blocks along the centerline supporting the ship hull
+  const keelBlocks = new T.Group()
+  for (let x = -10.0; x <= 12.6; x += 1.45) {
+    const block = new T.Mesh(new T.BoxGeometry(0.48, 0.72, 1.05), woodBlockMat)
+    block.position.set(x, -1.89, 0)
+    block.receiveShadow = true
+    block.castShadow = true
+    keelBlocks.add(block)
+  }
+  dock.add(keelBlocks)
+
+  // Dock floor plaque
+  const plaqueTex = createPlaqueTexture(
+    '건선거 (드라이독)',
+    '물을 빼고 물 아래 선체·스크루를 살펴보세요',
+    '#ffd166',
+    ownedTextures,
+  )
+  const plaqueMat = new T.MeshBasicMaterial({ map: plaqueTex })
+  ownedMaterials.add(plaqueMat)
+  const plaque = new T.Mesh(new T.PlaneGeometry(5.6, 1.55), plaqueMat)
+  plaque.rotation.x = -Math.PI / 2
+  plaque.position.set(0, -2.23, 3.9)
+  dock.add(plaque)
+
+  return { group: dock, keelBlocks }
+}
+
+function buildWaterPlane(ownedMaterials: Set<T.Material>): {
+  mesh: T.Mesh
+  uniforms: { uTime: { value: number }; uOpacity: { value: number } }
+} {
+  const uniforms = {
+    uTime: { value: 0 },
+    uOpacity: { value: 0.44 },
+  }
+  const mat = new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: T.DoubleSide,
+    uniforms,
+    vertexShader: `
+      uniform float uTime;
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        float w1 = sin(dot(wp.xz, vec2(0.28, 0.19)) + uTime * 0.95) * 0.022;
+        float w2 = sin(dot(wp.xz, vec2(-0.17, 0.34)) - uTime * 0.78) * 0.018;
+        float w3 = sin(dot(wp.xz, vec2(0.41, -0.29)) + uTime * 1.12) * 0.012;
+        wp.y += w1 + w2 + w3;
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec3 vWorldPos;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+        for (int i = 0; i < 4; i++) {
+          v += a * vnoise(p);
+          p = rot * p * 2.03 + vec2(17.1, 31.7);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        float dist = length(vWorldPos.xz);
+        vec2 p = vWorldPos.xz * 0.13;
+        vec2 drift1 = vec2(uTime * 0.05, -uTime * 0.03);
+        vec2 drift2 = vec2(-uTime * 0.038, uTime * 0.044);
+
+        float warp = fbm(p * 0.85 + drift1);
+        float swellA = fbm(p * 1.4 + vec2(warp * 1.3, -warp * 1.05) + drift2);
+        float swellB = fbm(p * 2.9 - drift1 * 1.35 + vec2(swellA * 0.85));
+
+        float waveBand =
+          0.5 +
+          0.26 * sin(dot(vWorldPos.xz, vec2(0.24, 0.37)) + warp * 3.1 + uTime * 0.68) +
+          0.20 * sin(dot(vWorldPos.xz, vec2(-0.33, 0.21)) + swellA * 2.7 - uTime * 0.55);
+
+        vec3 deep = vec3(0.045, 0.21, 0.36);
+        vec3 mid = vec3(0.085, 0.34, 0.50);
+        vec3 shallow = vec3(0.13, 0.48, 0.63);
+        vec3 col = mix(shallow, mid, smoothstep(8.0, 48.0, dist));
+        col = mix(col, deep, smoothstep(42.0, 125.0, dist));
+
+        col += vec3(0.05, 0.11, 0.14) * (swellA - 0.5) * 0.72;
+        float glint = smoothstep(0.65, 0.93, swellB * 0.65 + waveBand * 0.35);
+        col += vec3(0.15, 0.27, 0.34) * glint * 0.32;
+
+        float fade = 1.0 - smoothstep(85.0, 170.0, dist);
+        gl_FragColor = vec4(col, uOpacity * fade);
+      }
+    `,
+  })
+  ownedMaterials.add(mat)
+  const geo = new T.PlaneGeometry(340, 340, 72, 72)
+  geo.rotateX(-Math.PI / 2)
+  const mesh = new T.Mesh(geo, mat)
+  mesh.renderOrder = 4
+  return { mesh, uniforms }
+}
+
+function buildSkyDome(ownedMaterials: Set<T.Material>): {
+  mesh: T.Mesh
+  uniforms: {
+    uTop: { value: T.Color }
+    uHorizon: { value: T.Color }
+    uBottom: { value: T.Color }
+  }
+} {
+  const uniforms = {
+    uTop: { value: new T.Color(0x0b2540) },
+    uHorizon: { value: new T.Color(0x3a6f96) },
+    uBottom: { value: new T.Color(0x071828) },
+  }
+  const mat = new T.ShaderMaterial({
+    side: T.BackSide,
+    depthWrite: false,
+    uniforms,
+    vertexShader: `
+      varying vec3 vPos;
+      void main() {
+        vPos = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uTop;
+      uniform vec3 uHorizon;
+      uniform vec3 uBottom;
+      varying vec3 vPos;
+      void main() {
+        float y = vPos.y;
+        vec3 col = y >= 0.0
+          ? mix(uHorizon, uTop, pow(clamp(y, 0.0, 1.0), 0.65))
+          : mix(uHorizon, uBottom, pow(clamp(-y, 0.0, 1.0), 0.55));
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  })
+  ownedMaterials.add(mat)
+  const mesh = new T.Mesh(new T.SphereGeometry(240, 32, 20), mat)
+  return { mesh, uniforms }
+}
+
+function cloneForClipping(
+  root: T.Object3D,
+  kind: ShipClass,
+  clipPlanes: T.Plane[],
+  ownedMaterials: Set<T.Material>,
+) {
+  const map = new Map<T.Material, T.Material>()
+  root.traverse((obj) => {
+    if (!(obj instanceof T.Mesh)) return
+    const apply = (m: T.Material): T.Material => {
+      const cached = map.get(m)
+      if (cached) return cached
+      const cloned = m.clone()
+      if (
+        m instanceof T.MeshStandardMaterial &&
+        cloned instanceof T.MeshStandardMaterial
+      ) {
+        cloned.onBeforeCompile = m.onBeforeCompile
+        cloned.customProgramCacheKey = () => `museum-clip-${kind}`
+      }
+      cloned.clippingPlanes = clipPlanes
+      cloned.clipShadows = true
+      ownedMaterials.add(cloned)
+      map.set(m, cloned)
+      return cloned
+    }
+    if (Array.isArray(obj.material)) {
+      obj.material = obj.material.map(apply)
+    } else if (obj.material) {
+      obj.material = apply(obj.material)
+    }
+  })
+}
+
+function disposeObjectGeometries(root: T.Object3D) {
+  const seen = new Set<T.BufferGeometry>()
+  root.traverse((obj) => {
+    if (
+      (obj instanceof T.Mesh ||
+        obj instanceof T.Line ||
+        obj instanceof T.Points) &&
+      obj.geometry
+    ) {
+      seen.add(obj.geometry)
+    }
+  })
+  for (const geo of seen) geo.dispose()
+}
+
+// Inline SVG icons for mode buttons & controls (zero risk of missing icon exports)
+function IconRuler() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z" />
+      <path d="m14.5 12.5 2-2" />
+      <path d="m11.5 9.5 2-2" />
+      <path d="m8.5 6.5 2-2" />
+      <path d="m17.5 15.5 2-2" />
+    </svg>
+  )
+}
+
+function IconWaves() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1" />
+      <path d="M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1" />
+      <path d="M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1" />
+    </svg>
+  )
+}
+
+function IconCutaway() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z" />
+      <path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" />
+      <path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65" />
+    </svg>
+  )
+}
+
+function IconWalk() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="13" cy="4.5" r="2" />
+      <path d="M10.5 21 12 15l-2.5-2.5 1.5-4.5 3.5 1.5 2.5 2" />
+      <path d="m14.5 15.5 2 5.5" />
+      <path d="m7.5 10.5 2-2.5" />
+    </svg>
+  )
+}
+
+function IconArrow({ dir }: { dir: 'up' | 'down' | 'left' | 'right' }) {
+  const rot =
+    dir === 'up' ? 0 : dir === 'right' ? 90 : dir === 'down' ? 180 : 270
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      style={{ transform: `rotate(${rot}deg)` }}
+    >
+      <path d="M12 19V5" />
+      <path d="m5 12 7-7 7 7" />
+    </svg>
+  )
+}
+
+function IconChevron({ collapsed }: { collapsed: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="17"
+      height="17"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      style={{ transform: collapsed ? 'rotate(180deg)' : 'none' }}
+    >
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  )
+}
+
+export default function Museum({ ship, onClose }: MuseumProps) {
+  const [mode, setMode] = useState<MuseumMode>('scale')
+  const [activeShip, setActiveShip] = useState<ShipClass>(ship)
+  const [scaleFocus, setScaleFocus] = useState<ScaleFocus>('overview')
+  const [underwaterEnv, setUnderwaterEnv] = useState<UnderwaterEnv>('drydock')
+  const [underwaterFocus, setUnderwaterFocus] =
+    useState<UnderwaterFocus>('full')
+  const [cutawayZone, setCutawayZone] = useState<CutawayZoneId>('armor')
+  const [cutawayOpen, setCutawayOpen] = useState<number>(100)
+  const [walkStop, setWalkStop] = useState<WalkStopId>('bow')
+  const [walkProgress, setWalkProgress] = useState<number>(0.02)
+  const [autoWalk, setAutoWalk] = useState<boolean>(false)
+  const [cardCollapsed, setCardCollapsed] = useState<boolean>(false)
+  const [isDragging, setIsDragging] = useState<boolean>(false)
+  const [activePad, setActivePad] = useState<string>('')
+  const [pinList, setPinList] = useState<PinItem[]>([])
+
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const pinElsRef = useRef<Record<string, HTMLButtonElement | null>>({})
+
+  // Live mutable refs accessed inside the Three.js RAF loop without re-creating the scene
+  const stateRef = useRef({
+    mode,
+    activeShip,
+    scaleFocus,
+    underwaterEnv,
+    underwaterFocus,
+    cutawayZone,
+    cutawayOpen,
+    walkStop,
+    autoWalk,
+  })
+  stateRef.current = {
+    mode,
+    activeShip,
+    scaleFocus,
+    underwaterEnv,
+    underwaterFocus,
+    cutawayZone,
+    cutawayOpen,
+    walkStop,
+    autoWalk,
+  }
+
+  const walkRef = useRef({
+    t: 0.02,
+    targetT: null as number | null,
+    yaw: Math.PI,
+    pitch: 0.14,
+    targetYaw: null as number | null,
+    targetPitch: null as number | null,
+    forward: 0,
+    turn: 0,
+    walkSign: 1,
+    lastUiSync: 0,
+  })
+
+  const camGoalRef = useRef<CameraGoal | null>(null)
+  const keysRef = useRef<Set<string>>(new Set())
+  const padInputRef = useRef({ forward: 0, turn: 0 })
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  // Compute target camera framing for orbit modes
+  const computeOrbitGoal = useCallback(
+    (
+      nextMode: MuseumMode,
+      nextShip: ShipClass,
+      nextScaleFocus: ScaleFocus,
+      nextUnderwaterFocus: UnderwaterFocus,
+      nextCutawayZone: CutawayZoneId,
+    ): CameraGoal => {
+      const s = shipScale(nextShip)
+      if (nextMode === 'scale') {
+        if (nextScaleFocus === 'human-gun') {
+          const isBis = nextShip === 'bismarck'
+          const shipZ = isBis ? 4.2 : -4.2
+          const shipXOffset = isBis ? -16 + 16 * s : 0
+          const localHumanX = isBis ? 10.55 : 9.6
+          const localHumanZ = isBis ? 1.2 : 1.18
+          const deckY = deckSheer(localHumanX, nextShip) * s
+          const humanX = localHumanX * s + shipXOffset
+          const humanZ = shipZ + localHumanZ * s
+          return {
+            pos: new T.Vector3(humanX + 0.45, deckY + 0.36, humanZ + 1.12),
+            target: new T.Vector3(humanX - 0.52, deckY + 0.3, shipZ + 0.22 * s),
+          }
+        }
+        if (nextScaleFocus === 'bow-diff') {
+          return {
+            pos: new T.Vector3(19.2, 6.2, 13.5),
+            target: new T.Vector3(13.6, 0.9, 0.0),
+          }
+        }
+        if (nextScaleFocus === 'beam') {
+          return {
+            pos: new T.Vector3(28.5, 5.2, 0.1),
+            target: new T.Vector3(4.0, 1.4, 0.0),
+          }
+        }
+        return {
+          pos: new T.Vector3(10.5, 17.8, 31.2),
+          target: new T.Vector3(-1.8, -1.2, 0.4),
+        }
+      }
+
+      if (nextMode === 'underwater') {
+        if (nextUnderwaterFocus === 'props') {
+          return {
+            pos: new T.Vector3(-19.6 * s, -0.85, 6.4),
+            target: new T.Vector3(-13.2 * s, -1.15, 0.0),
+          }
+        }
+        if (nextUnderwaterFocus === 'bow') {
+          return {
+            pos: new T.Vector3(18.8 * s, -0.4, 6.8),
+            target: new T.Vector3(13.2 * s, -0.85, 0.0),
+          }
+        }
+        return {
+          pos: new T.Vector3(-9.0, -0.95, 28.5),
+          target: new T.Vector3(-2.8, -1.65, 0.0),
+        }
+      }
+
+      // Cutaway mode
+      const zones = getCutawayZones(nextShip)
+      const zMeta = zones.find((z) => z.id === nextCutawayZone) ?? zones[0]
+      if (nextCutawayZone === 'armor') {
+        return {
+          pos: new T.Vector3(2.5, 3.2, 23.2),
+          target: new T.Vector3(-0.3, 0.0, 0.0),
+        }
+      }
+      return {
+        pos: new T.Vector3(
+          zMeta.pos[0] * s + zMeta.camOffset[0],
+          zMeta.pos[1] * s + zMeta.camOffset[1],
+          zMeta.pos[2] * s + zMeta.camOffset[2],
+        ),
+        target: new T.Vector3(
+          zMeta.pos[0] * s,
+          zMeta.pos[1] * s,
+          zMeta.pos[2] * s,
+        ),
+      }
+    },
+    [],
+  )
+
+  const jumpToWalkStop = useCallback(
+    (stopId: WalkStopId, nextShip: ShipClass = stateRef.current.activeShip) => {
+      const stops = getWalkStops(nextShip)
+      const st = stops.find((item) => item.id === stopId) ?? stops[0]
+      setWalkStop(st.id)
+      setAutoWalk(false)
+      walkRef.current.targetT = st.t
+      walkRef.current.targetYaw = st.lookYaw
+      walkRef.current.targetPitch = st.lookPitch
+    },
+    [],
+  )
+
+  const handleModeChange = useCallback(
+    (nextMode: MuseumMode) => {
+      setMode(nextMode)
+      setAutoWalk(false)
+      if (nextMode === 'walk') {
+        const stops = getWalkStops(stateRef.current.activeShip)
+        const bow = stops[0]
+        setWalkStop('bow')
+        setWalkProgress(bow.t)
+        walkRef.current.t = bow.t
+        walkRef.current.targetT = null
+        walkRef.current.yaw = bow.lookYaw
+        walkRef.current.pitch = bow.lookPitch
+        walkRef.current.targetYaw = null
+        walkRef.current.targetPitch = null
+        camGoalRef.current = null
+      } else {
+        if (nextMode === 'cutaway') {
+          setCutawayOpen(100)
+        }
+        camGoalRef.current = computeOrbitGoal(
+          nextMode,
+          stateRef.current.activeShip,
+          nextMode === 'scale' ? 'overview' : stateRef.current.scaleFocus,
+          nextMode === 'underwater' ? 'full' : stateRef.current.underwaterFocus,
+          nextMode === 'cutaway' ? 'armor' : stateRef.current.cutawayZone,
+        )
+        if (nextMode === 'scale') setScaleFocus('overview')
+        if (nextMode === 'underwater') setUnderwaterFocus('full')
+        if (nextMode === 'cutaway') setCutawayZone('armor')
+      }
+    },
+    [computeOrbitGoal],
+  )
+
+  const handleShipChange = useCallback(
+    (nextShip: ShipClass) => {
+      setActiveShip(nextShip)
+      setAutoWalk(false)
+      const curMode = stateRef.current.mode
+      if (curMode === 'walk') {
+        const stops = getWalkStops(nextShip)
+        const match =
+          stops.find((st) => st.id === stateRef.current.walkStop) ?? stops[0]
+        walkRef.current.t = match.t
+        walkRef.current.targetT = null
+        walkRef.current.yaw = match.lookYaw
+        walkRef.current.pitch = match.lookPitch
+        walkRef.current.targetYaw = null
+        walkRef.current.targetPitch = null
+        setWalkProgress(match.t)
+      } else {
+        camGoalRef.current = computeOrbitGoal(
+          curMode,
+          nextShip,
+          stateRef.current.scaleFocus,
+          stateRef.current.underwaterFocus,
+          stateRef.current.cutawayZone,
+        )
+      }
+    },
+    [computeOrbitGoal],
+  )
+
+  const handleReset = useCallback(() => {
+    setAutoWalk(false)
+    const curMode = stateRef.current.mode
+    const curShip = stateRef.current.activeShip
+    if (curMode === 'walk') {
+      const bow = getWalkStops(curShip)[0]
+      setWalkStop('bow')
+      setWalkProgress(bow.t)
+      walkRef.current.t = bow.t
+      walkRef.current.targetT = null
+      walkRef.current.yaw = bow.lookYaw
+      walkRef.current.pitch = bow.lookPitch
+      walkRef.current.targetYaw = null
+      walkRef.current.targetPitch = null
+    } else if (curMode === 'scale') {
+      setScaleFocus('overview')
+      camGoalRef.current = computeOrbitGoal(
+        'scale',
+        curShip,
+        'overview',
+        stateRef.current.underwaterFocus,
+        stateRef.current.cutawayZone,
+      )
+    } else if (curMode === 'underwater') {
+      setUnderwaterFocus('full')
+      camGoalRef.current = computeOrbitGoal(
+        'underwater',
+        curShip,
+        stateRef.current.scaleFocus,
+        'full',
+        stateRef.current.cutawayZone,
+      )
+    } else {
+      setCutawayZone('armor')
+      setCutawayOpen(100)
+      camGoalRef.current = computeOrbitGoal(
+        'cutaway',
+        curShip,
+        stateRef.current.scaleFocus,
+        stateRef.current.underwaterFocus,
+        'armor',
+      )
+    }
+  }, [computeOrbitGoal])
+
+  // Sync projected 3D pin list whenever mode or ship changes
+  useEffect(() => {
+    const s = shipScale(activeShip)
+    if (mode === 'cutaway') {
+      const zones = getCutawayZones(activeShip)
+      setPinList(
+        zones.map((z) => ({
+          id: z.id,
+          label: z.label,
+          worldPos: new T.Vector3(z.pos[0] * s, z.pos[1] * s, z.pos[2] * s),
+          kind: 'cutaway',
+        })),
+      )
+    } else if (mode === 'underwater') {
+      setPinList([
+        {
+          id: 'props',
+          label:
+            activeShip === 'iowa'
+              ? '4축 프로펠러 · 쌍타'
+              : '3축 프로펠러 · 경사 쌍타',
+          worldPos: new T.Vector3(-13.6 * s, -1.18 * s, 0.35),
+          kind: 'underwater',
+        },
+        {
+          id: 'bow',
+          label:
+            activeShip === 'iowa'
+              ? '구상선수 (파도 저항 감소)'
+              : '함수 하부 선체',
+          worldPos: new T.Vector3(14.6 * s, -1.08 * s, 0.2),
+          kind: 'underwater',
+        },
+      ])
+    } else if (mode === 'scale') {
+      const bisS = shipScale('bismarck')
+      const bisOff = -16 + 16 * bisS
+      setPinList([
+        {
+          id: 'human-gun',
+          label: '1.65m 사람 vs 주포',
+          worldPos: new T.Vector3(
+            activeShip === 'bismarck' ? 10.55 * bisS + bisOff : 9.6,
+            deckSheer(activeShip === 'bismarck' ? 10.55 : 9.6, activeShip) *
+              (activeShip === 'bismarck' ? bisS : 1) +
+              0.42,
+            activeShip === 'bismarck' ? 4.2 + 1.2 * bisS : -4.2 + 1.18,
+          ),
+          kind: 'scale',
+        },
+        {
+          id: 'bow-diff',
+          label: '길이 차이 19.4m',
+          worldPos: new T.Vector3(14.85, 0.65, 0),
+          kind: 'scale',
+        },
+      ])
+    } else {
+      setPinList([])
+    }
+  }, [mode, activeShip])
+
+  // Scoped keyboard handling: keeps all keys inside the museum with zero global side effects
+  useEffect(() => {
+    rootRef.current?.focus({ preventScroll: true })
+    const keys = keysRef.current
+
+    const handledGameKeys = new Set([' ', 'm', 'p', 'r', 'f', 'escape'])
+    const moveKeys = new Set([
+      'arrowup',
+      'arrowdown',
+      'arrowleft',
+      'arrowright',
+      'w',
+      'a',
+      's',
+      'd',
+    ])
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const root = rootRef.current
+      if (!root) return
+      const target = e.target as Node | null
+      const insideMuseum =
+        target === document.body ||
+        target === document.documentElement ||
+        (target !== null && root.contains(target))
+      if (!insideMuseum) return
+
+      const k = e.key.toLowerCase()
+      if (k === 'escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        onCloseRef.current()
+        return
+      }
+      if (moveKeys.has(k)) {
+        e.preventDefault()
+        e.stopPropagation()
+        keys.add(k)
+        if (stateRef.current.mode === 'walk') {
+          setAutoWalk(false)
+          walkRef.current.targetT = null
+          walkRef.current.targetYaw = null
+          walkRef.current.targetPitch = null
+        }
+        return
+      }
+      if (handledGameKeys.has(k)) {
+        // Block underlying main.tsx global shortcuts while the museum is open
+        e.stopPropagation()
+      }
+    }
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keys.delete(e.key.toLowerCase())
+    }
+
+    const onBlur = () => {
+      keys.clear()
+      padInputRef.current.forward = 0
+      padInputRef.current.turn = 0
+    }
+
+    document.addEventListener('keydown', onKeyDown, true)
+    document.addEventListener('keyup', onKeyUp, true)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true)
+      document.removeEventListener('keyup', onKeyUp, true)
+      window.removeEventListener('blur', onBlur)
+      keys.clear()
+    }
+  }, [])
+
+  // Main Three.js Scene & Animation Loop
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+
+    const ownedMaterials = new Set<T.Material>()
+    const ownedTextures = new Set<T.Texture>()
+
+    const renderer = new T.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    })
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
+    renderer.setSize(window.innerWidth, window.innerHeight)
+    renderer.shadowMap.enabled = true
+    renderer.shadowMap.type = T.PCFShadowMap
+    renderer.toneMapping = T.ACESFilmicToneMapping
+    renderer.toneMappingExposure = 1.12
+    renderer.localClippingEnabled = true
+
+    const scene = new T.Scene()
+    const env = createEnvMap(renderer)
+    scene.environment = env.texture
+
+    const camera = new T.PerspectiveCamera(
+      44,
+      window.innerWidth / window.innerHeight,
+      0.03,
+      600,
+    )
+    camera.position.set(10.5, 17.8, 31.2)
+
+    const orbit = new OrbitControls(camera, canvas)
+    orbit.enableDamping = true
+    orbit.dampingFactor = 0.08
+    orbit.minDistance = 1.0
+    orbit.maxDistance = 82
+    orbit.maxPolarAngle = Math.PI * 0.88
+    orbit.target.set(-1.8, -1.2, 0.4)
+    orbit.update()
+
+    const onOrbitStart = () => {
+      camGoalRef.current = null
+      rootRef.current?.focus({ preventScroll: true })
+    }
+    orbit.addEventListener('start', onOrbitStart)
+
+    // Lighting rig tuned dynamically per mode
+    const hemiLight = new T.HemisphereLight(0xbfe4ff, 0x1e3b4e, 0.92)
+    scene.add(hemiLight)
+
+    const keyLight = new T.DirectionalLight(0xfff4df, 2.35)
+    keyLight.position.set(22, 28, 24)
+    keyLight.castShadow = true
+    keyLight.shadow.mapSize.set(2048, 2048)
+    keyLight.shadow.camera.near = 2
+    keyLight.shadow.camera.far = 110
+    keyLight.shadow.camera.left = -28
+    keyLight.shadow.camera.right = 28
+    keyLight.shadow.camera.top = 24
+    keyLight.shadow.camera.bottom = -24
+    keyLight.shadow.bias = -0.0004
+    scene.add(keyLight)
+
+    const fillLight = new T.DirectionalLight(0x88c7f2, 0.85)
+    fillLight.position.set(-24, 14, -18)
+    scene.add(fillLight)
+
+    const underLight = new T.PointLight(0xffcf88, 1.4, 54, 1.35)
+    underLight.position.set(-4, -1.5, 9.5)
+    scene.add(underLight)
+
+    const cutawayGlow = new T.PointLight(0xffbe72, 0, 22, 1.4)
+    cutawayGlow.position.set(0.5, 0.2, 4.2)
+    scene.add(cutawayGlow)
+
+    // Sky dome & ocean water
+    const sky = buildSkyDome(ownedMaterials)
+    scene.add(sky.mesh)
+
+    const water = buildWaterPlane(ownedMaterials)
+    scene.add(water.mesh)
+
+    // Underwater seabed floor for transparent water mode
+    const seabedMat = new T.MeshStandardMaterial({
+      color: 0x0b2a40,
+      roughness: 0.92,
+      metalness: 0.05,
+    })
+    ownedMaterials.add(seabedMat)
+    const seabed = new T.Mesh(new T.PlaneGeometry(220, 220), seabedMat)
+    seabed.rotation.x = -Math.PI / 2
+    seabed.position.y = -3.8
+    seabed.receiveShadow = true
+    scene.add(seabed)
+
+    // Clipping plane shared by single-ship showcase cutaway
+    const clipPlane = new T.Plane(new T.Vector3(0, 0, -1), 50)
+    const clipPlanes = [clipPlane]
+
+    // Helper to build a complete ship assembly (upper ship.ts model + lower underwater hull + seaplane)
+    interface ShipRig {
+      wrapper: T.Group
+      model: ShipModel
+      propellers: T.Object3D[]
+      cutaway: {
+        group: T.Group
+        glowMeshes: T.Mesh[]
+        spinningShafts: T.Object3D[]
+      }
+      walkDots: T.Group
+      walkCurve: T.CatmullRomCurve3
+    }
+
+    function createFullShipRig(kind: ShipClass, enableClip: boolean): ShipRig {
+      const wrapper = new T.Group()
+      const s = shipScale(kind)
+      const inner = new T.Group()
+      inner.scale.setScalar(s)
+
+      const model = createShip(kind, 0)
+      if (enableClip) {
+        cloneForClipping(model.root, kind, clipPlanes, ownedMaterials)
+      }
+      inner.add(model.root)
+
+      // Add scout seaplane on catapult for extra delight
+      const plane = aircraft()
+      if (enableClip) {
+        cloneForClipping(plane, kind, clipPlanes, ownedMaterials)
+      }
+      plane.position.set(...model.scoutPos)
+      plane.scale.setScalar(0.92)
+      inner.add(plane)
+
+      const lower = buildUnderwaterHull(
+        kind,
+        enableClip ? clipPlanes : [],
+        ownedMaterials,
+        ownedTextures,
+      )
+      inner.add(lower.group)
+
+      const cutaway = buildCutawayInterior(kind, ownedMaterials)
+      cutaway.group.visible = false
+      inner.add(cutaway.group)
+
+      wrapper.add(inner)
+
+      // Subtle glowing deck walk guide dots along the spline
+      const walkCurve = buildWalkCurve(kind)
+      const walkDots = new T.Group()
+      const dotMat = new T.MeshBasicMaterial({
+        color: 0xffd166,
+        transparent: true,
+        opacity: 0.72,
+      })
+      ownedMaterials.add(dotMat)
+      const dotGeo = new T.CircleGeometry(0.055, 12)
+      dotGeo.rotateX(-Math.PI / 2)
+      for (let i = 0; i <= 26; i++) {
+        const p = walkCurve.getPoint(i / 26)
+        const dot = new T.Mesh(dotGeo, dotMat)
+        dot.position.set(p.x, p.y + 0.015, p.z)
+        walkDots.add(dot)
+      }
+      walkDots.visible = false
+      wrapper.add(walkDots)
+
+      return {
+        wrapper,
+        model,
+        propellers: lower.propellers,
+        cutaway,
+        walkDots,
+        walkCurve,
+      }
+    }
+
+    // 1. Scale Comparison Group (Iowa & Bismarck side-by-side + Visual Meter Ruler + 1.65m Humans)
+    const scaleGroup = new T.Group()
+    const scaleIowa = createFullShipRig('iowa', false)
+    scaleIowa.wrapper.position.set(0, 0, -4.2)
+    scaleGroup.add(scaleIowa.wrapper)
+
+    const bisS = shipScale('bismarck')
+    const bisXOffset = -16 + 16 * bisS
+    const scaleBis = createFullShipRig('bismarck', false)
+    scaleBis.wrapper.position.set(bisXOffset, 0, 4.2)
+    scaleGroup.add(scaleBis.wrapper)
+
+    // Visual 3D Ruler Platform running between both ships from 0m (-16) to 270.4m (+16)
+    const rulerTex = createRulerTexture(ownedTextures)
+    const rulerMat = new T.MeshStandardMaterial({
+      map: rulerTex,
+      roughness: 0.5,
+      metalness: 0.15,
+    })
+    ownedMaterials.add(rulerMat)
+    const rulerBoard = new T.Mesh(new T.BoxGeometry(32.0, 0.08, 2.35), rulerMat)
+    rulerBoard.position.set(0, 0.04, 0)
+    rulerBoard.receiveShadow = true
+    scaleGroup.add(rulerBoard)
+
+    // Glowing bow length-difference bracket (251.0m to 270.4m = 19.4m)
+    const diffMat = new T.MeshBasicMaterial({
+      color: 0xffd166,
+      transparent: true,
+      opacity: 0.85,
+    })
+    ownedMaterials.add(diffMat)
+    const diffLen = 32 - 32 * bisS
+    const diffBar = new T.Mesh(new T.BoxGeometry(diffLen, 0.06, 0.12), diffMat)
+    diffBar.position.set(16 - diffLen * 0.5, 0.34, 0)
+    scaleGroup.add(diffBar)
+    for (const bx of [16 - diffLen, 16]) {
+      const post = new T.Mesh(new T.BoxGeometry(0.08, 0.55, 6.2), diffMat)
+      post.position.set(bx, 0.26, 0)
+      scaleGroup.add(post)
+    }
+
+    // Name plaques floating cleanly on the museum water plane
+    const iowaPlaqueMat = new T.MeshBasicMaterial({
+      map: createPlaqueTexture(
+        '아이오와 (270.4m)',
+        '전폭 33.0m · 16인치 주포 9문',
+        '#7be3ff',
+        ownedTextures,
+      ),
+    })
+    const bisPlaqueMat = new T.MeshBasicMaterial({
+      map: createPlaqueTexture(
+        '비스마르크 (251.0m)',
+        '전폭 36.0m · 38cm 주포 8문',
+        '#ff9e7d',
+        ownedTextures,
+      ),
+    })
+    ownedMaterials.add(iowaPlaqueMat)
+    ownedMaterials.add(bisPlaqueMat)
+
+    const iowaPlaque = new T.Mesh(new T.PlaneGeometry(6.8, 1.85), iowaPlaqueMat)
+    iowaPlaque.rotation.x = -Math.PI / 2
+    iowaPlaque.position.set(0, 0.06, -7.8)
+    scaleGroup.add(iowaPlaque)
+
+    const bisPlaque = new T.Mesh(new T.PlaneGeometry(6.8, 1.85), bisPlaqueMat)
+    bisPlaque.rotation.x = -Math.PI / 2
+    bisPlaque.position.set(bisXOffset, 0.06, 7.9)
+    scaleGroup.add(bisPlaque)
+
+    // True-to-scale 1.65m human silhouettes in Scale Mode (high-contrast warm yellow jacket on open exposed foredeck)
+    // (a) On Iowa open foredeck right next to Turret 1's massive 16-inch barrels (well aft of the 40mm AA splinter shield)
+    const iowaDeckHuman1 = buildHumanSilhouette(
+      HUMAN_HEIGHT_U,
+      0xffc41f,
+      0xf59e0b,
+      ownedMaterials,
+      true,
+    )
+    iowaDeckHuman1.position.set(9.6, deckSheer(9.6, 'iowa'), -4.2 + 1.18)
+    iowaDeckHuman1.rotation.y = -0.6
+    scaleGroup.add(iowaDeckHuman1)
+
+    const iowaDeckHuman2 = buildHumanSilhouette(
+      HUMAN_HEIGHT_U * 0.95,
+      0xffb319,
+      0xea8c00,
+      ownedMaterials,
+      false,
+    )
+    iowaDeckHuman2.position.set(9.22, deckSheer(9.22, 'iowa'), -4.2 + 1.24)
+    iowaDeckHuman2.rotation.y = -0.95
+    scaleGroup.add(iowaDeckHuman2)
+
+    // (b) On Bismarck open foredeck right next to Turret Anton's 38cm barrels
+    const bisDeckHuman1 = buildHumanSilhouette(
+      HUMAN_HEIGHT_U,
+      0xffc41f,
+      0xf59e0b,
+      ownedMaterials,
+      true,
+    )
+    bisDeckHuman1.position.set(
+      10.55 * bisS + bisXOffset,
+      deckSheer(10.55, 'bismarck') * bisS,
+      4.2 + 1.2 * bisS,
+    )
+    bisDeckHuman1.rotation.y = -0.6
+    scaleGroup.add(bisDeckHuman1)
+
+    // (c) Visitor silhouette on the ruler walkway near the bows
+    const rulerHuman = buildHumanSilhouette(
+      HUMAN_HEIGHT_U,
+      0xffc41f,
+      0xf59e0b,
+      ownedMaterials,
+      true,
+    )
+    rulerHuman.position.set(13.8, 0.08, 0.0)
+    scaleGroup.add(rulerHuman)
+
+    scene.add(scaleGroup)
+
+    // 2. Single-Ship Showcase Rigs (used for Underwater, Cutaway, and Deck Walk)
+    const soloRigs: Record<ShipClass, ShipRig> = {
+      iowa: createFullShipRig('iowa', true),
+      bismarck: createFullShipRig('bismarck', true),
+    }
+    soloRigs.iowa.wrapper.visible = false
+    soloRigs.bismarck.wrapper.visible = false
+    scene.add(soloRigs.iowa.wrapper, soloRigs.bismarck.wrapper)
+
+    // Drydock structure + 1.65m engineer standing by the giant propellers
+    const drydockRig = buildDrydock(ownedMaterials, ownedTextures)
+    const drydock = drydockRig.group
+    const dockHuman = buildHumanSilhouette(
+      HUMAN_HEIGHT_U,
+      0xffc41f,
+      0xf59e0b,
+      ownedMaterials,
+      true,
+    )
+    dockHuman.position.set(-13.8, -2.25, 1.55)
+    dockHuman.rotation.y = -0.7
+    drydock.add(dockHuman)
+    drydock.visible = false
+    scene.add(drydock)
+
+    // First-person free-look pointer drag handling in Deck Walk mode
+    let walkDragging = false
+    let lastPtrX = 0
+    let lastPtrY = 0
+
+    const onPointerDown = (e: PointerEvent) => {
+      rootRef.current?.focus({ preventScroll: true })
+      if (stateRef.current.mode !== 'walk') return
+      walkDragging = true
+      lastPtrX = e.clientX
+      lastPtrY = e.clientY
+      setIsDragging(true)
+      walkRef.current.targetYaw = null
+      walkRef.current.targetPitch = null
+      try {
+        canvas.setPointerCapture(e.pointerId)
+      } catch {
+        // Ignore capture failure on synthetic pointer events
+      }
+    }
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!walkDragging || stateRef.current.mode !== 'walk') return
+      const dx = e.clientX - lastPtrX
+      const dy = e.clientY - lastPtrY
+      lastPtrX = e.clientX
+      lastPtrY = e.clientY
+      walkRef.current.yaw -= dx * 0.0052
+      walkRef.current.pitch = T.MathUtils.clamp(
+        walkRef.current.pitch - dy * 0.0044,
+        -0.95,
+        1.25,
+      )
+    }
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!walkDragging) return
+      walkDragging = false
+      setIsDragging(false)
+      try {
+        canvas.releasePointerCapture(e.pointerId)
+      } catch {
+        // Ignore if not captured
+      }
+    }
+
+    canvas.addEventListener('pointerdown', onPointerDown)
+    canvas.addEventListener('pointermove', onPointerMove)
+    canvas.addEventListener('pointerup', onPointerUp)
+    canvas.addEventListener('pointercancel', onPointerUp)
+
+    const onResize = () => {
+      camera.aspect = window.innerWidth / window.innerHeight
+      camera.updateProjectionMatrix()
+      renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
+      renderer.setSize(window.innerWidth, window.innerHeight)
+    }
+    window.addEventListener('resize', onResize)
+
+    // Reusable scratch vectors for zero-GC animation loop
+    const tmpProj = new T.Vector3()
+    const tmpLook = new T.Vector3()
+    const cTopTarget = new T.Color()
+    const cHorTarget = new T.Color()
+    const cBotTarget = new T.Color()
+
+    let rafId = 0
+    let lastTime = performance.now()
+    let elapsed = 0
+
+    const animate = (now: number) => {
+      rafId = requestAnimationFrame(animate)
+      const dt = Math.min(0.05, (now - lastTime) / 1000)
+      lastTime = now
+      elapsed += dt
+
+      const st = stateRef.current
+      const curRig = soloRigs[st.activeShip]
+      const otherShip: ShipClass =
+        st.activeShip === 'iowa' ? 'bismarck' : 'iowa'
+
+      // Visibility orchestration per mode
+      scaleGroup.visible = st.mode === 'scale'
+      curRig.wrapper.visible = st.mode !== 'scale'
+      soloRigs[otherShip].wrapper.visible = false
+      drydock.visible =
+        st.mode === 'underwater' && st.underwaterEnv === 'drydock'
+      drydockRig.keelBlocks.scale.y = st.activeShip === 'bismarck' ? 1.24 : 1.0
+      drydockRig.keelBlocks.position.y =
+        st.activeShip === 'bismarck' ? 0.54 : 0.0
+      water.mesh.visible =
+        st.mode === 'scale' ||
+        st.mode === 'walk' ||
+        (st.mode === 'underwater' && st.underwaterEnv === 'water')
+      seabed.visible = st.mode === 'underwater' && st.underwaterEnv === 'water'
+
+      // Cutaway plane & interior schematic state
+      const showCutaway = st.mode === 'cutaway'
+      curRig.cutaway.group.visible = showCutaway
+      soloRigs[otherShip].cutaway.group.visible = false
+      const targetClip = showCutaway
+        ? T.MathUtils.lerp(2.45, 0.03, st.cutawayOpen / 100)
+        : 50
+      clipPlane.constant = showCutaway
+        ? T.MathUtils.lerp(clipPlane.constant, targetClip, Math.min(1, dt * 10))
+        : 50
+
+      // Deck walk guide dots
+      curRig.walkDots.visible = st.mode === 'walk'
+      soloRigs[otherShip].walkDots.visible = false
+
+      // Mode-specific intentional cinematography lighting & sky palette
+      if (st.mode === 'scale') {
+        cTopTarget.set(0x0f3152)
+        cHorTarget.set(0x5b95bc)
+        cBotTarget.set(0x0b2438)
+        water.uniforms.uOpacity.value = 0.84
+        keyLight.intensity = 2.45
+        keyLight.position.set(22, 28, 22)
+        underLight.intensity = 0.2
+        cutawayGlow.intensity = 0
+      } else if (st.mode === 'underwater') {
+        if (st.underwaterEnv === 'drydock') {
+          cTopTarget.set(0x11253a)
+          cHorTarget.set(0x365973)
+          cBotTarget.set(0x16222c)
+          keyLight.intensity = 2.25
+          keyLight.position.set(16, 26, 22)
+          underLight.intensity = 3.2
+          underLight.position.set(-4, -1.5, 9.5)
+        } else {
+          cTopTarget.set(0x0d3659)
+          cHorTarget.set(0x3f88ad)
+          cBotTarget.set(0x04192b)
+          water.uniforms.uOpacity.value = 0.42
+          keyLight.intensity = 2.35
+          keyLight.position.set(18, 30, 18)
+          underLight.intensity = 1.6
+          underLight.position.set(-6, -1.6, 5.5)
+        }
+        cutawayGlow.intensity = 0
+      } else if (st.mode === 'cutaway') {
+        cTopTarget.set(0x071726)
+        cHorTarget.set(0x173752)
+        cBotTarget.set(0x05101b)
+        keyLight.intensity = 2.1
+        keyLight.position.set(10, 16, 28)
+        underLight.intensity = 0.5
+        cutawayGlow.intensity = 1.85
+      } else {
+        // Golden maritime sunlight for Deck Walk
+        cTopTarget.set(0x163d66)
+        cHorTarget.set(0x7fb4d4)
+        cBotTarget.set(0x0a253d)
+        water.uniforms.uOpacity.value = 0.9
+        keyLight.intensity = 2.55
+        keyLight.position.set(26, 22, 18)
+        underLight.intensity = 0
+        cutawayGlow.intensity = 0
+      }
+
+      const skyLerp = Math.min(1, dt * 4.5)
+      sky.uniforms.uTop.value.lerp(cTopTarget, skyLerp)
+      sky.uniforms.uHorizon.value.lerp(cHorTarget, skyLerp)
+      sky.uniforms.uBottom.value.lerp(cBotTarget, skyLerp)
+      water.uniforms.uTime.value = elapsed
+
+      // Subtle living motion: bronze propellers, boiler firebox glow, cutaway shaft spin
+      const spinSpeed = st.mode === 'underwater' ? 1.6 : 0.45
+      for (const p of curRig.propellers) p.rotation.x += dt * spinSpeed
+      if (st.mode === 'scale') {
+        for (const p of scaleIowa.propellers) p.rotation.x += dt * 0.4
+        for (const p of scaleBis.propellers) p.rotation.x += dt * 0.4
+      }
+      if (showCutaway) {
+        for (const sh of curRig.cutaway.spinningShafts) {
+          sh.rotation.x += dt * 2.4
+        }
+        const pulse = 1.15 + 0.35 * Math.sin(elapsed * 4.5)
+        for (const gm of curRig.cutaway.glowMeshes) {
+          const mat = gm.material as T.MeshStandardMaterial
+          mat.emissiveIntensity = pulse
+        }
+      }
+
+      // Camera Update: First-Person Deck Walk vs Smooth Orbit
+      if (st.mode === 'walk') {
+        orbit.enabled = false
+        const w = walkRef.current
+        const keys = keysRef.current
+        let moveDir = padInputRef.current.forward
+        let turnDir = padInputRef.current.turn
+        if (keys.has('arrowup') || keys.has('w')) moveDir += 1
+        if (keys.has('arrowdown') || keys.has('s')) moveDir -= 1
+        if (keys.has('arrowleft') || keys.has('a')) turnDir += 1
+        if (keys.has('arrowright') || keys.has('d')) turnDir -= 1
+
+        if (moveDir !== 0) {
+          const tangent = curRig.walkCurve.getTangent(w.t)
+          const align =
+            Math.cos(w.yaw) * tangent.x - Math.sin(w.yaw) * tangent.z
+          if (Math.abs(align) > 0.22) {
+            w.walkSign = align >= 0 ? 1 : -1
+          }
+          w.t = T.MathUtils.clamp(
+            w.t + moveDir * w.walkSign * dt * 0.085,
+            0.0,
+            1.0,
+          )
+          w.targetT = null
+        } else if (st.autoWalk) {
+          w.t += dt * 0.036
+          if (w.t >= 0.995) {
+            w.t = 0.995
+            setAutoWalk(false)
+          }
+          const tangent = curRig.walkCurve.getTangent(w.t)
+          const desiredYaw = Math.atan2(-tangent.z, tangent.x)
+          const delta = Math.atan2(
+            Math.sin(desiredYaw - w.yaw),
+            Math.cos(desiredYaw - w.yaw),
+          )
+          w.yaw += delta * Math.min(1, dt * 2.2)
+          w.pitch = T.MathUtils.lerp(w.pitch, 0.06, Math.min(1, dt * 2.2))
+        } else if (w.targetT !== null) {
+          const diff = w.targetT - w.t
+          if (Math.abs(diff) < 0.002) {
+            w.t = w.targetT
+            w.targetT = null
+          } else {
+            w.t += diff * Math.min(1, dt * 4.6)
+          }
+        }
+
+        if (turnDir !== 0) {
+          w.yaw += turnDir * dt * 1.65
+          w.targetYaw = null
+        } else if (w.targetYaw !== null) {
+          const delta = Math.atan2(
+            Math.sin(w.targetYaw - w.yaw),
+            Math.cos(w.targetYaw - w.yaw),
+          )
+          if (Math.abs(delta) < 0.006) {
+            w.yaw = w.targetYaw
+            w.targetYaw = null
+          } else {
+            w.yaw += delta * Math.min(1, dt * 5.2)
+          }
+        }
+
+        if (w.targetPitch !== null) {
+          const dp = w.targetPitch - w.pitch
+          if (Math.abs(dp) < 0.005) {
+            w.pitch = w.targetPitch
+            w.targetPitch = null
+          } else {
+            w.pitch += dp * Math.min(1, dt * 5.2)
+          }
+        }
+
+        const deckPos = curRig.walkCurve.getPoint(w.t)
+        const bob =
+          moveDir !== 0 || st.autoWalk ? Math.sin(elapsed * 7.8) * 0.009 : 0
+        camera.position.set(
+          deckPos.x,
+          deckPos.y + EYE_HEIGHT_U + bob,
+          deckPos.z,
+        )
+        const cosP = Math.cos(w.pitch)
+        tmpLook.set(
+          camera.position.x + Math.cos(w.yaw) * cosP,
+          camera.position.y + Math.sin(w.pitch),
+          camera.position.z - Math.sin(w.yaw) * cosP,
+        )
+        camera.lookAt(tmpLook)
+
+        if (now - w.lastUiSync > 90) {
+          w.lastUiSync = now
+          setWalkProgress(w.t)
+        }
+      } else {
+        orbit.enabled = true
+        orbit.maxPolarAngle =
+          st.mode === 'underwater' ? Math.PI * 0.92 : Math.PI * 0.56
+        orbit.minDistance = st.mode === 'scale' ? 1.0 : 3.2
+        orbit.maxDistance = st.mode === 'scale' ? 76 : 52
+
+        const goal = camGoalRef.current
+        if (goal) {
+          const k = 1 - Math.exp(-dt * 5.5)
+          camera.position.lerp(goal.pos, k)
+          orbit.target.lerp(goal.target, k)
+          if (
+            camera.position.distanceTo(goal.pos) < 0.06 &&
+            orbit.target.distanceTo(goal.target) < 0.06
+          ) {
+            camGoalRef.current = null
+          }
+        }
+        orbit.update()
+      }
+
+      renderer.render(scene, camera)
+
+      // Update projected 3D callout pin DOM transforms smoothly without React re-renders
+      const width = window.innerWidth
+      const height = window.innerHeight
+      const els = pinElsRef.current
+      for (const id in els) {
+        const el = els[id]
+        if (!el) continue
+        const px = Number(el.dataset.wx)
+        const py = Number(el.dataset.wy)
+        const pz = Number(el.dataset.wz)
+        tmpProj.set(px, py, pz).project(camera)
+        const visible =
+          tmpProj.z > -1 &&
+          tmpProj.z < 1 &&
+          tmpProj.x > -0.96 &&
+          tmpProj.x < 0.96 &&
+          tmpProj.y > -0.92 &&
+          tmpProj.y < 0.92
+        if (visible) {
+          const sx = (tmpProj.x * 0.5 + 0.5) * width
+          const sy = (-tmpProj.y * 0.5 + 0.5) * height
+          el.style.opacity = '1'
+          el.style.pointerEvents = 'auto'
+          el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%)`
+        } else {
+          el.style.opacity = '0'
+          el.style.pointerEvents = 'none'
+        }
+      }
+    }
+
+    rafId = requestAnimationFrame(animate)
+
+    return () => {
+      cancelAnimationFrame(rafId)
+      window.removeEventListener('resize', onResize)
+      canvas.removeEventListener('pointerdown', onPointerDown)
+      canvas.removeEventListener('pointermove', onPointerMove)
+      canvas.removeEventListener('pointerup', onPointerUp)
+      canvas.removeEventListener('pointercancel', onPointerUp)
+      orbit.removeEventListener('start', onOrbitStart)
+      orbit.dispose()
+
+      disposeObjectGeometries(scene)
+      for (const mat of ownedMaterials) mat.dispose()
+      for (const tex of ownedTextures) tex.dispose()
+      env.renderTarget.dispose()
+      scene.environment = null
+      renderer.dispose()
+    }
+  }, [])
+
+  // Helpers for hold-to-move touch walk pad
+  const bindPad = (id: string, forward: number, turn: number) => ({
+    onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => {
+      e.preventDefault()
+      setAutoWalk(false)
+      walkRef.current.targetT = null
+      walkRef.current.targetYaw = null
+      walkRef.current.targetPitch = null
+      padInputRef.current.forward = forward
+      padInputRef.current.turn = turn
+      setActivePad(id)
+    },
+    onPointerUp: () => {
+      padInputRef.current.forward = 0
+      padInputRef.current.turn = 0
+      setActivePad('')
+    },
+    onPointerLeave: () => {
+      padInputRef.current.forward = 0
+      padInputRef.current.turn = 0
+      setActivePad('')
+    },
+    onPointerCancel: () => {
+      padInputRef.current.forward = 0
+      padInputRef.current.turn = 0
+      setActivePad('')
+    },
+  })
+
+  const spec = SHIP_SPECS[activeShip]
+  const cutawayZones = getCutawayZones(activeShip)
+  const activeCutawayMeta =
+    cutawayZones.find((z) => z.id === cutawayZone) ?? cutawayZones[0]
+  const walkStops = getWalkStops(activeShip)
+  const activeWalkMeta =
+    walkStops.find((s) => s.id === walkStop) ?? walkStops[0]
+
+  const lengthDiffM = (IOWA_LEN_M - BISMARCK_LEN_M).toFixed(1)
+  const beamDiffM = (SHIP_SPECS.bismarck.beamM - SHIP_SPECS.iowa.beamM).toFixed(
+    1,
+  )
+
+  const handlePinClick = (pin: PinItem) => {
+    if (pin.kind === 'cutaway') {
+      const id = pin.id as CutawayZoneId
+      setCutawayZone(id)
+      setCardCollapsed(false)
+      camGoalRef.current = computeOrbitGoal(
+        'cutaway',
+        activeShip,
+        scaleFocus,
+        underwaterFocus,
+        id,
+      )
+    } else if (pin.kind === 'underwater') {
+      const id = pin.id as UnderwaterFocus
+      setUnderwaterFocus(id)
+      setCardCollapsed(false)
+      camGoalRef.current = computeOrbitGoal(
+        'underwater',
+        activeShip,
+        scaleFocus,
+        id,
+        cutawayZone,
+      )
+    } else if (pin.kind === 'scale') {
+      const id = pin.id as ScaleFocus
+      setScaleFocus(id)
+      setCardCollapsed(false)
+      camGoalRef.current = computeOrbitGoal(
+        'scale',
+        activeShip,
+        id,
+        underwaterFocus,
+        cutawayZone,
+      )
+    }
+  }
+
+  return (
+    <div
+      ref={rootRef}
+      tabIndex={-1}
+      className={`fleet-museum ${mode === 'walk' ? 'is-walk-mode' : ''}`}
+      role="dialog"
+      aria-label="전함 3D 박물관"
+    >
+      <canvas
+        ref={canvasRef}
+        className={`fleet-museum__canvas ${isDragging ? 'is-dragging' : ''}`}
+      />
+
+      {/* 3D Projected Callout Pins */}
+      <div className="fleet-museum__pins">
+        {pinList.map((pin) => {
+          if (pin.kind === 'scale' && scaleFocus === pin.id) {
+            return null
+          }
+          const isActive =
+            (pin.kind === 'cutaway' && cutawayZone === pin.id) ||
+            (pin.kind === 'underwater' && underwaterFocus === pin.id) ||
+            (pin.kind === 'scale' && scaleFocus === pin.id)
+          return (
+            <button
+              key={`${pin.kind}-${pin.id}`}
+              type="button"
+              ref={(el) => {
+                const key = `${pin.kind}-${pin.id}`
+                if (el) pinElsRef.current[key] = el
+                else delete pinElsRef.current[key]
+              }}
+              data-wx={pin.worldPos.x}
+              data-wy={pin.worldPos.y}
+              data-wz={pin.worldPos.z}
+              className={`fleet-museum__pin ${isActive ? 'is-active' : ''}`}
+              onClick={() => handlePinClick(pin)}
+            >
+              <span className="fleet-museum__pin-dot" />
+              {pin.label}
+            </button>
+          )
+        })}
+      </div>
+
+      {/* Top Bar */}
+      <div className="fleet-museum__topbar">
+        <div className="fleet-museum__brand">
+          <div className="fleet-museum__crest">
+            <Anchor size={20} />
+          </div>
+          <div className="fleet-museum__brand-text">
+            <span className="fleet-museum__title">전함 3D 박물관</span>
+            <span className="fleet-museum__subtitle">
+              {spec.name} ({spec.code}) · {spec.lengthM}m
+            </span>
+          </div>
+        </div>
+
+        <div
+          className="fleet-museum__modes"
+          role="tablist"
+          aria-label="전시 모드"
+        >
+          {(
+            [
+              ['scale', '크기 비교', <IconRuler key="r" />],
+              ['underwater', '물 아래 선체', <IconWaves key="u" />],
+              ['cutaway', '내부 단면도', <IconCutaway key="c" />],
+              ['walk', '갑판 산책', <IconWalk key="w" />],
+            ] as const
+          ).map(([id, label, icon]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={mode === id}
+              className={`fleet-museum__mode-btn ${mode === id ? 'is-active' : ''}`}
+              onClick={() => handleModeChange(id)}
+            >
+              {icon}
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="fleet-museum__actions">
+          <div className="fleet-museum__ship-toggle" aria-label="함선 선택">
+            {(
+              [
+                ['iowa', '아이오와'],
+                ['bismarck', '비스마르크'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={`fleet-museum__ship-btn ${activeShip === id ? 'is-active' : ''}`}
+                onClick={() => handleShipChange(id)}
+              >
+                <Ship size={15} />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className="fleet-museum__icon-btn"
+            onClick={handleReset}
+            title="시점 초기화"
+          >
+            <RotateCcw size={17} />
+            <span className="fleet-museum__btn-text">초기화</span>
+          </button>
+
+          <button
+            type="button"
+            className="fleet-museum__close-btn"
+            onClick={onClose}
+            title="박물관 닫기"
+          >
+            <X size={18} />
+            <span className="fleet-museum__btn-text">닫기</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Explicit Illustrative Educational Notice in Cutaway Mode */}
+      {mode === 'cutaway' && (
+        <div className="fleet-museum__disclaimer" role="note">
+          <span className="fleet-museum__disclaimer-tag">
+            교육용 모식도 (예시)
+          </span>
+          <span>
+            이해를 돕기 위해 실제 전함 내부를 알기 쉽게 단순화해 표현했어요
+          </span>
+        </div>
+      )}
+
+      {/* Bottom-left Interactive Info Card */}
+      <aside
+        className={`fleet-museum__card ${cardCollapsed ? 'is-collapsed' : ''}`}
+      >
+        <div className="fleet-museum__card-head">
+          <div className="fleet-museum__card-title-wrap">
+            <span className="fleet-museum__badge">
+              {mode === 'scale' && '실제 비율 크기 비교'}
+              {mode === 'underwater' &&
+                `${spec.name} · ${underwaterEnv === 'drydock' ? '건선거 관찰' : '투명 수면 관찰'}`}
+              {mode === 'cutaway' && `${spec.name} · 교육용 단면 모식도`}
+              {mode === 'walk' && `${spec.name} · 눈높이 약 1.65m 산책`}
+            </span>
+            <h2>
+              {mode === 'scale' &&
+                (scaleFocus === 'human-gun'
+                  ? `1.65m 사람과 ${spec.name} 주포 크기 비교`
+                  : scaleFocus === 'bow-diff'
+                    ? `아이오와가 ${lengthDiffM}m 더 길어요!`
+                    : scaleFocus === 'beam'
+                      ? `비스마르크가 ${beamDiffM}m 더 넓어요!`
+                      : '아이오와 vs 비스마르크 실제 길이 비교')}
+              {mode === 'underwater' &&
+                (underwaterFocus === 'props'
+                  ? activeShip === 'iowa'
+                    ? '4개의 거대한 청동 프로펠러와 쌍타'
+                    : '3개의 청동 프로펠러와 경사 쌍타'
+                  : underwaterFocus === 'bow'
+                    ? '파도를 가르는 붉은 하부 선체와 구상선수'
+                    : '물 아래 숨겨진 거대한 붉은 선체')}
+              {mode === 'cutaway' && activeCutawayMeta.title}
+              {mode === 'walk' && activeWalkMeta.title}
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            className="fleet-museum__collapse-btn"
+            onClick={() => setCardCollapsed((c) => !c)}
+            aria-label={cardCollapsed ? '설명 펼치기' : '설명 접기'}
+          >
+            <IconChevron collapsed={cardCollapsed} />
+          </button>
+        </div>
+
+        {!cardCollapsed && (
+          <>
+            {mode === 'scale' && (
+              <>
+                <p className="fleet-museum__desc">
+                  {scaleFocus === 'human-gun'
+                    ? '갑판 위에 서 있는 키 1.65m 사람과 주포탑을 가까이에서 비교해 보세요! 거대한 강철 포탑과 하늘로 뻗은 포신이 얼마나 압도적인지 한눈에 느낄 수 있어요.'
+                    : scaleFocus === 'bow-diff'
+                      ? `두 전함의 배꼬리(함미)를 0m에 맞춰 나란히 세웠어요. 아이오와(270.4m)가 비스마르크(251.0m)보다 버스 약 1.6대 길이(${lengthDiffM}m)만큼 앞으로 더 뻗어 있어요.`
+                      : scaleFocus === 'beam'
+                        ? `정면에서 보면 비스마르크의 선체 폭(36.0m)이 아이오와(33.0m)보다 ${beamDiffM}m 더 넓어요. 아이오와는 파나마 운하를 통과하기 위해 날씬하게 설계됐답니다.`
+                        : '실제 제원 비율 그대로 두 전함을 나란히 세우고 0~270m 눈금자와 1.65m 사람 모형을 배치했어요. 버튼을 눌러 주포와 사람 크기를 가까이서 비교해 보세요!'}
+                </p>
+
+                <div className="fleet-museum__stats">
+                  <div className="fleet-museum__stat">
+                    <span className="fleet-museum__stat-label">
+                      아이오와 (BB-61)
+                    </span>
+                    <span className="fleet-museum__stat-val">
+                      길이 {SHIP_SPECS.iowa.lengthM}m · 폭{' '}
+                      {SHIP_SPECS.iowa.beamM}m
+                    </span>
+                    <span className="fleet-museum__stat-sub">
+                      축구장 약 2.6개 길이
+                    </span>
+                  </div>
+                  <div className="fleet-museum__stat">
+                    <span className="fleet-museum__stat-label">
+                      비스마르크 (1941)
+                    </span>
+                    <span className="fleet-museum__stat-val">
+                      길이 {SHIP_SPECS.bismarck.lengthM}m · 폭{' '}
+                      {SHIP_SPECS.bismarck.beamM}m
+                    </span>
+                    <span className="fleet-museum__stat-sub">
+                      더 넓고 묵직한 선체
+                    </span>
+                  </div>
+                </div>
+
+                <div className="fleet-museum__section-label">
+                  추천 관찰 시점
+                </div>
+                <div className="fleet-museum__chips">
+                  {(
+                    [
+                      ['overview', '전체 길이 비교'],
+                      ['human-gun', '사람(1.65m) vs 주포'],
+                      ['bow-diff', '19.4m 길이 차이'],
+                      ['beam', '선폭(너비) 비교'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`fleet-museum__chip ${scaleFocus === id ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setScaleFocus(id)
+                        camGoalRef.current = computeOrbitGoal(
+                          'scale',
+                          activeShip,
+                          id,
+                          underwaterFocus,
+                          cutawayZone,
+                        )
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {mode === 'underwater' && (
+              <>
+                <p className="fleet-museum__desc">
+                  {underwaterFocus === 'props'
+                    ? activeShip === 'iowa'
+                      ? '아이오와 뒤쪽에는 4개의 청동 프로펠러(바깥쪽 4날, 안쪽 5날)와 나란히 선 2개의 큰 방향타가 있어 고속에서도 민첩하게 선회해요.'
+                      : '비스마르크는 중앙과 양옆에 3개의 3날 청동 프로펠러가 있고, 살짝 기울어진 2개의 방향타로 5만 톤 선체를 조종해요.'
+                    : underwaterFocus === 'bow'
+                      ? '물 아래 앞쪽 선체가 매끈하게 좁아지며 둥근 구상선수를 이뤄요. 이 모양은 배가 달릴 때 생기는 파도 저항을 줄여 연료를 아껴 줘요.'
+                      : '바다 위에서는 보이지 않지만 물 아래 약 10~11m 깊이까지 붉은 방오 도료를 칠한 거대한 하부 선체가 잠겨 있어요. 바닥의 1.65m 사람과 비교해 보세요!'}
+                </p>
+
+                <div className="fleet-museum__fact">
+                  <span>
+                    <strong>왜 빨간색일까요?</strong>
+                    따개비나 해조류가 배 바닥에 달라붙어 속도가 느려지지 않도록
+                    구리 성분이 든 특수 붉은 페인트를 칠했어요.
+                  </span>
+                </div>
+
+                <div className="fleet-museum__toggle-row">
+                  <button
+                    type="button"
+                    className={`fleet-museum__toggle-btn ${underwaterEnv === 'drydock' ? 'is-active' : ''}`}
+                    onClick={() => setUnderwaterEnv('drydock')}
+                  >
+                    건선거 (드라이독)
+                  </button>
+                  <button
+                    type="button"
+                    className={`fleet-museum__toggle-btn ${underwaterEnv === 'water' ? 'is-active' : ''}`}
+                    onClick={() => setUnderwaterEnv('water')}
+                  >
+                    투명 수면 보기
+                  </button>
+                </div>
+
+                <div className="fleet-museum__chips">
+                  {(
+                    [
+                      ['full', '전체 하부 선체'],
+                      ['props', '스크루 · 방향타'],
+                      ['bow', '구상선수 확대'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`fleet-museum__chip ${underwaterFocus === id ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setUnderwaterFocus(id)
+                        camGoalRef.current = computeOrbitGoal(
+                          'underwater',
+                          activeShip,
+                          scaleFocus,
+                          id,
+                          cutawayZone,
+                        )
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {mode === 'cutaway' && (
+              <>
+                <p className="fleet-museum__desc">{activeCutawayMeta.desc}</p>
+                <div className="fleet-museum__fact">
+                  <span>
+                    <strong>알고 있나요?</strong>
+                    {activeCutawayMeta.fact}
+                  </span>
+                </div>
+
+                <div className="fleet-museum__slider-row">
+                  <span>단면 열기</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={cutawayOpen}
+                    aria-label="선체 단면 열기 비율"
+                    onChange={(e) => setCutawayOpen(Number(e.target.value))}
+                  />
+                  <span className="fleet-museum__slider-val">
+                    {cutawayOpen}%
+                  </span>
+                </div>
+
+                <div className="fleet-museum__section-label">
+                  내부 구역 살펴보기 (예시 모식도)
+                </div>
+                <div className="fleet-museum__chips">
+                  {cutawayZones.map((z) => (
+                    <button
+                      key={z.id}
+                      type="button"
+                      className={`fleet-museum__chip ${cutawayZone === z.id ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setCutawayZone(z.id)
+                        setCutawayOpen(100)
+                        camGoalRef.current = computeOrbitGoal(
+                          'cutaway',
+                          activeShip,
+                          scaleFocus,
+                          underwaterFocus,
+                          z.id,
+                        )
+                      }}
+                    >
+                      {z.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {mode === 'walk' && (
+              <>
+                <p className="fleet-museum__desc">{activeWalkMeta.desc}</p>
+                <div className="fleet-museum__fact">
+                  <span>
+                    <strong>산책 팁</strong>
+                    {activeWalkMeta.fact}
+                  </span>
+                </div>
+
+                <div className="fleet-museum__slider-row">
+                  <span>함수</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(walkProgress * 100)}
+                    aria-label="갑판 산책 위치"
+                    onChange={(e) => {
+                      const nextT = Number(e.target.value) / 100
+                      setAutoWalk(false)
+                      setWalkProgress(nextT)
+                      walkRef.current.t = nextT
+                      walkRef.current.targetT = null
+                    }}
+                  />
+                  <span>함미</span>
+                </div>
+
+                <div className="fleet-museum__section-label">
+                  주요 지점으로 바로 이동
+                </div>
+                <div className="fleet-museum__chips">
+                  {walkStops.map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      className={`fleet-museum__chip ${walkStop === st.id ? 'is-active' : ''}`}
+                      onClick={() => jumpToWalkStop(st.id)}
+                    >
+                      <Compass size={14} />
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </>
+        )}
+      </aside>
+
+      {/* Touch-Friendly Walk & Look Controls in Deck Walk Mode */}
+      {mode === 'walk' && (
+        <div className="fleet-museum__walkpad" aria-label="갑판 이동 조종기">
+          <span className="fleet-museum__walkpad-title">이동 · 시선 조종</span>
+          <div className="fleet-museum__dpad">
+            <button
+              type="button"
+              className={`fleet-museum__pad-btn fleet-museum__pad-up ${activePad === 'up' ? 'is-pressed' : ''}`}
+              aria-label="앞으로 걷기"
+              {...bindPad('up', 1, 0)}
+            >
+              <IconArrow dir="up" />
+              <span>앞</span>
+            </button>
+
+            <button
+              type="button"
+              className={`fleet-museum__pad-btn fleet-museum__pad-left ${activePad === 'left' ? 'is-pressed' : ''}`}
+              aria-label="왼쪽 둘러보기"
+              {...bindPad('left', 0, 1)}
+            >
+              <IconArrow dir="left" />
+              <span>좌</span>
+            </button>
+
+            <button
+              type="button"
+              className={`fleet-museum__pad-btn fleet-museum__pad-center is-center ${autoWalk ? 'is-active' : ''}`}
+              aria-label={autoWalk ? '자동 산책 멈추기' : '자동 산책 시작'}
+              onClick={() => {
+                walkRef.current.targetT = null
+                walkRef.current.targetYaw = null
+                walkRef.current.targetPitch = null
+                if (!autoWalk && walkRef.current.t > 0.96) {
+                  walkRef.current.t = 0.02
+                }
+                setAutoWalk((v) => !v)
+              }}
+            >
+              {autoWalk ? <Pause size={16} /> : <Play size={16} />}
+              <span>{autoWalk ? '정지' : '자동'}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`fleet-museum__pad-btn fleet-museum__pad-right ${activePad === 'right' ? 'is-pressed' : ''}`}
+              aria-label="오른쪽 둘러보기"
+              {...bindPad('right', 0, -1)}
+            >
+              <IconArrow dir="right" />
+              <span>우</span>
+            </button>
+
+            <button
+              type="button"
+              className={`fleet-museum__pad-btn fleet-museum__pad-down ${activePad === 'down' ? 'is-pressed' : ''}`}
+              aria-label="뒤로 걷기"
+              {...bindPad('down', -1, 0)}
+            >
+              <IconArrow dir="down" />
+              <span>뒤</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Subtle Bottom-Center Interaction Hint (hidden while info card is expanded to prevent overlap) */}
+      {cardCollapsed && (
+        <div className="fleet-museum__hint">
+          {mode === 'walk'
+            ? '화면 드래그로 360° 둘러보기 · 방향키(↑↓←→) 또는 우측 패드로 걷기'
+            : '화면 드래그로 회전 · 휠/핀치로 확대·축소 · 라벨 클릭으로 자세히 보기'}
+        </div>
+      )}
+    </div>
+  )
+}

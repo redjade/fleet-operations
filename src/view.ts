@@ -9,7 +9,15 @@ import {
 } from './ship'
 import { sea, type Weather } from './sea'
 import { effects } from './effects'
-import { clamp, FULL_SPEED, type World, type Boat, type ShipClass } from './sim'
+import {
+  clamp,
+  FULL_SPEED,
+  HARBOR_ZONE,
+  type World,
+  type Boat,
+  type Mode,
+  type ShipClass,
+} from './sim'
 
 type ShipEntry = {
   kind: ShipClass
@@ -42,28 +50,55 @@ export function view(
   orbit.maxDistance = 800
   orbit.maxPolarAngle = 1.51
   let wide = false,
-    initialized = false
+    initialized = false,
+    lastWorld: World | null = null,
+    lastPlayer: Boat | null = null
   function resize() {
     camera.aspect = innerWidth / innerHeight
     camera.updateProjectionMatrix()
     renderer.setPixelRatio(Math.min(1.6, devicePixelRatio))
     renderer.setSize(innerWidth, innerHeight)
-    if (initialized) reset(wide)
+    if (initialized) reset(wide, lastWorld?.mode)
   }
   window.addEventListener('resize', resize)
   document.addEventListener('fullscreenchange', resize)
   document.addEventListener('webkitfullscreenchange', resize)
   resize()
-  function reset(overhead = false) {
+  function reset(overhead = false, mode?: Mode) {
     wide = overhead
     const r = Math.max(1, 1.62 / camera.aspect)
-    camera.position
-      .set(
-        ...((wide
-          ? [0.01, Math.min(800, 620 * Math.max(1, 1 / camera.aspect)), 1]
-          : [-16 * r, 8.85 * r, 29 * r]) as [number, number, number]),
+    const activeMode = mode ?? lastWorld?.mode ?? 'training'
+    if (wide) {
+      camera.position
+        .set(0.01, Math.min(800, 620 * Math.max(1, 1 / camera.aspect)), 1)
+        .add(orbit.target)
+    } else if (activeMode === 'duel') {
+      const px = lastPlayer?.x ?? orbit.target.x
+      const pz = lastPlayer?.z ?? orbit.target.z
+      const foe = lastWorld?.boats.find(
+        (o) => lastPlayer && o.team !== lastPlayer.team && o.hp > 0,
       )
-      .add(orbit.target)
+      let dx = foe ? foe.x - px : -px
+      let dz = foe ? foe.z - pz : -pz
+      const len = Math.hypot(dx, dz)
+      if (len > 0.1) {
+        dx /= len
+        dz /= len
+      } else {
+        dx = 1
+        dz = 0
+      }
+      const ang = 0.3
+      const rx = dx * Math.cos(ang) - dz * Math.sin(ang)
+      const rz = dx * Math.sin(ang) + dz * Math.cos(ang)
+      camera.position.set(
+        orbit.target.x - rx * 64 * r,
+        orbit.target.y + 27 * r,
+        orbit.target.z - rz * 64 * r,
+      )
+    } else {
+      camera.position.set(-16 * r, 8.85 * r, 29 * r).add(orbit.target)
+    }
     orbit.update()
   }
   reset()
@@ -138,6 +173,55 @@ export function view(
   const goal = marker(0x72ffdc),
     aim = marker(0xffbd5e)
 
+  // Harbor repair & resupply anchorage zone ring + 4 mooring buoys (duel only).
+  const harborZoneGroup = new T.Group()
+  const hzRingMat = new T.MeshBasicMaterial({
+    color: 0x45e0a8,
+    transparent: true,
+    opacity: 0.45,
+    side: T.DoubleSide,
+    depthWrite: false,
+    fog: false,
+  })
+  const hzRing = new T.Mesh(
+    new T.RingGeometry(HARBOR_ZONE.r - 0.65, HARBOR_ZONE.r + 0.35, 64),
+    hzRingMat,
+  )
+  hzRing.rotation.x = -Math.PI / 2
+  const hzFillMat = new T.MeshBasicMaterial({
+    color: 0x2ec492,
+    transparent: true,
+    opacity: 0.08,
+    side: T.DoubleSide,
+    depthWrite: false,
+    fog: false,
+  })
+  const hzFill = new T.Mesh(new T.CircleGeometry(HARBOR_ZONE.r - 0.65, 64), hzFillMat)
+  hzFill.rotation.x = -Math.PI / 2
+  harborZoneGroup.add(hzFill, hzRing)
+  for (let i = 0; i < 4; i++) {
+    const ang = (i / 4) * Math.PI * 2 + 0.4
+    const mb = new T.Mesh(
+      new T.CylinderGeometry(0.45, 0.62, 0.9, 10),
+      new T.MeshStandardMaterial({ color: i % 2 ? 0xe8b94f : 0x35c995 }),
+    )
+    mb.position.set(
+      Math.cos(ang) * (HARBOR_ZONE.r - 1.2),
+      0.32,
+      Math.sin(ang) * (HARBOR_ZONE.r - 1.2),
+    )
+    const tip = new T.Mesh(
+      new T.SphereGeometry(0.24, 8, 6),
+      new T.MeshBasicMaterial({ color: 0xbaffde, fog: false }),
+    )
+    tip.position.y = 0.68
+    mb.add(tip)
+    harborZoneGroup.add(mb)
+  }
+  harborZoneGroup.position.set(HARBOR_ZONE.x, 0.36, HARBOR_ZONE.z)
+  harborZoneGroup.visible = false
+  scene.add(harborZoneGroup)
+
   // Pool of incoming enemy shell warning rings (fog:false keeps alerts crisp in fog/storm).
   const warnings = Array.from({ length: 12 }, () => {
     const g = new T.Group()
@@ -209,8 +293,6 @@ export function view(
   let down = [0, 0],
     drag = false,
     active = 0
-  let lastWorld: World | null = null
-  let lastPlayer: Boat | null = null
   let lastInspect: InspectState | null = null
   let inspectRoot: T.Object3D | null = null
   let inspectYaw = 0
@@ -310,7 +392,14 @@ export function view(
     lastInspect = inspect
     active = b.slot
     const t = w.time
-    const motionScale = weather === 'storm' ? 2.1 : weather === 'fog' ? 0.75 : 1.0
+    const motionScale =
+      weather === 'typhoon'
+        ? 2.85
+        : weather === 'storm'
+          ? 2.1
+          : weather === 'fog'
+            ? 0.75
+            : 1.0
     for (const s of ships) {
       if (s) s.model.root.visible = s.plane.visible = false
     }
@@ -486,6 +575,15 @@ export function view(
         ring.outerMat.opacity = 0.72 + 0.28 * Math.sin(t * 10)
       }
     })
+    harborZoneGroup.visible = w.mode === 'duel' && !inspect
+    if (harborZoneGroup.visible) {
+      const docked = b.harbor === 'repair' || b.harbor === 'resupply'
+      hzRingMat.opacity = docked
+        ? 0.75 + 0.2 * Math.sin(t * 5)
+        : 0.38 + 0.14 * Math.sin(t * 2.2)
+      hzFillMat.opacity = docked ? 0.16 : 0.06
+    }
+
     goal.visible = !inspect && !!b.goal && b.hp > 0
     if (b.goal) goal.position.set(b.goal[0], 0.39, b.goal[1])
     if (w.mode === 'training') {
@@ -519,7 +617,7 @@ export function view(
 
     const other =
       foe ?? w.boats.find((o) => o.slot !== b.slot && o.hp > 0) ?? null
-    water(t, b, other, w.mode, dusk, weather, camera)
+    const flash = water(t, b, other, w.mode, dusk, weather, camera)
     const advancing = lastDrawTime >= 0 && t > lastDrawTime
     if (advancing) {
       shakeAmt *= Math.exp(-(t - lastDrawTime) * 5.2)
@@ -536,6 +634,7 @@ export function view(
     } else {
       renderer.render(scene, camera)
     }
+    return flash > 0.35
   }
   return {
     draw,

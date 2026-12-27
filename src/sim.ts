@@ -2,9 +2,55 @@ export type Mode = 'training' | 'duel'
 export type Difficulty = 'easy' | 'normal'
 export type ShipClass = 'iowa' | 'bismarck'
 export type Outcome = 'playing' | 'win' | 'lose' | 'draw'
-export type ShotResult = 'flying' | 'hit' | 'glance' | 'miss'
+export type ShotResult = 'flying' | 'hit' | 'glance' | 'miss' | 'terrain'
 export type Caliber = 'main' | 'secondary'
 export type SalvoArc = 'fore' | 'aft' | 'broadside'
+export type Weather = 'clear' | 'fog' | 'storm' | 'typhoon'
+export type HitZone = 'none' | 'citadel' | 'turret' | 'bow' | 'stern'
+export type HarborState =
+  | 'none'
+  | 'repair'
+  | 'resupply'
+  | 'contested'
+  | 'fast'
+  | 'empty'
+
+export function weatherParams(weather: Weather) {
+  if (weather === 'typhoon') {
+    return {
+      speedMult: 0.85,
+      turnMult: 0.82,
+      driftX: -0.78,
+      driftZ: 0.34,
+      spreadMult: 1.85,
+    }
+  }
+  if (weather === 'storm') {
+    return {
+      speedMult: 0.93,
+      turnMult: 0.92,
+      driftX: -0.32,
+      driftZ: 0.14,
+      spreadMult: 1.45,
+    }
+  }
+  if (weather === 'fog') {
+    return {
+      speedMult: 0.98,
+      turnMult: 0.98,
+      driftX: 0,
+      driftZ: 0,
+      spreadMult: 1.15,
+    }
+  }
+  return {
+    speedMult: 1.0,
+    turnMult: 1.0,
+    driftX: 0,
+    driftZ: 0,
+    spreadMult: 1.0,
+  }
+}
 export type CrashEvent = {
   a: number
   b: number
@@ -27,9 +73,13 @@ export type IslandDef = {
 
 // Single source of truth shared by 3D terrain, radar/chart SVG, collisions and AI.
 export const DUEL_ISLANDS: readonly IslandDef[] = [
-  { x: -108, z: -108, rx: 32, rz: 22, h: 25, angle: 0.45 },
-  { x: 112, z: 105, rx: 36, rz: 25, h: 22, angle: -0.35, harbor: true },
+  { x: -108, z: -108, rx: 32, rz: 22, h: 29, angle: 0.45 },
+  { x: 112, z: 105, rx: 36, rz: 25, h: 25, angle: -0.35, harbor: true },
 ]
+
+export const HARBOR_ANCHOR = { x: 88, z: 83 }
+export const HARBOR_ZONE = { x: 68, z: 64, r: 28 }
+export const MAX_HARBOR_SUPPLY = 50
 
 export const activeIslands = (mode: Mode): readonly IslandDef[] =>
   mode === 'duel' ? DUEL_ISLANDS : []
@@ -50,6 +100,60 @@ export function islandEval(isl: IslandDef, x: number, z: number) {
     0.05 * Math.cos(theta * 5 - isl.angle * 3)
   const shoreRadius = 1 + wobble
   return { normDist: r / shoreRadius, r, shoreRadius, dx, dz }
+}
+
+export function duelIslandHeight(isl: IslandDef, x: number, z: number): number {
+  const ev = islandEval(isl, x, z)
+  if (ev.normDist > 1) return 0
+  const ridge =
+    0.84 +
+    0.16 *
+      Math.sin(x * 0.09 + z * 0.07) *
+      Math.cos(x * 0.05 - z * 0.11)
+  return Math.pow(Math.max(0, 1 - ev.normDist), 0.78) * isl.h * ridge
+}
+
+export function terrainHeight(mode: Mode, x: number, z: number): number {
+  let maxH = 0
+  for (const isl of activeIslands(mode)) {
+    const h = duelIslandHeight(isl, x, z)
+    if (h > maxH) maxH = h
+  }
+  return maxH
+}
+
+export function shellArcHeight(caliber: Caliber, duration: number): number {
+  return caliber === 'secondary' ? 12 + 4 * duration : 44 + 9 * duration
+}
+
+export function shellHeightAt(
+  caliber: Caliber,
+  duration: number,
+  u: number,
+  startY = 2.2,
+): number {
+  return startY * (1 - u) + shellArcHeight(caliber, duration) * u * (1 - u)
+}
+
+export function isShotBlockedByTerrain(
+  mode: Mode,
+  sx: number,
+  sz: number,
+  tx: number,
+  tz: number,
+  caliber: Caliber,
+  duration: number,
+): boolean {
+  if (mode !== 'duel') return false
+  for (let i = 0; i < 32; i++) {
+    const u = 0.05 + (i / 31) * 0.91
+    const px = sx + (tx - sx) * u
+    const pz = sz + (tz - sz) * u
+    const py = shellHeightAt(caliber, duration, u)
+    const gh = terrainHeight(mode, px, pz)
+    if (gh > 0.35 && py <= gh) return true
+  }
+  return false
 }
 
 export function isLand(
@@ -134,6 +238,9 @@ export type Boat = {
   ai: Difficulty | null
   hp: number
   maxHp: number
+  supply: number
+  repairAcc: number
+  harbor: HarborState
   aiTimer: number
 }
 export type Shot = {
@@ -143,6 +250,9 @@ export type Shot = {
   z: number
   tx: number
   tz: number
+  ix: number
+  iy: number
+  iz: number
   age: number
   duration: number
   kind: number
@@ -150,12 +260,14 @@ export type Shot = {
   salvo: SalvoArc
   resolved: boolean
   result: ShotResult
+  zone: HitZone
   damage: number
 }
 export type World = {
   time: number
   mode: Mode
   difficulty: Difficulty
+  weather: Weather
   outcome: Outcome
   winner: -1 | 0 | 1
   waiting: boolean
@@ -174,6 +286,7 @@ export const start = (
   time: 0,
   mode,
   difficulty,
+  weather: 'clear',
   outcome: 'playing',
   winner: -1,
   waiting: false,
@@ -221,6 +334,9 @@ export const spawn = (
     ai: opts?.ai ?? null,
     hp: opts?.hp ?? maxHp,
     maxHp,
+    supply: MAX_HARBOR_SUPPLY,
+    repairAcc: 0,
+    harbor: 'none',
     aiTimer: 0,
   }
 }
@@ -491,8 +607,15 @@ function nearestEnemy(w: World, b: Boat): Boat | undefined {
   return best
 }
 
-function navigate(b: Boat, dt: number, mode: Mode) {
-  const topSpeed = shipTopSpeed(b.ship)
+function navigate(
+  b: Boat,
+  dt: number,
+  mode: Mode,
+  weather: Weather,
+  time: number,
+) {
+  const wp = weatherParams(weather)
+  const topSpeed = shipTopSpeed(b.ship) * wp.speedMult
   const lim = arenaLimit(mode)
   let requestedSpeed = 0,
     requestedTurn = 0
@@ -509,9 +632,11 @@ function navigate(b: Boat, dt: number, mode: Mode) {
       if (Math.abs(error) > Math.PI - 0.06 && Math.abs(b.yawRate) > 0.04)
         error = Math.sign(b.yawRate) * Math.abs(error)
 
-      const speedRatio = b.speed / topSpeed
+      const speedRatio = topSpeed > 0 ? b.speed / topSpeed : 0
       const limit =
-        (0.235 + 0.19 * Math.min(1, b.speed / 3)) * (1 - 0.2 * speedRatio ** 2)
+        (0.235 + 0.19 * Math.min(1, b.speed / 3)) *
+        (1 - 0.2 * speedRatio ** 2) *
+        wp.turnMult
       requestedTurn = clamp(error * 1.1, limit)
 
       // Ease off in hard turns and start braking before reaching the mark.
@@ -537,8 +662,17 @@ function navigate(b: Boat, dt: number, mode: Mode) {
   if (!b.goal && Math.abs(b.yawRate) < 0.0001) b.yawRate = 0
   const turn = (b.yawRate + oldRate) * dt * 0.5
   const travel = (oldSpeed + b.speed) * dt * 0.5
-  b.x = clamp(b.x + travel * Math.cos(b.yaw + turn / 2), lim)
-  b.z = clamp(b.z + travel * Math.sin(b.yaw + turn / 2), lim)
+  let nx = b.x + travel * Math.cos(b.yaw + turn / 2)
+  let nz = b.z + travel * Math.sin(b.yaw + turn / 2)
+  if (wp.driftX !== 0 || wp.driftZ !== 0) {
+    const shelter =
+      b.harbor === 'repair' || b.harbor === 'resupply' ? 0.2 : 1.0
+    const surge = 0.72 + 0.48 * Math.sin(time * 0.95 + b.slot * 1.7)
+    nx += wp.driftX * surge * shelter * dt
+    nz += wp.driftZ * surge * shelter * dt
+  }
+  b.x = clamp(nx, lim)
+  b.z = clamp(nz, lim)
   b.yaw += turn
   resolveHullCollision(b, mode)
 }
@@ -668,7 +802,26 @@ function stepAi(w: World, b: Boat, dt: number) {
   const inRange =
     w.difficulty === 'easy' ||
     (distToFoe <= mainRange(b.ship) && distToFoe >= MIN_MAIN_RANGE)
-  if (w.time >= grace && b.reload <= 0 && inRange) {
+  const blocked =
+    b.ai === 'normal' &&
+    isShotBlockedByTerrain(
+      w.mode,
+      b.x,
+      b.z,
+      foe.x,
+      foe.z,
+      'main',
+      shellDuration(w, b, distToFoe),
+    )
+  if (blocked && !dodging) {
+    const dx = foe.x - b.x,
+      dz = foe.z - b.z
+    const len = Math.hypot(dx, dz) || 1
+    const px = -dz / len,
+      pz = dx / len
+    b.goal = steerAround(w.mode, b, b.x + px * 85, b.z + pz * 85)
+  }
+  if (w.time >= grace && b.reload <= 0 && inRange && !blocked) {
     command(w, b, 'fire', foe.slot)
   }
 }
@@ -704,6 +857,9 @@ export function command(w: World, b: Boat, kind: string, v: unknown) {
       z: b.z,
       tx: t.x,
       tz: t.z,
+      ix: t.x,
+      iy: 0,
+      iz: t.z,
       age: 0,
       duration: 1.8,
       kind: Number(v),
@@ -711,6 +867,7 @@ export function command(w: World, b: Boat, kind: string, v: unknown) {
       salvo: 'fore',
       resolved: false,
       result: 'flying',
+      zone: 'none',
       damage: 0,
     })
     return
@@ -729,21 +886,33 @@ export function command(w: World, b: Boat, kind: string, v: unknown) {
       (dist > mainRange(b.ship) || dist < MIN_MAIN_RANGE)
     )
       return
+    const waveScatter =
+      w.weather === 'typhoon' ? 2.4 : w.weather === 'storm' ? 1.1 : 0
+    const tx = waveScatter
+      ? clamp(v[0] + (nextRand(w) * 2 - 1) * waveScatter, lim)
+      : v[0]
+    const tz = waveScatter
+      ? clamp(v[1] + (nextRand(w) * 2 - 1) * waveScatter, lim)
+      : v[1]
     b.reload = b.ai === 'easy' ? 5.5 : b.ai === 'normal' ? 3.7 : 3
     w.shots.push({
       from: b.slot,
       team: b.team,
       x: b.x,
       z: b.z,
-      tx: v[0],
-      tz: v[1],
+      tx,
+      tz,
+      ix: tx,
+      iy: 0,
+      iz: tz,
       age: 0,
       duration: shellDuration(w, b, dist),
       kind: -1,
       caliber: 'main',
-      salvo: firingArc(b, v[0], v[1]),
+      salvo: firingArc(b, tx, tz),
       resolved: false,
       result: 'flying',
+      zone: 'none',
       damage: 0,
     })
     return
@@ -771,7 +940,8 @@ export function command(w: World, b: Boat, kind: string, v: unknown) {
           : 1.4
   const extraRangeSpread =
     w.difficulty === 'normal' && dist > 210 ? (dist - 210) * 0.012 : 0
-  const spread = baseSpread + extraRangeSpread
+  const spread =
+    (baseSpread + extraRangeSpread) * weatherParams(w.weather).spreadMult
   const tx = clamp(
     foe.x +
       Math.cos(foe.yaw) * foe.speed * duration +
@@ -792,6 +962,9 @@ export function command(w: World, b: Boat, kind: string, v: unknown) {
     z: b.z,
     tx,
     tz,
+    ix: tx,
+    iy: 0,
+    iz: tz,
     age: 0,
     duration,
     kind: foe.slot,
@@ -799,6 +972,7 @@ export function command(w: World, b: Boat, kind: string, v: unknown) {
     salvo: firingArc(b, tx, tz),
     resolved: false,
     result: 'flying',
+    zone: 'none',
     damage: 0,
   })
 }
@@ -821,7 +995,8 @@ export function step(w: World, dt: number) {
     b.flight = Math.max(0, b.flight - dt)
     if (w.mode === 'duel' && b.ai) stepAi(w, b, dt)
     const steps = Math.max(1, Math.ceil(dt * 40))
-    for (let i = 0; i < steps; i++) navigate(b, dt / steps, w.mode)
+    for (let i = 0; i < steps; i++)
+      navigate(b, dt / steps, w.mode, w.weather, w.time)
 
     // Automatic close-range secondary batteries in duel mode.
     if (w.mode === 'duel' && b.secReload <= 0) {
@@ -831,16 +1006,17 @@ export function step(w: World, dt: number) {
         if (dist <= SECONDARY_RANGE) {
           b.secReload = 2.4
           const duration = Math.min(1.8, Math.max(1.0, 1.0 + dist / 110))
+          const secSpread = 3.6 * weatherParams(w.weather).spreadMult
           const tx = clamp(
             foe.x +
               Math.cos(foe.yaw) * foe.speed * duration +
-              (nextRand(w) * 2 - 1) * 3.6,
+              (nextRand(w) * 2 - 1) * secSpread,
             lim,
           )
           const tz = clamp(
             foe.z +
               Math.sin(foe.yaw) * foe.speed * duration +
-              (nextRand(w) * 2 - 1) * 3.6,
+              (nextRand(w) * 2 - 1) * secSpread,
             lim,
           )
           w.shots.push({
@@ -850,6 +1026,9 @@ export function step(w: World, dt: number) {
             z: b.z,
             tx,
             tz,
+            ix: tx,
+            iy: 0,
+            iz: tz,
             age: 0,
             duration,
             kind: foe.slot,
@@ -857,6 +1036,7 @@ export function step(w: World, dt: number) {
             salvo: 'broadside',
             resolved: false,
             result: 'flying',
+            zone: 'none',
             damage: 0,
           })
         }
@@ -864,12 +1044,89 @@ export function step(w: World, dt: number) {
     }
   }
   resolveShipCollisions(w)
+  if (w.mode === 'duel') {
+    const inside = w.boats.filter(
+      (o) =>
+        o.hp > 0 &&
+        Math.hypot(o.x - HARBOR_ZONE.x, o.z - HARBOR_ZONE.z) <= HARBOR_ZONE.r,
+    )
+    const contested =
+      inside.some((o) => o.team === 0) && inside.some((o) => o.team === 1)
+    for (const b of w.boats) {
+      if (b.hp <= 0) {
+        b.harbor = 'none'
+        b.repairAcc = 0
+        continue
+      }
+      if (!inside.includes(b)) {
+        b.harbor = 'none'
+        b.repairAcc = 0
+      } else if (contested) {
+        b.harbor = 'contested'
+        b.repairAcc = 0
+      } else if (b.speed > 4.2) {
+        b.harbor = 'fast'
+        b.repairAcc = 0
+      } else {
+        b.reload = Math.max(0, b.reload - dt * 0.45)
+        b.secReload = Math.max(0, b.secReload - dt * 0.45)
+        if (b.hp < b.maxHp && b.supply > 0) {
+          b.repairAcc += dt * 6
+          if (b.repairAcc >= 1) {
+            const pts = Math.min(
+              Math.floor(b.repairAcc),
+              b.maxHp - b.hp,
+              b.supply,
+            )
+            b.hp += pts
+            b.supply -= pts
+            b.repairAcc -= pts
+          }
+          b.harbor = 'repair'
+        } else if (b.supply <= 0) {
+          b.harbor = 'empty'
+          b.repairAcc = 0
+        } else {
+          b.harbor = 'resupply'
+          b.repairAcc = 0
+        }
+      }
+    }
+  }
   for (const c of w.crashes) c.age += dt
   w.crashes = w.crashes.filter((c) => c.age < 1.5)
   for (const s of w.shots) {
+    const prevAge = s.age
     s.age += dt
+    if (!s.resolved && w.mode === 'duel' && s.duration > 0) {
+      const endAge = Math.min(s.age, s.duration)
+      for (let k = 1; k <= 4; k++) {
+        const sampleAge = prevAge + ((endAge - prevAge) * k) / 4
+        const u = sampleAge / s.duration
+        if (u > 0.04 && u < 0.985) {
+          const px = s.x + (s.tx - s.x) * u
+          const pz = s.z + (s.tz - s.z) * u
+          const py = shellHeightAt(s.caliber, s.duration, u)
+          const gh = terrainHeight(w.mode, px, pz)
+          if (gh > 0.35 && py <= gh) {
+            s.ix = px
+            s.iy = gh
+            s.iz = pz
+            s.duration = sampleAge
+            s.age = sampleAge
+            s.resolved = true
+            s.result = 'terrain'
+            s.damage = 0
+            break
+          }
+        }
+      }
+    }
     if (!s.resolved && s.age >= s.duration) {
       s.resolved = true
+      s.ix = s.tx
+      s.iy = 0
+      s.iz = s.tz
       const shooter = w.boats.find((b) => b.slot === s.from)
       if (w.mode === 'training') {
         const t = w.targets[s.kind]
@@ -904,6 +1161,7 @@ export function step(w: World, dt: number) {
                 ? 0.85
                 : 1.0
         let result: ShotResult = 'miss'
+        let zone: HitZone = 'none'
         let dmg = 0
         for (const o of w.boats) {
           if (o.team === s.team || o.hp <= 0) continue
@@ -923,15 +1181,41 @@ export function step(w: World, dt: number) {
           const broadside = Math.abs(Math.sin(inAngle - o.yaw))
           const beltMult =
             o.ship === 'bismarck' && s.caliber === 'main' ? 0.92 : 1.0
+          let zoneMult = 1.0
+          if (Math.abs(lx) <= 5.5) {
+            zone = 'citadel'
+            zoneMult =
+              s.caliber === 'main' && core && broadside >= 0.55 ? 1.35 : 1.05
+          } else if (Math.abs(lx) <= 10.5) {
+            zone = 'turret'
+            zoneMult = 1.0
+            if (s.caliber === 'main' && core) {
+              o.reload = Math.min(5.5, o.reload + 0.6)
+            }
+          } else if (lx > 10.5) {
+            zone = 'bow'
+            zoneMult = 0.78
+          } else {
+            zone = 'stern'
+            zoneMult = 0.78
+            if (s.caliber === 'main' && core) {
+              o.speed *= 0.75
+            }
+          }
           if (core) {
             const armorFactor = 0.65 + 0.35 * broadside
             dmg = Math.max(
               1,
-              Math.round(base * salvoMult * armorFactor * beltMult),
+              Math.round(base * salvoMult * armorFactor * beltMult * zoneMult),
             )
             result = broadside < 0.45 ? 'glance' : 'hit'
           } else {
-            dmg = Math.max(1, Math.round(base * salvoMult * 0.55 * beltMult))
+            dmg = Math.max(
+              1,
+              Math.round(
+                base * salvoMult * 0.55 * beltMult * Math.min(1, zoneMult),
+              ),
+            )
             result = 'glance'
           }
           o.hp = Math.max(0, o.hp - dmg)
@@ -939,6 +1223,7 @@ export function step(w: World, dt: number) {
           break
         }
         s.result = result
+        s.zone = zone
         s.damage = dmg
       }
     }
