@@ -100,9 +100,10 @@ let previous: World | undefined
 let received = 0
 let error = '',
   busy = false
+const isLan = !!(window as unknown as { __FLEET_LAN__?: boolean }).__FLEET_LAN__
 const endpoint =
   (import.meta.env.VITE_GAME_URL as string | undefined) ||
-  ((window as unknown as { __FLEET_LAN__?: boolean }).__FLEET_LAN__
+  (isLan
     ? `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}`
     : undefined)
 const me = () => w.boats.find((b) => b.slot === slot) ?? w.boats[0]
@@ -598,17 +599,19 @@ function CrewForm({ defaultShip }: { defaultShip: ShipClass }) {
     >
       <h2>함께하기</h2>
       <input
-        type="password"
+        type={isLan ? 'text' : 'password'}
+        inputMode={isLan ? 'numeric' : undefined}
         required
         name="key"
-        placeholder="초대 암호"
+        placeholder={isLan ? '초대 암호 (숫자 4자리)' : '초대 암호'}
         autoComplete="off"
       />
       <input
         name="code"
+        inputMode={isLan ? 'numeric' : undefined}
         value={code}
         onChange={(e) => setCode(e.target.value)}
-        placeholder="방 번호 · 비우면 새 방"
+        placeholder={isLan ? '방 번호 4자리 · 비우면 새 방' : '방 번호 · 비우면 새 방'}
         maxLength={12}
       />
       {!code.trim() && (
