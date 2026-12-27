@@ -2,6 +2,7 @@ import * as T from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { battleship, aircraft } from './ship'
 import { sea } from './sea'
+import { effects } from './effects'
 import { clamp, FULL_SPEED, type World, type Boat } from './sim'
 
 export function view(
@@ -47,7 +48,8 @@ export function view(
   }
   reset()
   initialized = true
-  const water = sea(scene, renderer)
+  const fx = effects(scene)
+  const water = sea(scene, renderer, fx)
   const templates = [battleship(), battleship(1)]
   const scout = aircraft()
   const ships = Array.from({ length: 8 }, (_, i) => {
@@ -91,22 +93,6 @@ export function view(
   }
   const goal = marker(0x72ffdc),
     aim = marker(0xffbd5e)
-  const shots = ships.map(() => {
-    const shell = new T.Mesh(
-      new T.SphereGeometry(0.65),
-      new T.MeshBasicMaterial({ color: 0xffd06a }),
-    )
-    const splash = new T.Mesh(
-      new T.ConeGeometry(3, 10, 12),
-      new T.MeshBasicMaterial({ color: 0xdaffff, transparent: true }),
-    )
-    const flash = new T.Mesh(
-      new T.IcosahedronGeometry(1, 1),
-      new T.MeshBasicMaterial({ color: 0xffc13b }),
-    )
-    scene.add(shell, splash, flash)
-    return { shell, splash, flash }
-  })
   const ray = new T.Raycaster(),
     mouse = new T.Vector2(),
     plane = new T.Plane(new T.Vector3(0, 1, 0), 0)
@@ -201,26 +187,7 @@ export function view(
       o.visible = v.hp > 0
       o.position.set(v.x, 0.22 * Math.cos(i + t), v.z)
     })
-    shots.forEach(({ shell, splash, flash }, i) => {
-      const s = w.shots[i]
-      flash.visible = !!s && s.age < 0.36
-      shell.visible = !!s && s.age < 1.8
-      splash.visible = !!s && s.age >= 1.8
-      if (!s) return
-      const u = s.age / 1.8
-      const firing = ships[s.from].turrets[0]
-      firing.localToWorld(flash.position.set(3.76, 0.999, 0))
-      flash.scale.setScalar(1.45 * Math.max(0, 1 - s.age / 0.36))
-      shell.position.set(
-        s.x + (s.tx - s.x) * u,
-        3 + 54 * u * (1 - u),
-        s.z + (s.tz - s.z) * u,
-      )
-      const v = (s.age - 1.8) / 1.2
-      splash.position.set(s.tx, 2, s.tz)
-      splash.scale.set(1 + v, 1.7 * Math.sin(Math.PI * v), 1 + v)
-      splash.material.opacity = 1 - v
-    })
+    fx.salvo(w, b, ships, dusk)
     goal.visible = !!b.goal
     if (b.goal) goal.position.set(b.goal[0], 0.39, b.goal[1])
     aim.visible = !!mark.hp
