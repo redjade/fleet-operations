@@ -7,12 +7,13 @@ import {
   type ShipModel,
   type PartId,
 } from './ship'
-import { sea, type Weather } from './sea'
+import { sea, seaHeight, seaState, type Weather } from './sea'
 import { effects } from './effects'
 import {
   clamp,
   FULL_SPEED,
   HARBOR_ZONE,
+  TURRET_REST_ELEV,
   type World,
   type Boat,
   type Mode,
@@ -298,6 +299,7 @@ export function view(
   let inspectYaw = 0
   let shakeAmt = 0
   let lastDrawTime = -1
+  let reduceMotion = false
   const savedCam = new T.Vector3()
   const tmpV = new T.Vector3()
 
@@ -386,20 +388,15 @@ export function view(
     dusk: boolean,
     weather: Weather,
     inspect: InspectState | null,
+    reduceFx = false,
   ) {
     lastWorld = w
     lastPlayer = b
     lastInspect = inspect
+    reduceMotion = reduceFx
     active = b.slot
     const t = w.time
-    const motionScale =
-      weather === 'typhoon'
-        ? 2.85
-        : weather === 'storm'
-          ? 2.1
-          : weather === 'fog'
-            ? 0.75
-            : 1.0
+    const waveDamp = inspect ? 0.14 : reduceFx ? 0.25 : 1.0
     for (const s of ships) {
       if (s) s.model.root.visible = s.plane.visible = false
     }
@@ -414,6 +411,7 @@ export function view(
             (o) => o.slot === target && o.team !== b.team && o.hp > 0,
           ) ?? w.boats.find((o) => o.team !== b.team && o.hp > 0))
         : undefined
+    const boatHeaves = new Map<number, number>()
     for (const p of w.boats) {
       const tint =
         p.ship === 'iowa' &&
@@ -424,49 +422,90 @@ export function view(
       const { model, plane } = ensureShip(p.slot, p.ship, tint)
       const { root, turrets, scoutPos } = model
       root.visible = true
+
+      // Reset barrel recoil every frame; active main shots below drive exact recoil from s.age.
+      for (const rig of turrets) {
+        for (const bObj of rig.barrelObjs) bObj.position.x = 0
+      }
+
       if (p.hp <= 0) {
-        root.position.set(p.x, -0.65, p.z)
+        const sunkY = seaHeight(p.x, p.z, t, weather, w.mode) * 0.25 * waveDamp - 0.65
+        root.position.set(p.x, sunkY, p.z)
         root.rotation.set(0.22, -p.yaw, -0.05, 'YXZ')
+        root.updateMatrixWorld(true)
         plane.visible = false
+        boatHeaves.set(p.slot, 0)
         continue
       }
-      root.position.set(p.x, 0.1 * motionScale * Math.sin(t * 1.25), p.z)
-      const heel = -0.12 * p.yawRate * (p.speed / FULL_SPEED)
-      root.rotation.set(
-        0.022 * motionScale * Math.cos(t * 1.05) + heel,
-        -p.yaw,
-        0.009 * motionScale * Math.sin(t),
-        'YXZ',
-      )
-      const firing = w.shots.find(
-        (s) => s.from === p.slot && s.caliber === 'main' && !s.resolved,
-      )
-      let aimPt: { x: number; z: number } | undefined
-      if (firing) aimPt = { x: firing.tx, z: firing.tz }
-      else if (w.mode === 'training') aimPt = mark
-      else aimPt = w.boats.find((o) => o.team !== p.team && o.hp > 0)
 
-      if (aimPt) {
-        const dx = aimPt.x - p.x,
-          dz = aimPt.z - p.z
-        const dist = Math.hypot(dx, dz)
-        const a = p.yaw - Math.atan2(dz, dx)
-        const elev = firing
-          ? Math.min(0.4, Math.max(0.14, 0.14 + dist / 520))
-          : 0.115
-        for (const rig of turrets) {
-          const delta = Math.atan2(
-            Math.sin(a - rig.restYaw),
-            Math.cos(a - rig.restYaw),
-          )
-          rig.obj.rotation.y = rig.restYaw + clamp(delta, rig.arcLimit)
-          rig.guns.rotation.z = elev
+      // 5-point hull buoyancy sampling matched to CPU/GPU ocean waves.
+      const cs = Math.cos(p.yaw),
+        sn = Math.sin(p.yaw)
+      const hC = seaHeight(p.x, p.z, t, weather, w.mode)
+      const hBow = seaHeight(p.x + 11 * cs, p.z + 11 * sn, t, weather, w.mode)
+      const hStern = seaHeight(p.x - 11 * cs, p.z - 11 * sn, t, weather, w.mode)
+      const hStbd = seaHeight(p.x - 3.2 * sn, p.z + 3.2 * cs, t, weather, w.mode)
+      const hPort = seaHeight(p.x + 3.2 * sn, p.z - 3.2 * cs, t, weather, w.mode)
+
+      const heave = clamp(
+        (hC * 0.44 + (hBow + hStern) * 0.16 + (hStbd + hPort) * 0.12) * waveDamp,
+        2.8,
+      )
+      boatHeaves.set(p.slot, heave)
+      const wavePitch = clamp(
+        Math.atan2(hBow - hStern, 22) * 0.78 * waveDamp,
+        0.145,
+      )
+      const waveRoll = clamp(
+        -Math.atan2(hStbd - hPort, 6.4) * 0.56 * waveDamp,
+        0.185,
+      )
+      const heel = -0.12 * p.yawRate * (p.speed / FULL_SPEED)
+      const totalRoll = clamp(waveRoll + heel, 0.24)
+
+      root.position.set(p.x, heave, p.z)
+      root.rotation.set(totalRoll, -p.yaw, wavePitch, 'YXZ')
+
+      // Turret yaw and barrel elevation strictly driven by simulation state.
+      const simElev = typeof p.elev === 'number' ? p.elev : TURRET_REST_ELEV
+      for (let i = 0; i < turrets.length; i++) {
+        const rig = turrets[i]
+        rig.obj.rotation.y = rig.restYaw + (p.turrets?.[i] ?? 0)
+        rig.guns.rotation.z = simElev
+      }
+
+      // Staggered per-barrel recoil purely from active main shots & s.age (freezes on pause).
+      for (const s of w.shots) {
+        if (s.from !== p.slot || s.caliber !== 'main') continue
+        const firedTurrets = s.turrets ?? []
+        for (const ti of firedTurrets) {
+          const rig = turrets[ti]
+          if (!rig) continue
+          for (let k = 0; k < rig.barrelObjs.length; k++) {
+            const localAge = s.age - k * 0.025
+            if (localAge < 0 || localAge >= 0.62) continue
+            let offset: number
+            if (localAge < 0.06) {
+              const u = localAge / 0.06
+              offset = -0.42 * (1 - (1 - u) * (1 - u))
+            } else {
+              const u = (localAge - 0.06) / 0.56
+              const smooth = u * u * (3 - 2 * u)
+              offset = -0.42 * (1 - smooth)
+            }
+            if (offset < rig.barrelObjs[k].position.x) {
+              rig.barrelObjs[k].position.x = offset
+            }
+          }
         }
       }
+
+      // Update full hierarchy world matrices before effects reads rig.guns.matrixWorld.
+      root.updateMatrixWorld(true)
+
       plane.visible = p.ai === null
       if (plane.visible) {
         if (!p.flight) {
-          root.updateMatrix()
           plane.position
             .set(scoutPos[0], scoutPos[1], scoutPos[2])
             .applyMatrix4(root.matrix)
@@ -475,7 +514,6 @@ export function view(
         } else {
           const u = (16 - p.flight) / 16
           const r = Math.sin(u * Math.PI)
-          root.updateMatrix()
           plane.position
             .set(
               scoutPos[0] - 37 * Math.sin(2 * Math.PI * u),
@@ -513,8 +551,10 @@ export function view(
         }
         const preview = getPreview(inspect.ship)
         preview.root.visible = true
-        preview.root.position.set(b.x, 0.1 * Math.sin(t * 1.25), b.z)
-        preview.root.rotation.set(0.022 * Math.cos(t), -b.yaw, 0.009 * Math.sin(t), 'YXZ')
+        const py = seaHeight(b.x, b.z, t, weather, w.mode) * 0.14
+        preview.root.position.set(b.x, py, b.z)
+        preview.root.rotation.set(0.008 * Math.cos(t), -b.yaw, 0.004 * Math.sin(t), 'YXZ')
+        preview.root.updateMatrixWorld(true)
         inspectRoot = preview.root
         inspectYaw = b.yaw
       }
@@ -551,7 +591,15 @@ export function view(
     buoys.forEach((o, i) => {
       const v = w.targets[i]
       o.visible = !!v?.hp
-      if (v) o.position.set(v.x, 0.22 * Math.cos(i + t), v.z)
+      if (v) {
+        const st = seaState(v.x, v.z, t, weather, w.mode)
+        o.position.set(v.x, st.y * waveDamp, v.z)
+        o.rotation.set(
+          clamp(-st.slopeZ * 0.42 * waveDamp, 0.26),
+          0,
+          clamp(st.slopeX * 0.42 * waveDamp, 0.26),
+        )
+      }
     })
     fx.salvo(
       w,
@@ -560,7 +608,29 @@ export function view(
       dusk,
       weather,
       camera.position,
+      reduceFx,
     )
+    const ringSeaMax = (
+      x: number,
+      z: number,
+      radius: number,
+      samples: 4 | 8,
+    ) => {
+      let maxH = seaHeight(x, z, t, weather, w.mode)
+      const step = (Math.PI * 2) / samples
+      for (let k = 0; k < samples; k++) {
+        const ang = k * step
+        const h = seaHeight(
+          x + Math.cos(ang) * radius,
+          z + Math.sin(ang) * radius,
+          t,
+          weather,
+          w.mode,
+        )
+        if (h > maxH) maxH = h
+      }
+      return maxH
+    }
     const incoming = w.shots.filter((s) => s.team !== b.team && !s.resolved)
     warnings.forEach((ring, i) => {
       const s = incoming[i]
@@ -570,13 +640,25 @@ export function view(
           0.05,
           Math.min(1, s.age / (s.duration || 1.8)),
         )
-        ring.g.position.set(s.tx, 0.48, s.tz)
+        const wy = Math.max(0.5, ringSeaMax(s.tx, s.tz, 8.3, 8) + 0.55)
+        ring.g.position.set(s.tx, wy, s.tz)
         ring.inner.scale.setScalar(progress)
         ring.outerMat.opacity = 0.72 + 0.28 * Math.sin(t * 10)
       }
     })
     harborZoneGroup.visible = w.mode === 'duel' && !inspect
     if (harborZoneGroup.visible) {
+      const hzY = ringSeaMax(
+        HARBOR_ZONE.x,
+        HARBOR_ZONE.z,
+        HARBOR_ZONE.r * 0.92,
+        8,
+      )
+      harborZoneGroup.position.set(
+        HARBOR_ZONE.x,
+        Math.max(0.45, hzY + 0.5),
+        HARBOR_ZONE.z,
+      )
       const docked = b.harbor === 'repair' || b.harbor === 'resupply'
       hzRingMat.opacity = docked
         ? 0.75 + 0.2 * Math.sin(t * 5)
@@ -585,17 +667,22 @@ export function view(
     }
 
     goal.visible = !inspect && !!b.goal && b.hp > 0
-    if (b.goal) goal.position.set(b.goal[0], 0.39, b.goal[1])
+    if (b.goal) {
+      const gy = Math.max(0.48, ringSeaMax(b.goal[0], b.goal[1], 3.8, 4) + 0.52)
+      goal.position.set(b.goal[0], gy, b.goal[1])
+    }
     if (w.mode === 'training') {
       aim.visible = !inspect && !!mark?.hp
       if (mark) {
-        aim.position.set(mark.x, 0.5, mark.z)
+        const ay = Math.max(0.5, ringSeaMax(mark.x, mark.z, 6.0, 4) + 0.54)
+        aim.position.set(mark.x, ay, mark.z)
         aim.scale.setScalar(1.54 + 0.12 * Math.sin(t * 3))
       }
     } else {
       aim.visible = !inspect && !!foe && foe.hp > 0
       if (foe) {
-        aim.position.set(foe.x, 0.5, foe.z)
+        const ay = Math.max(0.52, ringSeaMax(foe.x, foe.z, 17.0, 8) + 0.58)
+        aim.position.set(foe.x, ay, foe.z)
         aim.scale.setScalar(4.4 + 0.18 * Math.sin(t * 3))
       }
     }
@@ -609,7 +696,9 @@ export function view(
         ? new T.Vector3(...part.pos).applyMatrix4(inspectRoot.matrixWorld)
         : new T.Vector3(inspectBoat.x, 1.65, inspectBoat.z)
     } else {
-      center = new T.Vector3(inspectBoat.x, 1.65, inspectBoat.z)
+      const camHeave =
+        inspect || reduceFx ? 0 : (boatHeaves.get(inspectBoat.slot) ?? 0) * 0.32
+      center = new T.Vector3(inspectBoat.x, 1.65 + camHeave, inspectBoat.z)
     }
     camera.position.add(center.clone().sub(orbit.target))
     orbit.target.copy(center)
@@ -625,10 +714,11 @@ export function view(
     }
     lastDrawTime = t
     if (advancing && shakeAmt > 0 && !inspect) {
+      const effShake = reduceFx ? shakeAmt * 0.22 : shakeAmt
       savedCam.copy(camera.position)
-      camera.position.x += Math.sin(t * 67) * shakeAmt
-      camera.position.y += Math.cos(t * 53) * shakeAmt * 0.72
-      camera.position.z += Math.sin(t * 43 + 1.1) * shakeAmt * 0.55
+      camera.position.x += Math.sin(t * 67) * effShake
+      camera.position.y += Math.cos(t * 53) * effShake * 0.72
+      camera.position.z += Math.sin(t * 43 + 1.1) * effShake * 0.55
       renderer.render(scene, camera)
       camera.position.copy(savedCam)
     } else {
@@ -639,8 +729,17 @@ export function view(
   return {
     draw,
     reset,
+    clearFx: () => {
+      fx.reset()
+      shakeAmt = 0
+      lastDrawTime = -1
+    },
+    setReduceFx: (v: boolean) => {
+      reduceMotion = v
+    },
     shake: (strength: number) => {
-      shakeAmt = Math.min(0.85, Math.max(shakeAmt, strength))
+      const scaled = reduceMotion ? strength * 0.22 : strength
+      shakeAmt = Math.min(0.85, Math.max(shakeAmt, scaled))
     },
     focusPart: (ship: ShipClass, partId: PartId | null) => {
       applyPartCamera(ship, partId)

@@ -53,6 +53,10 @@ import {
   DUEL_ISLANDS,
   islandContour,
   FULL_SPEED,
+  QUEUE_TTL,
+  TURRET_SPECS,
+  turretStatus,
+  type AimTarget,
   type World,
   type ShipClass,
 } from './sim'
@@ -102,6 +106,15 @@ let w = solo(),
   isFullscreen = false,
   fsTipUntil = 0
 
+const REDUCE_FX_KEY = 'fleet_reduce_fx'
+let reduceFx = (() => {
+  try {
+    return localStorage.getItem(REDUCE_FX_KEY) === '1'
+  } catch {
+    return false
+  }
+})()
+
 let notice: Notice | null = null
 const seenLaunched = new Set<string>()
 const seenResolved = new Set<string>()
@@ -143,6 +156,7 @@ const resetFeedback = () => {
   prevOutcome = 'playing'
   prevFlash = false
   prevPlayerHp = 100
+  world.clearFx()
 }
 
 const syncFullscreen = () => {
@@ -183,7 +197,9 @@ const canvas = document.createElement('canvas')
 document.body.prepend(canvas)
 const world = (() => {
   try {
-    return view(canvas, act)
+    const v = view(canvas, act)
+    v.setReduceFx(reduceFx)
+    return v
   } catch (e) {
     document.getElementById('root')!.textContent =
       '3D 화면을 열 수 없어요. WebGL 2와 하드웨어 가속을 지원하는 브라우저에서 다시 열어 주세요.'
@@ -229,9 +245,32 @@ function currentInspect(): InspectState | null {
   }
 }
 
+function sendAim(nextTarget: AimTarget) {
+  if (room) {
+    if (w.mode === 'duel' && w.waiting) return
+    room.send('aim', nextTarget)
+  } else {
+    if (stopped || panel) return
+    const b = me()
+    if (b) command(w, b, 'aim', nextTarget)
+  }
+}
+
 function act(k: string, v?: unknown) {
   if (k === 'aim') {
-    target = Number(v)
+    const next = Array.isArray(v) ? ([Number(v[0]), Number(v[1])] as [number, number]) : Number(v)
+    if (typeof next === 'number') target = next
+    sendAim(next)
+    return
+  }
+  if (k === 'reduceFx') {
+    reduceFx = !reduceFx
+    try {
+      localStorage.setItem(REDUCE_FX_KEY, reduceFx ? '1' : '0')
+    } catch {
+      // ignore storage restrictions
+    }
+    world.setReduceFx(reduceFx)
     return
   }
   if (k === 'time') {
@@ -413,7 +452,11 @@ function act(k: string, v?: unknown) {
   }
   if ((!room && stopped) || panel || (room && w.mode === 'duel' && w.waiting))
     return
-  if (k === 'fire') v = target
+  if (k === 'fire') {
+    const selfBoat = me()
+    if (selfBoat?.queued && selfBoat.queued.target === target) return
+    v = target
+  }
   if (room) room.send(k, v)
   else command(w, me(), k, v)
 }
@@ -511,6 +554,16 @@ function displayState(now: number): World {
       const a = prev.boats.find((p) => p.slot === b.slot)
       if (!a || Math.hypot(a.x - b.x, a.z - b.z) > FULL_SPEED * interval + 0.1)
         return b
+      const turrets =
+        Array.isArray(b.turrets) &&
+        Array.isArray(a.turrets) &&
+        a.turrets.length === b.turrets.length
+          ? b.turrets.map((val, idx) => mix(a.turrets[idx], val))
+          : b.turrets
+      const elev =
+        typeof a.elev === 'number' && typeof b.elev === 'number'
+          ? mix(a.elev, b.elev)
+          : b.elev
       return {
         ...b,
         x: mix(a.x, b.x),
@@ -518,6 +571,8 @@ function displayState(now: number): World {
         yaw: mix(a.yaw, b.yaw),
         yawRate: mix(a.yawRate, b.yawRate),
         speed: mix(a.speed, b.speed),
+        turrets,
+        elev,
       }
     }),
   }
@@ -695,17 +750,25 @@ function frame(now: number) {
   }
   prevWaiting = w.waiting
   if (w.mode === 'training') {
-    if (w.targets.length > 0 && !w.targets[target]?.hp)
-      target = Math.max(
+    if (w.targets.length > 0 && !w.targets[target]?.hp) {
+      const next = Math.max(
         0,
         w.targets.findIndex((t) => t.hp),
       )
+      if (next !== target) {
+        target = next
+        sendAim(target)
+      }
+    }
   } else {
     const foe =
       w.boats.find(
         (o) => o.slot === target && o.team !== playerTeam && o.hp > 0,
       ) ?? w.boats.find((o) => o.team !== playerTeam && o.hp > 0)
-    if (foe) target = foe.slot
+    if (foe && foe.slot !== target) {
+      target = foe.slot
+      sendAim(target)
+    }
     if (notice && now >= notice.until) notice = null
   }
   const myOutcome = w.waiting ? 'playing' : outcomeFor(w, playerTeam)
@@ -726,6 +789,7 @@ function frame(now: number) {
       dusk,
       display.weather ?? 'clear',
       inspect,
+      reduceFx,
     )
     if (pendingReset && !inspect) {
       world.reset(wide, display.mode)
@@ -959,6 +1023,18 @@ function App() {
       tooClose
     : blocked || b.reload > 0 || !w.targets[target]?.hp
 
+  const tStatus = turretStatus(w, b, target)
+  const turretCount = TURRET_SPECS[b.ship].length
+  const cancelMsg = b.cancelNote
+    ? b.cancelNote.reason === 'changed'
+      ? '목표가 바뀌어 예약을 취소했어요'
+      : b.cancelNote.reason === 'lost'
+        ? '목표가 사라져 예약을 취소했어요'
+        : b.cancelNote.reason === 'range'
+          ? '사거리 밖이라 예약을 취소했어요'
+          : '예약 시간이 지나 취소했어요'
+    : null
+
   const activeSpec = SHIP_SPECS[bookShip]
   const activePart =
     bookTab !== 'overview' && bookTab !== 'compare'
@@ -1073,29 +1149,42 @@ function App() {
             </button>
             {audioMenu && (
               <div className="audio-pop">
-                <button
-                  className="mini-btn"
-                  title={muted ? '소리 켜기' : '소리 끄기'}
-                  onClick={() => act('mute')}
-                >
-                  {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
-                  {muted ? '켜기' : '음소거'}
-                </button>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={muted ? 0 : Math.round(volume * 100)}
-                  aria-label="음량"
-                  onInput={(e) =>
-                    act('volume', Number(e.currentTarget.value) / 100)
-                  }
-                  onChange={(e) =>
-                    act('volume', Number(e.currentTarget.value) / 100)
-                  }
-                />
-                <span>{muted ? 0 : Math.round(volume * 100)}%</span>
+                <div className="audio-row">
+                  <button
+                    className="mini-btn"
+                    title={muted ? '소리 켜기' : '소리 끄기'}
+                    onClick={() => act('mute')}
+                  >
+                    {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+                    {muted ? '켜기' : '음소거'}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={muted ? 0 : Math.round(volume * 100)}
+                    aria-label="음량"
+                    onInput={(e) =>
+                      act('volume', Number(e.currentTarget.value) / 100)
+                    }
+                    onChange={(e) =>
+                      act('volume', Number(e.currentTarget.value) / 100)
+                    }
+                  />
+                  <span>{muted ? 0 : Math.round(volume * 100)}%</span>
+                </div>
+                <label className="reduce-fx-toggle">
+                  <input
+                    type="checkbox"
+                    checked={reduceFx}
+                    onChange={() => {
+                      act('reduceFx')
+                      refresh((n) => n + 1)
+                    }}
+                  />
+                  흔들림·섬광 줄이기
+                </label>
               </div>
             )}
           </div>
@@ -1230,6 +1319,7 @@ function App() {
       {!overlayOpen &&
         (incoming ||
           notice ||
+          cancelMsg ||
           harborMsg ||
           (room && isDuel && b.hp <= 0 && myOutcome === 'playing') ||
           performance.now() < fsTipUntil) && (
@@ -1245,6 +1335,7 @@ function App() {
             {harborMsg && (
               <div className={'alert ' + harborMsg.tone}>{harborMsg.text}</div>
             )}
+            {cancelMsg && <div className="alert glance">{cancelMsg}</div>}
             {notice && (
               <div className={'alert ' + notice.tone}>{notice.text}</div>
             )}
@@ -1303,20 +1394,51 @@ function App() {
               <Square />
               정지
             </button>
-            <button
-              className="fire"
-              onClick={() => act('fire')}
-              disabled={fireDisabled}
-            >
-              <Crosshair />
-              {b.reload > 0
-                ? Math.ceil(b.reload) + '초'
-                : outOfRange
-                  ? '사거리 밖'
-                  : tooClose
-                    ? '근접 사각'
-                    : '주포 발사'}
-            </button>
+            <div className="fire-wrap">
+              <div className="turret-hud" aria-live="polite">
+                <span className="turret-dots" title="포탑 조준 상태">
+                  {Array.from({ length: turretCount }, (_, i) => {
+                    const cls = tStatus.ready.includes(i)
+                      ? 'ready'
+                      : tStatus.reachable.includes(i)
+                        ? 'turning'
+                        : 'blocked'
+                    return <span key={i} className={'turret-dot ' + cls} />
+                  })}
+                </span>
+                {tStatus.turning && (
+                  <span className="turret-label">포탑이 돌고 있어요</span>
+                )}
+                {tStatus.queued && (
+                  <span className="queue-track">
+                    <span
+                      className="queue-fill"
+                      style={{
+                        width:
+                          Math.max(0, Math.min(100, (tStatus.ttl / QUEUE_TTL) * 100)) +
+                          '%',
+                      }}
+                    />
+                  </span>
+                )}
+              </div>
+              <button
+                className={'fire' + (tStatus.queued ? ' queued' : '')}
+                onClick={() => act('fire')}
+                disabled={fireDisabled}
+              >
+                <Crosshair />
+                {b.reload > 0
+                  ? Math.ceil(b.reload) + '초'
+                  : outOfRange
+                    ? '사거리 밖'
+                    : tooClose
+                      ? '근접 사각'
+                      : tStatus.queued
+                        ? '발사 예약됨'
+                        : '주포 발사'}
+              </button>
+            </div>
             <button
               onClick={() => act('scout')}
               disabled={blocked || b.flight > 0}
@@ -1407,7 +1529,7 @@ function App() {
                         className={target === i ? 'picked' : ''}
                         onClick={(e) => {
                           e.stopPropagation()
-                          target = i
+                          act('aim', i)
                         }}
                         style={{
                           left: 50 + (t.x / lim) * 50 + '%',
@@ -1444,7 +1566,7 @@ function App() {
                     }
                     onClick={(e) => {
                       e.stopPropagation()
-                      target = p.slot
+                      act('aim', p.slot)
                     }}
                     style={{
                       left: 50 + (p.x / lim) * 50 + '%',

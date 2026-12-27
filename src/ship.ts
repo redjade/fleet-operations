@@ -222,6 +222,7 @@ export const SHIP_PARTS: Record<ShipClass, ShipPart[]> = {
 export type TurretRig = {
   obj: T.Object3D
   guns: T.Object3D
+  barrelObjs: T.Object3D[]
   restYaw: number
   arcLimit: number
   muzzle: [number, number, number]
@@ -771,10 +772,13 @@ function gunhouse(mat: T.MeshStandardMaterial) {
   for (const z of [-0.513, 0, 0.513]) {
     box(dark, 0.939, 0.67, z, 0.21, 0.52, 0.356)
   }
-  const bParts = pieces(mat)
-  for (const z of [-0.513, 0, 0.513]) {
+  const bagParts = pieces(mat)
+  const barrelZ = [-0.513, 0, 0.513]
+  const barrelObjs: T.Object3D[] = []
+  for (const z of barrelZ) {
+    bagParts.tube(dark, 1.097 - 0.94, 0, z, 0.205, 0.39, -Math.PI / 2, 0.16)
+    const bParts = pieces(mat)
     for (const [x, l, r, tip, c] of [
-      [1.097, 0.39, 0.205, 0.16, dark],
       [1.59, 0.68, 0.14, 0.122, blue],
       [1.94, 0.052, 0.136, 0.136, dark],
       [2.81, 1.74, 0.111, 0.081, blue],
@@ -783,15 +787,19 @@ function gunhouse(mat: T.MeshStandardMaterial) {
     ]) {
       bParts.tube(c, x - 0.94, 0, z, r, l, -Math.PI / 2, tip)
     }
+    const barrelGroup = new T.Group()
+    barrelGroup.add(bParts.build())
+    barrelObjs.push(barrelGroup)
   }
   const group = new T.Group()
   group.add(p.build())
   const guns = new T.Group()
   guns.position.set(0.94, 0.67, 0)
   guns.rotation.z = 0.115
-  guns.add(bParts.build())
+  guns.add(bagParts.build())
+  for (const bObj of barrelObjs) guns.add(bObj)
   group.add(guns)
-  return { group, guns }
+  return { group, guns, barrelObjs }
 }
 
 export function battleship(slot = 0): ShipModel {
@@ -854,7 +862,7 @@ export function battleship(slot = 0): ShipModel {
     [-9.95, 1.22, false],
   ]
   const turrets: TurretRig[] = specs.map(([x, y, fore]) => {
-    const { group, guns } = gunhouse(mat)
+    const { group, guns, barrelObjs } = gunhouse(mat)
     group.position.set(x, y, 0)
     const restYaw = fore ? 0 : Math.PI
     group.rotation.y = restYaw
@@ -862,6 +870,7 @@ export function battleship(slot = 0): ShipModel {
     return {
       obj: group,
       guns,
+      barrelObjs,
       restYaw,
       arcLimit: 1.92,
       muzzle: [2.77, 0, 0],
@@ -961,11 +970,14 @@ function bismarckGunhouse(mat: T.MeshStandardMaterial) {
     box(bisMid, 0.86, 0.64, z, 0.26, 0.48, 0.36)
     box(bisDark, 0.96, 0.64, z, 0.16, 0.4, 0.3)
   }
-  const bParts = pieces(mat, 4.6, bisSheer)
-  for (const z of [-0.36, 0.36]) {
+  const bagParts = pieces(mat, 4.6, bisSheer)
+  const barrelZ = [-0.36, 0.36]
+  const barrelObjs: T.Object3D[] = []
+  for (const z of barrelZ) {
+    bagParts.tube(bisDark, 1.06 - 0.92, 0, z, 0.195, 0.34, -Math.PI / 2, 0.148)
+    bagParts.tube(bisRoof, 1.22 - 0.92, 0, z, 0.165, 0.08, -Math.PI / 2, 0.145)
+    const bParts = pieces(mat, 4.6, bisSheer)
     for (const [x, l, r, tip, c] of [
-      [1.06, 0.34, 0.195, 0.148, bisDark],
-      [1.22, 0.08, 0.165, 0.145, bisRoof],
       [1.54, 0.6, 0.13, 0.112, bisMid],
       [1.86, 0.055, 0.126, 0.126, bisDark],
       [2.62, 1.48, 0.105, 0.078, bisMid],
@@ -974,15 +986,19 @@ function bismarckGunhouse(mat: T.MeshStandardMaterial) {
     ]) {
       bParts.tube(c, x - 0.92, 0, z, r, l, -Math.PI / 2, tip)
     }
+    const barrelGroup = new T.Group()
+    barrelGroup.add(bParts.build())
+    barrelObjs.push(barrelGroup)
   }
   const group = new T.Group()
   group.add(p.build())
   const guns = new T.Group()
   guns.position.set(0.92, 0.64, 0)
   guns.rotation.z = 0.115
-  guns.add(bParts.build())
+  guns.add(bagParts.build())
+  for (const bObj of barrelObjs) guns.add(bObj)
   group.add(guns)
-  return { group, guns }
+  return { group, guns, barrelObjs }
 }
 
 function buildBismarckHull(p: Parts) {
@@ -1351,7 +1367,7 @@ export function bismarck(): ShipModel {
     [-10.0, 1.24, false],
   ]
   const turrets: TurretRig[] = specs.map(([x, y, fore]) => {
-    const { group, guns } = bismarckGunhouse(mat)
+    const { group, guns, barrelObjs } = bismarckGunhouse(mat)
     group.position.set(x, y, 0)
     const restYaw = fore ? 0 : Math.PI
     group.rotation.y = restYaw
@@ -1359,6 +1375,7 @@ export function bismarck(): ShipModel {
     return {
       obj: group,
       guns,
+      barrelObjs,
       restYaw,
       arcLimit: 2.05,
       muzzle: [2.48, 0, 0],

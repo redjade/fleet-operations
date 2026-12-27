@@ -14,6 +14,49 @@ export type HarborState =
   | 'contested'
   | 'fast'
   | 'empty'
+export type AimTarget = number | [number, number]
+export type CancelReason = 'changed' | 'lost' | 'range' | 'expired'
+export type QueuedShot = {
+  target: AimTarget
+  ttl: number
+}
+export type CancelNote = {
+  reason: CancelReason
+  age: number
+}
+export type TurretSpec = {
+  fore: boolean
+  restYaw: number
+  arcLimit: number
+  traverseRate: number
+}
+export type TurretStatus = {
+  reachable: number[]
+  ready: number[]
+  turning: boolean
+  queued: boolean
+  ttl: number
+}
+
+export const TURRET_ALIGN_TOL = 0.065
+export const TURRET_REST_ELEV = 0.115
+export const TURRET_ELEV_RATE = 0.45
+export const QUEUE_TTL = 4.5
+export const CANCEL_NOTE_TTL = 1.6
+
+export const TURRET_SPECS: Record<ShipClass, readonly TurretSpec[]> = {
+  iowa: [
+    { fore: true, restYaw: 0, arcLimit: 1.92, traverseRate: 1.05 },
+    { fore: true, restYaw: 0, arcLimit: 1.92, traverseRate: 1.05 },
+    { fore: false, restYaw: Math.PI, arcLimit: 1.92, traverseRate: 1.05 },
+  ],
+  bismarck: [
+    { fore: true, restYaw: 0, arcLimit: 2.05, traverseRate: 1.1 },
+    { fore: true, restYaw: 0, arcLimit: 2.05, traverseRate: 1.1 },
+    { fore: false, restYaw: Math.PI, arcLimit: 2.05, traverseRate: 1.1 },
+    { fore: false, restYaw: Math.PI, arcLimit: 2.05, traverseRate: 1.1 },
+  ],
+}
 
 export function weatherParams(weather: Weather) {
   if (weather === 'typhoon') {
@@ -242,6 +285,11 @@ export type Boat = {
   repairAcc: number
   harbor: HarborState
   aiTimer: number
+  turrets: number[]
+  elev: number
+  aim: AimTarget | null
+  queued: QueuedShot | null
+  cancelNote: CancelNote | null
 }
 export type Shot = {
   from: number
@@ -258,6 +306,7 @@ export type Shot = {
   kind: number
   caliber: Caliber
   salvo: SalvoArc
+  turrets: number[]
   resolved: boolean
   result: ShotResult
   zone: HitZone
@@ -314,6 +363,7 @@ export const spawn = (
   >,
 ): Boat => {
   const maxHp = opts?.maxHp ?? 100
+  const ship: ShipClass = opts?.ship ?? 'iowa'
   return {
     slot,
     x: opts?.x ?? 0,
@@ -329,7 +379,7 @@ export const spawn = (
     ramCd: 0,
     flight: 0,
     score: 0,
-    ship: opts?.ship ?? 'iowa',
+    ship,
     team: opts?.team ?? 0,
     ai: opts?.ai ?? null,
     hp: opts?.hp ?? maxHp,
@@ -338,6 +388,11 @@ export const spawn = (
     repairAcc: 0,
     harbor: 'none',
     aiTimer: 0,
+    turrets: TURRET_SPECS[ship].map(() => 0),
+    elev: TURRET_REST_ELEV,
+    aim: null,
+    queued: null,
+    cancelNote: null,
   }
 }
 export const duel = (
@@ -826,29 +881,171 @@ function stepAi(w: World, b: Boat, dt: number) {
   }
 }
 
-export function command(w: World, b: Boat, kind: string, v: unknown) {
-  if (w.outcome !== 'playing' || w.win || b.hp <= 0) return
-  const lim = arenaLimit(w.mode)
-  if (
-    kind === 'sail' &&
+function wrapAngle(a: number): number {
+  return Math.atan2(Math.sin(a), Math.cos(a))
+}
+
+function cloneTarget(target: AimTarget): AimTarget {
+  return Array.isArray(target) ? [target[0], target[1]] : target
+}
+
+function sameTarget(a: AimTarget, b: AimTarget): boolean {
+  if (typeof a === 'number' && typeof b === 'number') return a === b
+  if (Array.isArray(a) && Array.isArray(b))
+    return Math.hypot(a[0] - b[0], a[1] - b[1]) <= 1e-6
+  return false
+}
+
+function isValidCoord(v: unknown, lim: number): v is [number, number] {
+  return (
     Array.isArray(v) &&
     v.length === 2 &&
     v.every(
       (n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= lim,
     )
-  ) {
-    b.goal = isLand(w.mode, v[0], v[1], 10)
-      ? safeWaterPoint(w.mode, v[0], v[1], 14)
-      : [v[0], v[1]]
-  }
-  if (kind === 'stop') b.goal = null
-  if (kind === 'scout' && !b.flight) b.flight = 16
-  if (kind !== 'fire' || b.reload > 0) return
+  )
+}
 
+function validateAimTarget(w: World, b: Boat, v: unknown): AimTarget | null {
   if (w.mode === 'training') {
-    if (!Number.isInteger(v)) return
-    const t = w.targets[Number(v)]
-    if (!t?.hp) return
+    if (!Number.isInteger(v)) return null
+    const idx = Number(v)
+    return w.targets[idx]?.hp ? idx : null
+  }
+  const lim = arenaLimit(w.mode)
+  if (isValidCoord(v, lim)) return [v[0], v[1]]
+  if (Number.isInteger(v)) {
+    const idx = Number(v)
+    if (w.boats.some((o) => o.slot === idx && o.team !== b.team && o.hp > 0))
+      return idx
+  }
+  return null
+}
+
+function resolveTargetPoint(
+  w: World,
+  b: Boat,
+  target: AimTarget | null | undefined,
+): { x: number; z: number; kind: number } | null {
+  if (target === null || target === undefined) return null
+  if (w.mode === 'training') {
+    if (typeof target !== 'number' || !Number.isInteger(target)) return null
+    const t = w.targets[target]
+    return t?.hp ? { x: t.x, z: t.z, kind: target } : null
+  }
+  const lim = arenaLimit(w.mode)
+  if (isValidCoord(target, lim)) {
+    return { x: target[0], z: target[1], kind: -1 }
+  }
+  if (typeof target === 'number' && Number.isInteger(target)) {
+    const foe = w.boats.find(
+      (o) => o.slot === target && o.team !== b.team && o.hp > 0,
+    )
+    if (foe) return { x: foe.x, z: foe.z, kind: foe.slot }
+  }
+  return null
+}
+
+function autoAimTarget(w: World, b: Boat): AimTarget | null {
+  if (w.mode === 'training') {
+    const idx = w.targets.findIndex((t) => t.hp > 0)
+    return idx >= 0 ? idx : null
+  }
+  return nearestEnemy(w, b)?.slot ?? null
+}
+
+function normalizeTurrets(b: Boat) {
+  const len = TURRET_SPECS[b.ship].length
+  if (!Array.isArray(b.turrets)) {
+    b.turrets = Array(len).fill(0)
+    return
+  }
+  while (b.turrets.length < len) b.turrets.push(0)
+  if (b.turrets.length > len) b.turrets.length = len
+}
+
+function evaluateTurrets(b: Boat, tx: number, tz: number) {
+  const specs = TURRET_SPECS[b.ship]
+  const a = b.yaw - Math.atan2(tz - b.z, tx - b.x)
+  const reachable: number[] = []
+  const ready: number[] = []
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i]
+    const delta = wrapAngle(a - spec.restYaw)
+    if (Math.abs(delta) <= spec.arcLimit) {
+      reachable.push(i)
+      const cur = b.turrets[i] ?? 0
+      if (Math.abs(cur - delta) <= TURRET_ALIGN_TOL) {
+        ready.push(i)
+      }
+    }
+  }
+  return { reachable, ready }
+}
+
+export function salvoFromTurrets(
+  ship: ShipClass,
+  turrets: readonly number[],
+): SalvoArc {
+  const specs = TURRET_SPECS[ship]
+  let hasFore = false
+  let hasAft = false
+  for (const idx of turrets) {
+    const spec = specs[idx]
+    if (!spec) continue
+    if (spec.fore) hasFore = true
+    else hasAft = true
+  }
+  if (hasFore && hasAft) return 'broadside'
+  if (hasAft) return 'aft'
+  return 'fore'
+}
+
+export function turretStatus(
+  w: World,
+  b: Boat,
+  targetOverride?: AimTarget | null,
+): TurretStatus {
+  let pt: { x: number; z: number; kind: number } | null = null
+  if (targetOverride !== undefined) {
+    pt = resolveTargetPoint(w, b, targetOverride)
+  } else {
+    pt =
+      resolveTargetPoint(w, b, b.queued?.target) ??
+      resolveTargetPoint(w, b, b.aim) ??
+      resolveTargetPoint(w, b, autoAimTarget(w, b))
+  }
+  const queued =
+    b.queued !== null &&
+    (targetOverride === undefined ||
+      (targetOverride !== null && sameTarget(b.queued.target, targetOverride)))
+  const ttl = queued && b.queued ? Math.max(0, b.queued.ttl) : 0
+  if (!pt) {
+    return { reachable: [], ready: [], turning: false, queued, ttl }
+  }
+  const { reachable, ready } = evaluateTurrets(b, pt.x, pt.z)
+  return {
+    reachable,
+    ready,
+    turning: reachable.length > 0 && ready.length < reachable.length,
+    queued,
+    ttl,
+  }
+}
+
+function launchMainShot(
+  w: World,
+  b: Boat,
+  target: AimTarget,
+  ready: number[],
+): boolean {
+  const lim = arenaLimit(w.mode)
+  const salvo = salvoFromTurrets(b.ship, ready)
+  const turrets = [...ready]
+  if (w.mode === 'training') {
+    if (typeof target !== 'number' || !Number.isInteger(target)) return false
+    const t = w.targets[target]
+    if (!t?.hp) return false
     b.reload = 3
     w.shots.push({
       from: b.slot,
@@ -862,38 +1059,28 @@ export function command(w: World, b: Boat, kind: string, v: unknown) {
       iz: t.z,
       age: 0,
       duration: 1.8,
-      kind: Number(v),
+      kind: target,
       caliber: 'main',
-      salvo: 'fore',
+      salvo,
+      turrets,
       resolved: false,
       result: 'flying',
       zone: 'none',
       damage: 0,
     })
-    return
+    return true
   }
 
-  if (
-    Array.isArray(v) &&
-    v.length === 2 &&
-    v.every(
-      (n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= lim,
-    )
-  ) {
-    const dist = Math.hypot(v[0] - b.x, v[1] - b.z)
-    if (
-      w.difficulty === 'normal' &&
-      (dist > mainRange(b.ship) || dist < MIN_MAIN_RANGE)
-    )
-      return
+  if (Array.isArray(target)) {
+    const dist = Math.hypot(target[0] - b.x, target[1] - b.z)
     const waveScatter =
       w.weather === 'typhoon' ? 2.4 : w.weather === 'storm' ? 1.1 : 0
     const tx = waveScatter
-      ? clamp(v[0] + (nextRand(w) * 2 - 1) * waveScatter, lim)
-      : v[0]
+      ? clamp(target[0] + (nextRand(w) * 2 - 1) * waveScatter, lim)
+      : target[0]
     const tz = waveScatter
-      ? clamp(v[1] + (nextRand(w) * 2 - 1) * waveScatter, lim)
-      : v[1]
+      ? clamp(target[1] + (nextRand(w) * 2 - 1) * waveScatter, lim)
+      : target[1]
     b.reload = b.ai === 'easy' ? 5.5 : b.ai === 'normal' ? 3.7 : 3
     w.shots.push({
       from: b.slot,
@@ -909,26 +1096,21 @@ export function command(w: World, b: Boat, kind: string, v: unknown) {
       duration: shellDuration(w, b, dist),
       kind: -1,
       caliber: 'main',
-      salvo: firingArc(b, tx, tz),
+      salvo,
+      turrets,
       resolved: false,
       result: 'flying',
       zone: 'none',
       damage: 0,
     })
-    return
+    return true
   }
 
-  if (v !== undefined && v !== null && !Number.isInteger(v)) return
-  const foe =
-    w.boats.find((o) => o.slot === v && o.team !== b.team && o.hp > 0) ??
-    nearestEnemy(w, b)
-  if (!foe) return
-  const dist = Math.hypot(foe.x - b.x, foe.z - b.z)
-  if (
-    w.difficulty === 'normal' &&
-    (dist > mainRange(b.ship) || dist < MIN_MAIN_RANGE)
+  const foe = w.boats.find(
+    (o) => o.slot === target && o.team !== b.team && o.hp > 0,
   )
-    return
+  if (!foe) return false
+  const dist = Math.hypot(foe.x - b.x, foe.z - b.z)
   const duration = shellDuration(w, b, dist)
   const baseSpread =
     b.ai === 'easy'
@@ -969,12 +1151,88 @@ export function command(w: World, b: Boat, kind: string, v: unknown) {
     duration,
     kind: foe.slot,
     caliber: 'main',
-    salvo: firingArc(b, tx, tz),
+    salvo,
+    turrets,
     resolved: false,
     result: 'flying',
     zone: 'none',
     damage: 0,
   })
+  return true
+}
+
+export function command(w: World, b: Boat, kind: string, v: unknown) {
+  if (w.outcome !== 'playing' || w.win || w.waiting || b.hp <= 0) return
+  const lim = arenaLimit(w.mode)
+  if (kind === 'sail' && isValidCoord(v, lim)) {
+    b.goal = isLand(w.mode, v[0], v[1], 10)
+      ? safeWaterPoint(w.mode, v[0], v[1], 14)
+      : [v[0], v[1]]
+    return
+  }
+  if (kind === 'stop') {
+    b.goal = null
+    return
+  }
+  if (kind === 'scout') {
+    if (!b.flight) b.flight = 16
+    return
+  }
+  if (kind === 'aim') {
+    const resolved = validateAimTarget(w, b, v)
+    if (resolved === null) return
+    b.aim = resolved
+    if (b.queued && !sameTarget(b.queued.target, resolved)) {
+      b.queued = null
+      b.cancelNote = { reason: 'changed', age: 0 }
+    }
+    return
+  }
+  if (kind !== 'fire' || b.reload > 0) return
+
+  let resolvedTarget: AimTarget | null = null
+  if (w.mode === 'training') {
+    if (!Number.isInteger(v)) return
+    const idx = Number(v)
+    if (!w.targets[idx]?.hp) return
+    resolvedTarget = idx
+  } else if (isValidCoord(v, lim)) {
+    resolvedTarget = [v[0], v[1]]
+  } else if (v === undefined || v === null || Number.isInteger(v)) {
+    const foe =
+      (Number.isInteger(v)
+        ? w.boats.find((o) => o.slot === v && o.team !== b.team && o.hp > 0)
+        : undefined) ?? nearestEnemy(w, b)
+    if (!foe) return
+    resolvedTarget = foe.slot
+  } else {
+    return
+  }
+
+  const pt = resolveTargetPoint(w, b, resolvedTarget)
+  if (!pt) return
+  if (w.mode === 'duel' && w.difficulty === 'normal') {
+    const dist = Math.hypot(pt.x - b.x, pt.z - b.z)
+    if (dist > mainRange(b.ship) || dist < MIN_MAIN_RANGE) return
+  }
+
+  normalizeTurrets(b)
+  if (b.queued && !sameTarget(b.queued.target, resolvedTarget)) {
+    b.queued = null
+    b.cancelNote = { reason: 'changed', age: 0 }
+  }
+  b.aim = cloneTarget(resolvedTarget)
+
+  const { reachable, ready } = evaluateTurrets(b, pt.x, pt.z)
+  if (reachable.length === 0) return
+  if (ready.length === reachable.length) {
+    b.queued = null
+    launchMainShot(w, b, resolvedTarget, ready)
+    return
+  }
+  if (!b.queued) {
+    b.queued = { target: cloneTarget(resolvedTarget), ttl: QUEUE_TTL }
+  }
 }
 
 export function step(w: World, dt: number) {
@@ -987,12 +1245,18 @@ export function step(w: World, dt: number) {
       b.goal = null
       b.speed = 0
       b.yawRate = 0
+      b.queued = null
+      b.cancelNote = null
       continue
     }
     b.reload = Math.max(0, b.reload - dt)
     b.secReload = Math.max(0, b.secReload - dt)
     b.ramCd = Math.max(0, b.ramCd - dt)
     b.flight = Math.max(0, b.flight - dt)
+    if (b.cancelNote) {
+      b.cancelNote.age += dt
+      if (b.cancelNote.age >= CANCEL_NOTE_TTL) b.cancelNote = null
+    }
     if (w.mode === 'duel' && b.ai) stepAi(w, b, dt)
     const steps = Math.max(1, Math.ceil(dt * 40))
     for (let i = 0; i < steps; i++)
@@ -1034,6 +1298,7 @@ export function step(w: World, dt: number) {
             kind: foe.slot,
             caliber: 'secondary',
             salvo: 'broadside',
+            turrets: [],
             resolved: false,
             result: 'flying',
             zone: 'none',
@@ -1089,6 +1354,87 @@ export function step(w: World, dt: number) {
         } else {
           b.harbor = 'resupply'
           b.repairAcc = 0
+        }
+      }
+    }
+  }
+  // Turret traversal, elevation slewing, and single-shot reservation execution.
+  for (const b of w.boats) {
+    if (b.hp <= 0) {
+      b.queued = null
+      continue
+    }
+    normalizeTurrets(b)
+    if (b.queued) {
+      const qPt = resolveTargetPoint(w, b, b.queued.target)
+      if (!qPt) {
+        b.queued = null
+        b.cancelNote = { reason: 'lost', age: 0 }
+      } else if (w.mode === 'duel' && w.difficulty === 'normal') {
+        const dist = Math.hypot(qPt.x - b.x, qPt.z - b.z)
+        if (dist > mainRange(b.ship) || dist < MIN_MAIN_RANGE) {
+          b.queued = null
+          b.cancelNote = { reason: 'range', age: 0 }
+        }
+      }
+    }
+    if (b.aim !== null && !resolveTargetPoint(w, b, b.aim)) {
+      b.aim = null
+    }
+    const aimTarget = b.queued?.target ?? b.aim ?? autoAimTarget(w, b)
+    const aimPt = resolveTargetPoint(w, b, aimTarget)
+    const specs = TURRET_SPECS[b.ship]
+    if (aimPt) {
+      const a = b.yaw - Math.atan2(aimPt.z - b.z, aimPt.x - b.x)
+      for (let i = 0; i < specs.length; i++) {
+        const spec = specs[i]
+        const delta = wrapAngle(a - spec.restYaw)
+        const desired = clamp(delta, spec.arcLimit)
+        b.turrets[i] = clamp(
+          b.turrets[i] + clamp(desired - b.turrets[i], spec.traverseRate * dt),
+          spec.arcLimit,
+        )
+      }
+    } else {
+      for (let i = 0; i < specs.length; i++) {
+        const spec = specs[i]
+        b.turrets[i] = clamp(
+          b.turrets[i] + clamp(-b.turrets[i], spec.traverseRate * dt),
+          spec.arcLimit,
+        )
+      }
+    }
+    const firingShot = w.shots.find(
+      (s) => s.from === b.slot && s.caliber === 'main' && !s.resolved,
+    )
+    let targetElev = TURRET_REST_ELEV
+    if ((b.queued || b.aim !== null) && aimPt) {
+      const dist = Math.hypot(aimPt.x - b.x, aimPt.z - b.z)
+      targetElev = Math.min(0.4, Math.max(0.14, 0.14 + dist / 520))
+    } else if (firingShot) {
+      const dist = Math.hypot(firingShot.tx - b.x, firingShot.tz - b.z)
+      targetElev = Math.min(0.4, Math.max(0.14, 0.14 + dist / 520))
+    }
+    b.elev += clamp(targetElev - b.elev, TURRET_ELEV_RATE * dt)
+
+    if (b.queued) {
+      b.queued.ttl -= dt
+      if (b.queued.ttl <= 0) {
+        b.queued = null
+        b.cancelNote = { reason: 'expired', age: 0 }
+      } else {
+        const qPt = resolveTargetPoint(w, b, b.queued.target)
+        if (qPt) {
+          const { reachable, ready } = evaluateTurrets(b, qPt.x, qPt.z)
+          if (
+            reachable.length > 0 &&
+            ready.length === reachable.length &&
+            b.reload <= 0
+          ) {
+            const target = b.queued.target
+            b.queued = null
+            launchMainShot(w, b, target, ready)
+          }
         }
       }
     }
@@ -1219,6 +1565,7 @@ export function step(w: World, dt: number) {
             result = 'glance'
           }
           o.hp = Math.max(0, o.hp - dmg)
+          if (o.hp <= 0) o.queued = null
           if (dmg > 0 && shooter && s.caliber === 'main') shooter.score++
           break
         }
@@ -1251,5 +1598,8 @@ export function step(w: World, dt: number) {
       w.win = false
       w.winner = 1
     }
+  }
+  if (w.outcome !== 'playing') {
+    for (const b of w.boats) b.queued = null
   }
 }

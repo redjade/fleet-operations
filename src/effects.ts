@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { FULL_SPEED, shellArcHeight, type Boat, type World } from './sim'
 import type { TurretRig } from './ship'
-import type { Weather } from './sea'
+import { seaHeight, seaState, type Weather } from './sea'
 
 // Billboards expand in view space, with depth testing against the ship and water.
 // All motion is sampled at simulation time so the camera still works on pause.
@@ -23,14 +23,19 @@ function puffs(scene: T.Scene, capacity: number, hot = false) {
   const mat = new T.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    uniforms: { dusk: { value: 0 } },
+    uniforms: { dusk: { value: 0 }, rainTilt: { value: 0 } },
     vertexShader: `
+   uniform float rainTilt;
    attribute vec4 pose,state;
    varying vec2 p;
    varying vec4 params;
    void main(){
      vec4 v=viewMatrix*vec4(pose.xyz,1.);
-     v.xy+=position.xy*pose.w*vec2(1.,state.w);
+     vec2 q=position.xy*pose.w*vec2(1.,state.w);
+     if(state.y>2.5&&state.w>5.){
+       q.x+=q.y*rainTilt;
+     }
+     v.xy+=q;
      p=position.xy;params=state;
      gl_Position=projectionMatrix*v;
    }`,
@@ -96,7 +101,7 @@ function puffs(scene: T.Scene, capacity: number, hot = false) {
       state.setXYZW(count, opacity, kind, seed, aspect)
       count++
     },
-    flush(dusk: boolean) {
+    flush(dusk: boolean, rainTilt = 0) {
       mesh.visible = count > 0
       geo.instanceCount = count
       if (count) {
@@ -107,6 +112,7 @@ function puffs(scene: T.Scene, capacity: number, hot = false) {
         }
       }
       mat.uniforms.dusk.value = Number(dusk)
+      mat.uniforms.rainTilt.value = rainTilt
       count = 0
     },
   }
@@ -116,23 +122,53 @@ const random = (i: number) => fract(Math.sin(i * 873.23 + 1.113) * 3289.31)
 const sat = (a: number) => Math.min(1, Math.max(0, a))
 const vec = () => new T.Vector3()
 
-type LaunchState = {
-  age: number
-  stamp: number
+type TurretOrigin = {
+  index: number
   dir: T.Vector3
+  right: T.Vector3
   muzzle: T.Vector3
   barrels: number[]
 }
 
+type LaunchState = {
+  age: number
+  stamp: number
+  origins: TurretOrigin[]
+  shellOrigin: T.Vector3
+}
+
+const WIND_X = -0.917
+const WIND_Z = 0.4
+
+function smokeWindSpeed(weather: Weather): number {
+  if (weather === 'typhoon') return 7.4
+  if (weather === 'storm') return 4.2
+  if (weather === 'fog') return 0.9
+  return 1.85
+}
+
 export function effects(scene: T.Scene) {
-  const cloud = puffs(scene, 3000),
-    fire = puffs(scene, 950, true)
+  const cloud = puffs(scene, 4200),
+    fire = puffs(scene, 1100, true)
   const light = new T.PointLight(0xffa33f, 0, 15, 1.65)
   scene.add(light)
   const launches = new Map<string, LaunchState>()
   const activeKeys = new Set<string>()
   const glare = new T.Vector4(),
     impact = new T.Vector4()
+  let lastWorldTime = -1
+  let lastWorldMode = ''
+
+  function reset() {
+    launches.clear()
+    activeKeys.clear()
+    lastWorldTime = -1
+    lastWorldMode = ''
+    light.intensity = 0
+    glare.set(0, 0, 0, 0)
+    impact.set(0, 0, 0, 0)
+  }
+
   function salvo(
     w: World,
     player: Boat,
@@ -140,14 +176,28 @@ export function effects(scene: T.Scene) {
     dusk: boolean,
     weather: Weather = 'clear',
     camPos?: T.Vector3,
+    reduceFx = false,
   ) {
+    if (w.time < lastWorldTime - 0.01 || (lastWorldMode && w.mode !== lastWorldMode)) {
+      launches.clear()
+    }
+    lastWorldTime = w.time
+    lastWorldMode = w.mode
+
     light.intensity = 0
     glare.w = impact.w = 0
     activeKeys.clear()
     let bestHeat = 0
     let bestSplashAge = Infinity
+    const windSpeed = smokeWindSpeed(weather)
+    const windVx = WIND_X * windSpeed
+    const windVz = WIND_Z * windSpeed
+    const glareScale = reduceFx ? 0.28 : 1.0
+    const flashScale = reduceFx ? 0.45 : 1.0
+
     for (const s of w.shots) {
-      const key = `${s.caliber}:${s.from}:${s.x.toFixed(1)}:${s.z.toFixed(1)}:${s.tx.toFixed(1)}:${s.tz.toFixed(1)}`
+      const firedList = Array.isArray(s.turrets) ? s.turrets : []
+      const key = `${s.caliber}:${s.from}:${firedList.join(',')}:${s.x.toFixed(1)}:${s.z.toFixed(1)}:${s.tx.toFixed(1)}:${s.tz.toFixed(1)}`
       activeKeys.add(key)
       let shot = launches.get(key)
       const age = s.age
@@ -157,73 +207,107 @@ export function effects(scene: T.Scene) {
         const boat = w.boats.find((o) => o.slot === s.from)
         const ship = ships[s.from]
         const heading = boat?.yaw ?? 0
-        const front =
-          Math.cos(heading) * (s.tx - s.x) + Math.sin(heading) * (s.tz - s.z) >=
-          0
-        const dir = vec()
-        const muzzle = vec()
-        let barrels = [-0.513, 0, 0.513]
+        const origins: TurretOrigin[] = []
+
         if (isSec) {
           const toX = s.tx - s.x,
             toZ = s.tz - s.z
           const len = Math.hypot(toX, toZ) || 1
-          dir.set(toX / len, 0.14, toZ / len).normalize()
-          const rightX = -Math.sin(heading),
-            rightZ = Math.cos(heading)
-          const side = rightX * toX + rightZ * toZ >= 0 ? 1 : -1
-          muzzle.set(
-            s.x + rightX * side * 1.65,
-            2.15,
-            s.z + rightZ * side * 1.65,
+          const dir = vec().set(toX / len, 0.14, toZ / len).normalize()
+          const right = vec().set(-dir.z, 0, dir.x).normalize()
+          const sideX = -Math.sin(heading),
+            sideZ = Math.cos(heading)
+          const side = sideX * toX + sideZ * toZ >= 0 ? 1 : -1
+          const muzzle = vec().set(
+            s.x + sideX * side * 1.65,
+            2.15 + seaHeight(s.x, s.z, w.time, weather, w.mode) * 0.4,
+            s.z + sideZ * side * 1.65,
           )
-          barrels = [-0.35, 0.35]
-        } else if (ship && ship.turrets.length) {
-          const rig =
-            (front
-              ? ship.turrets.find((t) => t.fore)
-              : [...ship.turrets].reverse().find((t) => !t.fore)) ??
-            ship.turrets[0]
-          rig.guns.updateWorldMatrix(true, false)
-          dir.set(1, 0, 0).transformDirection(rig.guns.matrixWorld)
-          muzzle.set(...rig.muzzle).applyMatrix4(rig.guns.matrixWorld)
-          barrels = rig.barrels
-          if (boat) {
-            muzzle.x += s.x - boat.x
-            muzzle.z += s.z - boat.z
+          origins.push({
+            index: 0,
+            dir,
+            right,
+            muzzle,
+            barrels: [-0.35, 0.35],
+          })
+        } else if (ship && ship.turrets.length && firedList.length > 0) {
+          for (const idx of firedList) {
+            const rig = ship.turrets[idx]
+            if (!rig) continue
+            rig.guns.updateWorldMatrix(true, false)
+            const dir = vec()
+              .set(1, 0, 0)
+              .transformDirection(rig.guns.matrixWorld)
+              .normalize()
+            const right = vec()
+              .set(0, 0, 1)
+              .transformDirection(rig.guns.matrixWorld)
+              .normalize()
+            const muzzle = vec()
+              .set(...rig.muzzle)
+              .applyMatrix4(rig.guns.matrixWorld)
+            if (boat) {
+              muzzle.x += s.x - boat.x
+              muzzle.z += s.z - boat.z
+            }
+            origins.push({
+              index: idx,
+              dir,
+              right,
+              muzzle,
+              barrels: rig.barrels,
+            })
           }
-        } else {
-          dir.set(Math.cos(heading), 0.115, Math.sin(heading)).normalize()
-          muzzle.set(s.x, 2.2, s.z)
         }
-        shot = { age, stamp, dir, muzzle, barrels }
+
+        const shellOrigin = origins.length
+          ? origins[0].muzzle.clone()
+          : vec().set(s.x, 2.2, s.z)
+        shot = { age, stamp, origins, shellOrigin }
         launches.set(key, shot)
       }
       shot.age = age
-      const { muzzle: m, dir: d, barrels } = shot
       const heat = sat(1 - age / (isSec ? 0.22 : 0.38))
-      const distToPlayer = Math.hypot(m.x - player.x, m.z - player.z)
-      if (!isSec && heat > 0 && (s.from === player.slot || distToPlayer < 190)) {
-        const priority = s.from === player.slot ? heat + 1 : heat
-        if (priority > bestHeat) {
-          bestHeat = priority
-          light.position.copy(m).addScaledVector(d, 1.15)
-          light.intensity = 105 * heat ** 1.4
-          glare.set(m.x, m.y, m.z, heat)
+
+      if (!isSec && heat > 0 && shot.origins.length > 0) {
+        const primary = shot.origins[0]
+        const distToPlayer = Math.hypot(
+          primary.muzzle.x - player.x,
+          primary.muzzle.z - player.z,
+        )
+        if (s.from === player.slot || distToPlayer < 190) {
+          const priority = s.from === player.slot ? heat + 1 : heat
+          if (priority > bestHeat) {
+            bestHeat = priority
+            light.position
+              .copy(primary.muzzle)
+              .addScaledVector(primary.dir, 1.15)
+            light.intensity = 105 * heat ** 1.4 * glareScale
+            glare.set(
+              primary.muzzle.x,
+              primary.muzzle.y,
+              primary.muzzle.z,
+              heat * glareScale,
+            )
+          }
         }
       }
 
-      const emitTurretBlast = (om: T.Vector3, od: T.Vector3, sc: number, seedOff: number) => {
-        const hLen = Math.hypot(od.x, od.z) || 1
-        const rightX = -od.z / hLen,
-          rightZ = od.x / hLen
+      const emitTurretBlast = (
+        origin: TurretOrigin,
+        sc: number,
+        seedOff: number,
+      ) => {
+        const { muzzle: om, dir: od, right: oright, barrels } = origin
         const jetCount = isSec ? 5 : 11
         const smokeCount = isSec ? 5 : 12
         for (let idx = 0; idx < barrels.length; idx++) {
-          const a = age - idx * 0.034
+          const a = age - idx * 0.025
           if (a < 0) continue
           const zOff = barrels[idx]
-          const sx = om.x + rightX * zOff,
-            sz = om.z + rightZ * zOff
+          const sx = om.x + oright.x * zOff,
+            sy = om.y + oright.y * zOff,
+            sz = om.z + oright.z * zOff
           const push = 1 - Math.exp(-8 * a)
           const burn = sat(1 - a / (isSec ? 0.18 : 0.295))
           if (burn) {
@@ -231,23 +315,24 @@ export function effects(scene: T.Scene) {
               const f = i / Math.max(1, jetCount - 1),
                 r = (0.27 + push * (0.67 + f * 0.82)) * sc
               const advance = (0.12 + push * (0.4 + f * 5.7)) * sc
-              const spread = (random(i + idx * 13 + seedOff) - 0.5) * f * push * 2.8 * sc
+              const spread =
+                (random(i + idx * 13 + seedOff) - 0.5) * f * push * 2.8 * sc
               fire.add(
-                sx + od.x * advance + rightX * spread,
-                om.y + od.y * advance + spread * 0.47,
-                sz + od.z * advance + rightZ * spread,
+                sx + od.x * advance + oright.x * spread,
+                sy + od.y * advance + oright.y * spread + spread * 0.42,
+                sz + od.z * advance + oright.z * spread,
                 r,
-                sat(burn * 2.15),
+                sat(burn * 2.15) * flashScale,
                 2,
                 7 * i + idx * 30 + seedOff - a * 2,
               )
             }
             fire.add(
               sx + od.x * 1.3 * sc,
-              om.y + od.y * 1.3 * sc + 0.14,
+              sy + od.y * 1.3 * sc + 0.14,
               sz + od.z * 1.3 * sc,
               (5 + push * 2) * sc,
-              burn * 0.81,
+              burn * 0.81 * glareScale,
               4,
               0,
             )
@@ -265,36 +350,27 @@ export function effects(scene: T.Scene) {
               (0.35 + push * 1.72 + Math.sqrt(a) * 1.53) *
               (0.59 + random(k + 144) * 0.62) *
               sc
-            const alpha = sat((a + 0.04) * 6) * sat(1 - a / (isSec ? 1.4 : 2.85)) ** 1.55
+            const alpha =
+              sat((a + 0.04) * 6) *
+              sat(1 - a / (isSec ? 1.4 : 2.85)) ** 1.55
             cloud.add(
-              sx + od.x * distance + rightX * side - a * 1.95,
-              om.y + od.y * distance + height,
-              sz + od.z * distance + rightZ * side + 0.55 * a,
+              sx + od.x * distance + oright.x * side + windVx * a,
+              sy + od.y * distance + oright.y * side + height,
+              sz + od.z * distance + oright.z * side + windVz * a,
               radius,
               alpha * (isSec ? 0.45 : 0.59),
-              -(heat ** 2),
+              -(heat ** 2) * flashScale,
               k * 1.49 + 0.36 * a,
             )
           }
         }
       }
 
-      emitTurretBlast(m, d, isSec ? 0.48 : 1.0, 0)
-      // Broadside main salvos visually fire from both fore and aft turrets!
-      if (!isSec && s.salvo === 'broadside' && age < 2.85) {
-        const boat = w.boats.find((o) => o.slot === s.from)
-        const ship = ships[s.from]
-        if (boat && ship && ship.turrets.length >= 2) {
-          const aftRig = ship.turrets[ship.turrets.length - 1]
-          aftRig.guns.updateWorldMatrix(true, false)
-          const ad = vec().set(1, 0, 0).transformDirection(aftRig.guns.matrixWorld)
-          const am = vec().set(...aftRig.muzzle).applyMatrix4(aftRig.guns.matrixWorld)
-          am.x += s.x - boat.x
-          am.z += s.z - boat.z
-          emitTurretBlast(am, ad, 0.9, 137)
-        }
+      for (const origin of shot.origins) {
+        emitTurretBlast(origin, isSec ? 0.48 : 1.0, origin.index * 73)
       }
 
+      const m = shot.shellOrigin
       const duration = s.duration || 1.8
       if (age < duration) {
         const u = age / duration
@@ -333,7 +409,7 @@ export function effects(scene: T.Scene) {
                 iy + 0.8 + random(i + 9) * 3.0 * scale + a * 3.2,
                 iz + Math.sin(ang) * rad,
                 (1.0 + random(i + 5) * 1.2) * scale * (0.65 + boom * 0.5),
-                boom * 0.9,
+                boom * 0.9 * flashScale,
                 2,
                 i * 13 + a * 2,
               )
@@ -345,18 +421,19 @@ export function effects(scene: T.Scene) {
             const rad = (0.7 + random(k) * 5.2) * scale * (0.35 + a * 1.7)
             const h = iy + 0.4 + (3.2 + random(k + 3) * 8.5) * scale * a - 2.6 * a * a
             cloud.add(
-              ix + Math.cos(ang) * rad - a * 1.2,
+              ix + Math.cos(ang) * rad + windVx * a * 0.65,
               Math.max(iy - 0.5, h),
-              iz + Math.sin(ang) * rad + a * 0.5,
+              iz + Math.sin(ang) * rad + windVz * a * 0.65,
               (1.1 + a * 2.2) * scale * (0.7 + random(k + 7) * 0.5),
               sat(1 - a / 1.2) * 0.82,
-              -sat(1 - a / 0.25) * 0.5,
+              -sat(1 - a / 0.25) * 0.5 * flashScale,
               k + 0.3 * a,
             )
           }
         } else if (isShipHit) {
           const scale = (isSec ? 0.52 : 1.0) * (s.result === 'hit' ? 1.0 : 0.68)
           const boom = sat(1 - a / 0.55)
+          const hitSeaY = seaHeight(ix, iz, w.time, weather, w.mode) * (reduceFx ? 0.25 : 0.7)
           if (boom > 0) {
             const fc = isSec ? 7 : 14
             for (let i = 0; i < fc; i++) {
@@ -364,35 +441,36 @@ export function effects(scene: T.Scene) {
                 rad = random(i + 7) * 2.9 * scale * (0.4 + a * 2.2)
               fire.add(
                 ix + Math.cos(angle) * rad,
-                2.0 + (0.6 + random(i + 3) * 3.4) * scale + a * 3.5,
+                hitSeaY + 2.0 + (0.6 + random(i + 3) * 3.4) * scale + a * 3.5,
                 iz + Math.sin(angle) * rad,
                 (1.1 + random(i + 19) * 1.4) * scale * (0.65 + boom * 0.55),
-                boom * 0.95,
+                boom * 0.95 * flashScale,
                 2,
                 i * 11 + a * 3,
               )
             }
-            fire.add(ix, 2.6, iz, 4.8 * scale, boom * 0.85, 4, 0)
+            fire.add(ix, hitSeaY + 2.6, iz, 4.8 * scale, boom * 0.85 * glareScale, 4, 0)
           }
           const sc = isSec ? 10 : 20
           for (let i = 0; i < sc; i++) {
             const k = i + 211 + s.from * 17
             const angle = i * 2.4
             const radial = (0.8 + random(k) * 3.6) * scale * (0.3 + a * 1.4)
-            const y = 2.0 + a * (3.8 + random(k + 5) * 4.5)
+            const y = hitSeaY + 2.0 + a * (3.8 + random(k + 5) * 4.5)
             const alpha = sat((a + 0.05) * 4) * sat(1 - a / 1.2)
             cloud.add(
-              ix + Math.cos(angle) * radial - a * 1.3,
+              ix + Math.cos(angle) * radial + windVx * a * 0.7,
               y,
-              iz + Math.sin(angle) * radial + a * 0.4,
+              iz + Math.sin(angle) * radial + windVz * a * 0.7,
               (1.0 + a * 2.0) * scale * (0.7 + random(k + 9) * 0.6),
               alpha * 0.72,
-              -sat(1 - a / 0.4),
+              -sat(1 - a / 0.4) * flashScale,
               k + 0.4 * a,
             )
           }
         } else {
           const spScale = isSec ? 0.5 : 1.0
+          const splashSeaY = seaHeight(ix, iz, w.time, weather, w.mode)
           if (!isSec && a < bestSplashAge) {
             bestSplashAge = a
             impact.set(ix, a, iz, 1)
@@ -402,7 +480,7 @@ export function effects(scene: T.Scene) {
             const angle = i * 2.4
             cloud.add(
               ix + 5 * spScale * a * Math.cos(angle),
-              1 + a * 1.65 * spScale,
+              splashSeaY + 1 + a * 1.65 * spScale,
               iz + 5 * spScale * a * Math.sin(angle),
               (1.4 + 2.4 * a) * spScale,
               0.65 * sat(1 - a / 1.2),
@@ -420,7 +498,7 @@ export function effects(scene: T.Scene) {
             if (y < 0) continue
             cloud.add(
               ix + radial * Math.cos(angle),
-              y,
+              splashSeaY + y,
               iz + radial * Math.sin(angle),
               (i < 24 * spScale ? 1.36 + a * 1.59 : 0.079 + k * 0.18) * spScale,
               sat(1 - a / 1.2),
@@ -435,40 +513,94 @@ export function effects(scene: T.Scene) {
     for (const key of launches.keys()) {
       if (!activeKeys.has(key)) launches.delete(key)
     }
-    // Smooth bow spray for player ship and nearest moving secondary ship.
+
+    // Smooth bow spray + heavy rough-sea bow-slam white-water bursts anchored to real wave surface.
+    const isRough = weather === 'storm' || weather === 'typhoon'
+    const isTy = weather === 'typhoon'
     const emitBowSpray = (b: Boat, countPerSide: number) => {
+      if (b.hp <= 0) return
       const speed = b.speed / FULL_SPEED
-      if (b.hp <= 0 || speed <= 0.06) return
       const sn = Math.sin(b.yaw),
         cs = Math.cos(b.yaw)
+      const bowX = b.x + cs * 14.5
+      const bowZ = b.z + sn * 14.5
+      const bowSea = seaState(bowX, bowZ, w.time, weather, w.mode)
+      const baseSeaY = bowSea.y * (reduceFx ? 0.25 : 0.85)
       const beamExtra = b.ship === 'bismarck' ? 0.24 : 0
-      for (const side of [-1, 1]) {
-        for (let i = 0; i < countPerSide; i++) {
-          const k = i + 167 * side + b.slot * 53,
-            u = fract(w.time * (0.78 + random(k) * 0.55) + random(k + 7))
-          const arc = Math.sin(u * Math.PI)
-          const launch = 15.53 - random(k + 8) * 4.5
-          const x = launch - u * (2.0 + speed * 4.8)
-          const z =
-            side *
-            ((16 - launch) * 0.24 +
-              beamExtra +
-              0.22 +
-              u * (1.6 + speed * (1.2 + random(k + 29) * 2.0)))
-          const y = 0.06 + arc * speed * (0.42 + random(k + 27) * 1.15)
-          const mist = i < Math.round(countPerSide * 0.26)
-          cloud.add(
-            b.x + cs * x - sn * z,
-            y,
-            b.z + sn * x + cs * z,
-            mist
-              ? 0.28 + u * 0.58 + random(k + 13) * 0.16
-              : 0.02 + random(k + 3) * 0.058,
-            speed * arc * (mist ? 0.5 : 0.88),
-            mist ? 1 : 3,
-            k + u,
-            mist ? 0.78 : 1.15,
-          )
+
+      if (speed > 0.06) {
+        for (const side of [-1, 1]) {
+          for (let i = 0; i < countPerSide; i++) {
+            const k = i + 167 * side + b.slot * 53,
+              u = fract(w.time * (0.78 + random(k) * 0.55) + random(k + 7))
+            const arc = Math.sin(u * Math.PI)
+            const launch = 15.53 - random(k + 8) * 4.5
+            const x = launch - u * (2.0 + speed * 4.8)
+            const z =
+              side *
+              ((16 - launch) * 0.24 +
+                beamExtra +
+                0.22 +
+                u * (1.6 + speed * (1.2 + random(k + 29) * 2.0)))
+            const y = baseSeaY + 0.1 + arc * speed * (0.42 + random(k + 27) * 1.15)
+            const mist = i < Math.round(countPerSide * 0.26)
+            cloud.add(
+              b.x + cs * x - sn * z,
+              y,
+              b.z + sn * x + cs * z,
+              mist
+                ? 0.28 + u * 0.58 + random(k + 13) * 0.16
+                : 0.02 + random(k + 3) * 0.058,
+              speed * arc * (mist ? 0.5 : 0.88),
+              mist ? 1 : 3,
+              k + u,
+              mist ? 0.78 : 1.15,
+            )
+          }
+        }
+      }
+
+      // Heavy bow-slam green-water & white-foam spray when plunging into steep storm/typhoon crests.
+      if (isRough && (bowSea.crest > 0.34 || bowSea.y > (isTy ? 0.85 : 0.45))) {
+        const slamRaw = Math.max(
+          (bowSea.crest - 0.30) * 1.1,
+          (bowSea.y - (isTy ? 0.65 : 0.35)) * 0.55,
+        )
+        const slam =
+          sat(slamRaw) *
+          (0.42 + 0.58 * speed) *
+          (isTy ? 1.0 : 0.62) *
+          (reduceFx ? 0.45 : 1.0)
+        if (slam > 0.08) {
+          const burstCount = Math.round((isTy ? 36 : 18) * (countPerSide > 80 ? 1 : 0.55))
+          for (let i = 0; i < burstCount; i++) {
+            const side = i % 2 === 0 ? 1 : -1
+            const k = i * 31 + b.slot * 71 + 409
+            const u = fract(w.time * (0.95 + random(k) * 0.65) + random(k + 4))
+            const arc = Math.sin(u * Math.PI)
+            const x = 15.2 - random(k + 7) * 5.2 - u * (2.6 + speed * 4.5)
+            const z =
+              side *
+              (0.55 +
+                beamExtra +
+                random(k + 11) * 1.1 +
+                u * (3.2 + random(k + 13) * 3.6))
+            const lift =
+              arc * (2.2 + random(k + 17) * (isTy ? 4.6 : 2.6)) * (0.55 + 0.45 * slam)
+            const mist = i < burstCount * 0.65
+            cloud.add(
+              b.x + cs * x - sn * z + WIND_X * u * (isTy ? 4.5 : 2.0),
+              baseSeaY + 0.35 + lift,
+              b.z + sn * x + cs * z + WIND_Z * u * (isTy ? 4.5 : 2.0),
+              mist
+                ? (0.65 + u * 1.35 + random(k + 19) * 0.45) * (0.75 + 0.4 * slam)
+                : 0.08 + random(k + 23) * 0.14,
+              slam * arc * (mist ? 0.64 : 0.85),
+              mist ? 1 : 3,
+              k + u * 1.4,
+              mist ? 0.82 : 1.45,
+            )
+          }
         }
       }
     }
@@ -484,11 +616,13 @@ export function effects(scene: T.Scene) {
       }
     }
     if (second) emitBowSpray(second, 48)
+
     // Ship-to-ship collision water spray and spark bursts.
     for (const c of w.crashes ?? []) {
       if (c.age < 0 || c.age > 1.1) continue
       const u = c.age / 1.1
       const fade = sat(1 - u)
+      const crashSeaY = seaHeight(c.x, c.z, w.time, weather, w.mode) * (reduceFx ? 0.25 : 0.7)
       for (let i = 0; i < 18; i++) {
         const k = i * 29 + c.a * 11 + c.b * 7
         const ang = random(k) * Math.PI * 2
@@ -498,17 +632,17 @@ export function effects(scene: T.Scene) {
         if (spark) {
           fire.add(
             c.x + Math.cos(ang) * rad * 0.7,
-            1.4 + h * 0.75,
+            crashSeaY + 1.4 + h * 0.75,
             c.z + Math.sin(ang) * rad * 0.7,
             0.35 + random(k + 8) * 0.5,
-            fade * 0.9,
+            fade * 0.9 * flashScale,
             2,
             k,
           )
         } else {
           cloud.add(
             c.x + Math.cos(ang) * rad,
-            0.4 + h,
+            crashSeaY + 0.4 + h,
             c.z + Math.sin(ang) * rad,
             0.65 + u * 1.15,
             fade * 0.72,
@@ -518,50 +652,87 @@ export function effects(scene: T.Scene) {
         }
       }
     }
-    // Slanted 3D rain streaks & sea-spray gusts during storms and typhoons.
-    if ((weather === 'storm' || weather === 'typhoon') && camPos) {
-      const isTy = weather === 'typhoon'
-      const rainCount = isTy ? 420 : 240
-      for (let i = 0; i < rainCount; i++) {
+
+    // Multi-layered slanted 3D rain sheets & wave-crest spindrift during storms and typhoons.
+    if (isRough && camPos) {
+      const fxScale = reduceFx ? 0.55 : 1.0
+      // Layer 1: Near dense slanted rain streaks aligned with wind (-0.917, +0.400).
+      const nearRain = Math.round((isTy ? 480 : 260) * fxScale)
+      const nearSlant = isTy ? 11.2 : 4.2
+      for (let i = 0; i < nearRain; i++) {
         const k = i * 17 + 31
-        const rx = (random(k) - 0.5) * (isTy ? 86 : 76)
-        const rz = (random(k + 5) - 0.5) * (isTy ? 86 : 76)
+        const rx = (random(k) - 0.5) * (isTy ? 92 : 78)
+        const rz = (random(k + 5) - 0.5) * (isTy ? 92 : 78)
+        if (rx * rx + rz * rz < 36) continue
         const fall = fract(
-          w.time * ((isTy ? 2.6 : 1.8) + random(k + 9) * 0.9) + random(k + 2),
+          w.time * ((isTy ? 2.85 : 1.9) + random(k + 9) * 0.95) + random(k + 2),
         )
-        const ry = 28 - fall * 32
+        const ry = 30 - fall * 34
         cloud.add(
-          camPos.x + rx - fall * (isTy ? 5.8 : 2.2),
+          camPos.x + rx + WIND_X * fall * nearSlant,
           Math.max(0.2, camPos.y - 12 + ry),
-          camPos.z + rz + fall * (isTy ? 2.4 : 1.1),
-          isTy ? 0.044 : 0.036,
-          (isTy ? 0.44 : 0.32) * Math.sin(fall * Math.PI),
+          camPos.z + rz + WIND_Z * fall * nearSlant,
+          isTy ? 0.042 : 0.034,
+          (isTy ? 0.42 : 0.30) * Math.sin(fall * Math.PI),
           3,
           k,
           isTy ? 18 : 14,
         )
       }
-      if (isTy) {
-        for (let i = 0; i < 55; i++) {
-          const k = i * 23 + 97
-          const sx = (random(k) - 0.5) * 90
-          const sz = (random(k + 7) - 0.5) * 90
-          const drift = fract(w.time * 0.55 + random(k + 3))
-          cloud.add(
-            camPos.x + sx - drift * 18,
-            0.7 + random(k + 11) * 1.4,
-            camPos.z + sz + drift * 7,
-            1.6 + random(k + 13) * 1.8,
-            0.16 * Math.sin(drift * Math.PI),
-            1,
-            k + drift,
-            0.55,
-          )
-        }
+
+      // Layer 2: Wide atmospheric rain squall sheets for storm depth.
+      const farRain = Math.round((isTy ? 150 : 75) * fxScale)
+      const farSlant = isTy ? 18.0 : 7.5
+      for (let i = 0; i < farRain; i++) {
+        const k = i * 29 + 521
+        const rx = (random(k) - 0.5) * 145
+        const rz = (random(k + 7) - 0.5) * 145
+        if (rx * rx + rz * rz < 196) continue
+        const fall = fract(
+          w.time * ((isTy ? 1.55 : 1.05) + random(k + 11) * 0.45) + random(k + 3),
+        )
+        const ry = 36 - fall * 40
+        cloud.add(
+          camPos.x + rx + WIND_X * fall * farSlant,
+          Math.max(0.4, camPos.y - 10 + ry),
+          camPos.z + rz + WIND_Z * fall * farSlant,
+          isTy ? 0.068 : 0.052,
+          (isTy ? 0.16 : 0.11) * Math.sin(fall * Math.PI),
+          3,
+          k,
+          isTy ? 22 : 16,
+        )
+      }
+
+      // Wind-torn crest spray / spindrift sampled directly from seaState around ships/camera.
+      const anchorX = Math.floor(player.x / 10) * 10
+      const anchorZ = Math.floor(player.z / 10) * 10
+      const samples = Math.round((isTy ? 110 : 48) * fxScale)
+      const crestThresh = isTy ? 0.44 : 0.54
+      for (let i = 0; i < samples; i++) {
+        const k = i * 23 + 97
+        const sx = anchorX + (random(k) - 0.5) * 140
+        const sz = anchorZ + (random(k + 7) - 0.5) * 140
+        const st = seaState(sx, sz, w.time, weather, w.mode)
+        if (st.crest <= crestThresh) continue
+        const intensity = sat((st.crest - crestThresh) / 0.65)
+        const drift = fract(w.time * (isTy ? 0.72 : 0.48) + random(k + 3))
+        const travel = drift * (isTy ? 14.5 : 7.0)
+        cloud.add(
+          sx + WIND_X * travel,
+          st.y + 0.35 + drift * (isTy ? 1.65 : 0.85) + random(k + 11) * 0.45,
+          sz + WIND_Z * travel,
+          (isTy ? 1.55 : 1.05) + random(k + 13) * (isTy ? 1.75 : 0.95) + drift * 0.9,
+          (isTy ? 0.30 : 0.16) * intensity * Math.sin(drift * Math.PI),
+          1,
+          k + drift * 1.2,
+          0.48,
+        )
       }
     }
-    cloud.flush(dusk)
-    fire.flush(dusk)
+    const rainTilt = isTy ? 0.36 : isRough ? 0.18 : 0
+    cloud.flush(dusk, rainTilt)
+    fire.flush(dusk, 0)
   }
-  return { salvo, glare, impact }
+  return { salvo, reset, glare, impact }
 }

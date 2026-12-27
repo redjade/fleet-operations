@@ -8,6 +8,311 @@ const TRAIL_0 = 24
 const TRAIL_1 = 16
 const TRAIL_STEP = 3.2
 
+// Harbor shelter basin (duel mode only): covers HARBOR_ZONE (68, 64, r=28)
+// and the breakwater/pier anchorage toward HARBOR_ANCHOR (88, 83).
+const HARBOR_SHELTER_X = 72.0
+const HARBOR_SHELTER_Z = 68.0
+const HARBOR_SHELTER_INNER = 18.0
+const HARBOR_SHELTER_OUTER = 52.0
+const HARBOR_SHELTER_MIN = 0.24
+
+type WaveBand = 0 | 1 | 2
+
+type WaveSpec = {
+  kx: number
+  kz: number
+  dx: number
+  dz: number
+  k: number
+  amp: number
+  omega: number
+  phase: number
+  steep: number
+  band: WaveBand
+}
+
+type WaveProfile = {
+  long: number
+  med: number
+  short: number
+  steep: number
+  mod: number
+  normH: number
+}
+
+// 9 multi-directional, irrational-wavelength Gerstner components.
+// Primary wind axis matches sim.ts drift (-0.78, 0.34) => ~2.73 rad.
+// Non-harmonic wavelengths & spread crossing angles eliminate grid/stripe periodicity.
+const RAW_WAVES: readonly [
+  wavelength: number,
+  angle: number,
+  amp: number,
+  omega: number,
+  phase: number,
+  steep: number,
+  band: WaveBand,
+][] = [
+  // Band 0: Primary long swells around typhoon wind axis
+  [67.3, 2.74, 0.068, 1.07, 0.37, 0.88, 0],
+  [48.7, 2.31, 0.056, 1.24, 2.19, 0.86, 0],
+  [38.9, 3.17, 0.047, 1.41, 4.61, 0.84, 0],
+  // Band 1: Strong crossing & oblique medium swells
+  [30.4, 1.48, 0.039, 1.61, 1.23, 0.80, 1],
+  [23.7, -2.24, 0.033, 1.83, 3.84, 0.76, 1],
+  [19.3, 0.59, 0.026, 2.02, 5.47, 0.72, 1],
+  // Band 2: Short choppy cross-sea waves (grow dramatically in storm & typhoon)
+  [15.7, 2.89, 0.021, 2.26, 0.91, 0.66, 2],
+  [12.9, -0.87, 0.016, 2.51, 2.93, 0.60, 2],
+  [10.6, 1.97, 0.012, 2.78, 4.18, 0.54, 2],
+]
+
+const WAVES: readonly WaveSpec[] = RAW_WAVES.map(
+  ([wavelength, angle, amp, omega, phase, steep, band]) => {
+    const k = (Math.PI * 2) / wavelength
+    const dx = Math.cos(angle)
+    const dz = Math.sin(angle)
+    return {
+      kx: dx * k,
+      kz: dz * k,
+      dx,
+      dz,
+      k,
+      amp,
+      omega,
+      phase,
+      steep,
+      band,
+    }
+  },
+)
+
+const WAVE_PROFILES: Record<Weather, WaveProfile> = {
+  clear: {
+    long: 1.05,
+    med: 0.72,
+    short: 0.42,
+    steep: 0.34,
+    mod: 0.15,
+    normH: 0.24,
+  },
+  fog: {
+    long: 0.8,
+    med: 0.52,
+    short: 0.26,
+    steep: 0.24,
+    mod: 0.14,
+    normH: 0.18,
+  },
+  storm: {
+    long: 4.6,
+    med: 4.9,
+    short: 4.5,
+    steep: 0.84,
+    mod: 0.46,
+    normH: 0.95,
+  },
+  typhoon: {
+    long: 9.6,
+    med: 10.0,
+    short: 8.8,
+    steep: 1.0,
+    mod: 0.58,
+    normH: 2.0,
+  },
+}
+
+function clampVal(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const u = clampVal((x - edge0) / (edge1 - edge0), 0, 1)
+  return u * u * (3 - 2 * u)
+}
+
+/**
+ * Smooth breakwater shelter damping factor in [HARBOR_SHELTER_MIN, 1.0].
+ * Applied identically on CPU (seaHeight/seaState) and GPU (vertex shader)
+ * so vessels moored in the duel harbor ride calm sheltered water.
+ */
+export function seaShelter(
+  x: number,
+  z: number,
+  mode: Mode = 'training',
+): number {
+  if (mode !== 'duel') return 1
+  const d = Math.hypot(x - HARBOR_SHELTER_X, z - HARBOR_SHELTER_Z)
+  return (
+    HARBOR_SHELTER_MIN +
+    (1 - HARBOR_SHELTER_MIN) *
+      smoothstep(HARBOR_SHELTER_INNER, HARBOR_SHELTER_OUTER, d)
+  )
+}
+
+function evalWaveGroup(
+  x: number,
+  z: number,
+  t: number,
+  modDepth: number,
+): [envLong: number, envChop: number] {
+  const wx =
+    19.0 * Math.sin(x * 0.0173 - z * 0.0219 + t * 0.19) +
+    13.0 * Math.cos(x * 0.0281 + z * 0.0137 - t * 0.14)
+  const wz =
+    17.0 * Math.cos(x * 0.0211 + z * 0.0163 + t * 0.16) -
+    14.0 * Math.sin(x * 0.0149 - z * 0.0263 - t * 0.21)
+  const qx = x + wx
+  const qz = z + wz
+  const g1 = Math.sin(qx * 0.0273 - qz * 0.0131 + t * 0.41 + 0.5)
+  const g2 = Math.sin(qx * 0.0167 + qz * 0.0319 + t * 0.33 + 2.1)
+  const g3 = Math.cos(qx * 0.0389 - qz * 0.0247 + t * 0.52 + 4.3)
+  const g4 = Math.sin(-qx * 0.0229 - qz * 0.0361 + t * 0.27 + 1.4)
+  const raw = 0.34 * g1 + 0.28 * g2 + 0.22 * g3 + 0.16 * g4
+  const shaped = raw + 0.22 * raw * raw * (raw < 0 ? -1 : raw > 0 ? 1 : 0)
+  const envLong = clampVal(
+    1.0 + modDepth * shaped,
+    1.0 - modDepth * 0.92,
+    1.0 + modDepth * 1.02,
+  )
+  const rawChop = 0.62 * raw + 0.42 * g3 - 0.24 * g4
+  const envChop = clampVal(
+    1.0 + modDepth * rawChop,
+    1.0 - modDepth * 0.95,
+    1.0 + modDepth * 1.05,
+  )
+  return [envLong, envChop]
+}
+
+/**
+ * Low-frequency domain-warped wave-group envelope (~0.47..1.59 in typhoon, ~0.86..1.15 in clear).
+ * Exact CPU match for the vertex shader wave-group envelope.
+ */
+export function seaWaveGroup(
+  x: number,
+  z: number,
+  t: number,
+  weather: Weather,
+): number {
+  return evalWaveGroup(x, z, t, WAVE_PROFILES[weather].mod)[0]
+}
+
+/**
+ * Shared CPU/GPU ocean surface height at world position (x, z) and simulation time t.
+ * Matches the vertex shader's 9-wave Gerstner spectrum, domain-warped wave-group envelope,
+ * and duel-mode harbor breakwater shelter (excludes ship bow-wave, shell impact ring,
+ * and near-beach shallow-water damping).
+ * Uses 1 fixed-point Gerstner horizontal inversion step so vessels climb pinched crests
+ * at the exact world coordinates where the GPU renders them.
+ */
+export function seaHeight(
+  x: number,
+  z: number,
+  t: number,
+  weather: Weather,
+  mode: Mode = 'training',
+): number {
+  const prof = WAVE_PROFILES[weather]
+  const shelter = seaShelter(x, z, mode)
+  const [envLong, envChop] = evalWaveGroup(x, z, t, prof.mod)
+  const s0 = prof.long * envLong * shelter
+  const s1 = prof.med * (0.55 * envLong + 0.45 * envChop) * shelter
+  const s2 = prof.short * envChop * shelter
+
+  // Step 1: estimate horizontal Gerstner displacement at (x, z) to invert x0 = x - dx.
+  let dispX = 0
+  let dispZ = 0
+  for (let i = 0; i < WAVES.length; i++) {
+    const w = WAVES[i]
+    const scale = w.band === 0 ? s0 : w.band === 1 ? s1 : s2
+    const a = w.amp * scale
+    const h = a * w.steep * prof.steep
+    const c = Math.cos(w.kx * x + w.kz * z - w.omega * t + w.phase)
+    dispX += w.dx * h * c
+    dispZ += w.dz * h * c
+  }
+
+  // Step 2: evaluate vertical elevation at the inverted undeformed coordinate.
+  const x0 = x - dispX
+  const z0 = z - dispZ
+  let y = 0
+  for (let i = 0; i < WAVES.length; i++) {
+    const w = WAVES[i]
+    const scale = w.band === 0 ? s0 : w.band === 1 ? s1 : s2
+    const a = w.amp * scale
+    y += a * Math.sin(w.kx * x0 + w.kz * z0 - w.omega * t + w.phase)
+  }
+  return y
+}
+
+/**
+ * Full CPU ocean sample returning elevation, analytic Gerstner surface slope (dy/dx, dy/dz),
+ * normalized crest intensity (matching shader vCrest), and wave-group envelope.
+ * Useful for ship pitch/roll, bow-slam spray triggers, and crest spindrift.
+ */
+export function seaState(
+  x: number,
+  z: number,
+  t: number,
+  weather: Weather,
+  mode: Mode = 'training',
+): { y: number; slopeX: number; slopeZ: number; crest: number; group: number } {
+  const prof = WAVE_PROFILES[weather]
+  const shelter = seaShelter(x, z, mode)
+  const [envLong, envChop] = evalWaveGroup(x, z, t, prof.mod)
+  const s0 = prof.long * envLong * shelter
+  const s1 = prof.med * (0.55 * envLong + 0.45 * envChop) * shelter
+  const s2 = prof.short * envChop * shelter
+
+  let dispX = 0
+  let dispZ = 0
+  for (let i = 0; i < WAVES.length; i++) {
+    const w = WAVES[i]
+    const scale = w.band === 0 ? s0 : w.band === 1 ? s1 : s2
+    const h = w.amp * scale * w.steep * prof.steep
+    const c = Math.cos(w.kx * x + w.kz * z - w.omega * t + w.phase)
+    dispX += w.dx * h * c
+    dispZ += w.dz * h * c
+  }
+
+  const x0 = x - dispX
+  const z0 = z - dispZ
+  let y = 0
+  let pinch = 0
+  let tx = 1,
+    ty = 0,
+    tz = 0
+  let bx = 0,
+    by = 0,
+    bz = 1
+  for (let i = 0; i < WAVES.length; i++) {
+    const w = WAVES[i]
+    const scale = w.band === 0 ? s0 : w.band === 1 ? s1 : s2
+    const a = w.amp * scale
+    const h = a * w.steep * prof.steep
+    const ang = w.kx * x0 + w.kz * z0 - w.omega * t + w.phase
+    const sn = Math.sin(ang)
+    const cs = Math.cos(ang)
+    y += a * sn
+    pinch += w.k * h * sn
+    tx -= w.dx * w.kx * h * sn
+    ty += w.kx * a * cs
+    tz -= w.dz * w.kx * h * sn
+    bx -= w.dx * w.kz * h * sn
+    by += w.kz * a * cs
+    bz -= w.dz * w.kz * h * sn
+  }
+
+  const nx = by * tz - bz * ty
+  const ny = bz * tx - bx * tz
+  const nz = bx * ty - by * tx
+  const invLen = 1 / Math.max(1e-5, Math.hypot(nx, ny, nz))
+  const nny = Math.max(0.32, ny * invLen)
+  const slopeX = (-nx * invLen) / nny
+  const slopeZ = (-nz * invLen) / nny
+  const crest = clampVal((y / prof.normH) * 0.65 + pinch * 1.45, -1.2, 1.8)
+  return { y, slopeX, slopeZ, crest, group: envLong }
+}
+
 // Keep foam anchored in world space using distance-based stern samples.
 function sternTrail(count: number) {
   const samples = Array.from({ length: count }, () => new T.Vector4())
@@ -50,17 +355,29 @@ function sternTrail(count: number) {
   return { samples, update }
 }
 
+// Rotated multi-octave value noise & fBM: irrational rotation between octaves
+// eliminates axis-aligned grid artifacts in clouds, wakes, and storm foam.
 const noise = `
 float hash(vec2 p){
  vec3 q=fract(p.xyx*vec3(.1031,.103,.0973));
  q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);
 }
+vec2 hash2(vec2 p){
+ vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));
+ q+=dot(q,q.yzx+33.33);
+ return fract((q.xx+q.yz)*q.zy);
+}
 float n(vec2 p){
  vec2 a=floor(p),b=fract(p);b=b*b*(3.-2.*b);
- return mix(mix(hash(a),hash(a+vec2(1,0)),b.x),mix(hash(a+vec2(0,1)),hash(a+1.),b.x),b.y);
+ return mix(mix(hash(a),hash(a+vec2(1.,0.)),b.x),mix(hash(a+vec2(0.,1.)),hash(a+1.),b.x),b.y);
 }
 float fbm(vec2 p){
- return .51*n(p)+.27*n(p*2.15)+.14*n(p*4.38)+.08*n(p*9.26);
+ mat2 r=mat2(1.618,-1.213,1.213,1.618);
+ float s=.51*n(p);
+ p=r*p+vec2(17.3,31.7);s+=.27*n(p);
+ p=r*p+vec2(-23.1,11.9);s+=.14*n(p);
+ p=r*p+vec2(9.7,-19.4);s+=.08*n(p);
+ return s;
 }
 `
 
@@ -100,17 +417,39 @@ vec2 ${name}(vec2 p){
 }`
 }
 
+function fmt(n: number): string {
+  return Number.isInteger(n) ? `${n}.0` : n.toFixed(6)
+}
+
+function buildGerstnerCalls(): string {
+  const callFor = (w: WaveSpec, scaleVar: string, indent: string) =>
+    `${indent}gerstner(baseP,vec2(${fmt(w.kx)},${fmt(w.kz)}),vec2(${fmt(w.dx)},${fmt(w.dz)}),${fmt(w.k)},${fmt(w.amp)}*${scaleVar},${fmt(w.omega)},${fmt(w.phase)},${fmt(w.steep)},disp,T,B,pinch);`
+  const b0 = WAVES.filter((w) => w.band === 0)
+    .map((w) => callFor(w, 's0', '  '))
+    .join('\n')
+  const b1 = WAVES.filter((w) => w.band === 1)
+    .map((w) => callFor(w, 's1', '    '))
+    .join('\n')
+  const b2 = WAVES.filter((w) => w.band === 2)
+    .map((w) => callFor(w, 's2', '    '))
+    .join('\n')
+  return `${b0}\n  if(s1>0.001){\n${b1}\n  }\n  if(s2>0.001){\n${b2}\n  }`
+}
+
 export function sea(
   scene: T.Scene,
   renderer: T.WebGLRenderer,
   fx: { glare: T.Vector4; impact: T.Vector4 },
 ) {
-  const resolution = innerWidth > 800 ? 256 : 176
+  const resolution =
+    innerWidth >= 1100 ? 208 : innerWidth >= 820 ? 144 : 112
   const gridSnap = 88.0 / resolution
   const terrain = archipelago(scene, innerWidth >= 800)
   const trail0 = sternTrail(TRAIL_0)
   const trail1 = sternTrail(TRAIL_1)
-  const reflected = new T.WebGLRenderTarget(512, 320)
+  const reflW = innerWidth >= 1100 ? 512 : innerWidth >= 820 ? 384 : 256
+  const reflH = innerWidth >= 1100 ? 320 : innerWidth >= 820 ? 240 : 160
+  const reflected = new T.WebGLRenderTarget(reflW, reflH)
   const mirror = new T.PerspectiveCamera()
   mirror.layers.set(1)
   const reflectionMatrix = new T.Matrix4()
@@ -145,10 +484,22 @@ export function sea(
     renderer.setRenderTarget(null)
     renderer.setClearColor(blank, clearAlpha)
   }
+
+  const hasVertexShore = renderer.capabilities.maxVertexTextures > 0
+  const clearProf = WAVE_PROFILES.clear
   const uniforms = {
     t: { value: 0 },
     dusk: { value: 0 },
     waveScale: { value: 1 },
+    waveBands: {
+      value: new T.Vector4(
+        clearProf.long,
+        clearProf.med,
+        clearProf.short,
+        clearProf.steep,
+      ),
+    },
+    waveMeta: { value: new T.Vector3(clearProf.mod, clearProf.normH, 0) },
     cloudCover: { value: 0 },
     storm: { value: 0 },
     typhoon: { value: 0 },
@@ -166,6 +517,7 @@ export function sea(
     reflection: { value: reflected.texture },
     mirrorMatrix: { value: reflectionMatrix },
   }
+
   const sky = new T.Mesh(
     new T.SphereGeometry(1250, 40, 24),
     new T.ShaderMaterial({
@@ -197,21 +549,56 @@ export function sea(
     }),
   )
   scene.add(sky)
+
   const water = new T.Mesh(
     waveGrid(resolution),
     new T.ShaderMaterial({
       uniforms,
-      vertexShader: `
- varying vec3 pos;varying vec2 slope;
- uniform float t,gridSnap,waveScale;
+      vertexShader: `${hasVertexShore ? '#define HAS_VERTEX_SHORE 1\n' : ''}
+ varying vec3 pos;
+ varying vec2 slope;
+ varying float vCrest;
+ varying float vGroup;
+ uniform float t,gridSnap;
+ uniform vec4 waveBands;
+ uniform vec3 waveMeta;
  uniform vec4 ship0,ship1,impact;
  uniform vec2 shipBeam;
- void swell(vec2 k,float amplitude,float frequency,float weight){
-   float a=amplitude*weight*waveScale;
-   float angle=dot(k,pos.xz)+frequency*t;
-   pos.y+=a*sin(angle);
-   slope+=a*k*cos(angle);
+ #ifdef HAS_VERTEX_SHORE
+ uniform sampler2D shore;
+ #endif
+
+ vec2 waveGroup(vec2 p,float modDepth){
+   float wx=19.0*sin(p.x*0.0173-p.y*0.0219+t*0.19)+13.0*cos(p.x*0.0281+p.y*0.0137-t*0.14);
+   float wz=17.0*cos(p.x*0.0211+p.y*0.0163+t*0.16)-14.0*sin(p.x*0.0149-p.y*0.0263-t*0.21);
+   vec2 q=p+vec2(wx,wz);
+   float g1=sin(q.x*0.0273-q.y*0.0131+t*0.41+0.5);
+   float g2=sin(q.x*0.0167+q.y*0.0319+t*0.33+2.1);
+   float g3=cos(q.x*0.0389-q.y*0.0247+t*0.52+4.3);
+   float g4=sin(-q.x*0.0229-q.y*0.0361+t*0.27+1.4);
+   float raw=0.34*g1+0.28*g2+0.22*g3+0.16*g4;
+   float shaped=raw+0.22*raw*raw*sign(raw);
+   float envLong=clamp(1.0+modDepth*shaped,1.0-modDepth*0.92,1.0+modDepth*1.02);
+   float rawChop=0.62*raw+0.42*g3-0.24*g4;
+   float envChop=clamp(1.0+modDepth*rawChop,1.0-modDepth*0.95,1.0+modDepth*1.05);
+   return vec2(envLong,envChop);
  }
+
+ void gerstner(
+   vec2 p,vec2 kv,vec2 dir,float k,float a,float omega,float phase,float steepW,
+   inout vec3 disp,inout vec3 T,inout vec3 B,inout float pinch
+ ){
+   float h=a*steepW*waveBands.w;
+   float ang=dot(kv,p)-omega*t+phase;
+   float sn=sin(ang);
+   float cs=cos(ang);
+   disp.xz+=dir*h*cs;
+   disp.y+=a*sn;
+   pinch+=k*h*sn;
+   T+=vec3(-dir.x*kv.x*h*sn, kv.x*a*cs, -dir.y*kv.x*h*sn);
+   B+=vec3(-dir.x*kv.y*h*sn, kv.y*a*cs, -dir.y*kv.y*h*sn);
+ }
+
  void bowWave(vec4 sh,float beam){
    if(beam<.01||sh.w<.01)return;
    mat2 rot=mat2(cos(sh.z),-sin(sh.z),sin(sh.z),cos(sh.z));
@@ -226,16 +613,44 @@ export function sea(
    pos.y+=strength*.30*fold*cos(phase);
    slope+=vec2(.28,sign(q.y))*rot*(-.75*sin(phase)*fold*strength);
  }
+
  void main(){
-   pos=position;
    vec2 meshCenter=floor(ship0.xy/gridSnap)*gridSnap;
-   pos.xz+=meshCenter;
-   slope=vec2(0.);
-   float farAtten=1.-.65*smoothstep(55.,260.,length(position.xz));
-   swell(vec2(.31,.24),.157,1.16,1.);
-   swell(vec2(-.11,.51),.105,-1.38,farAtten);
-   swell(vec2(.84,-.43),.054,1.93,farAtten);
-   swell(vec2(.14,.065),.12,-.78,1.);
+   vec2 baseP=position.xz+meshCenter;
+   float dist=length(position.xz);
+   // Smooth distance attenuation per wavelength band so stretched far quads never alias or fold.
+   float longAtten=1.0-0.72*smoothstep(140.0,480.0,dist);
+   float medAtten=1.0-0.86*smoothstep(72.0,260.0,dist);
+   float shortAtten=1.0-smoothstep(40.0,155.0,dist);
+
+   // Duel-mode harbor breakwater shelter (matches CPU seaShelter exactly).
+   float shelter=1.0;
+   if(waveMeta.z>0.5){
+     float harborDist=length(baseP-vec2(${fmt(HARBOR_SHELTER_X)},${fmt(HARBOR_SHELTER_Z)}));
+     shelter=${fmt(HARBOR_SHELTER_MIN)}+${fmt(1 - HARBOR_SHELTER_MIN)}*smoothstep(${fmt(HARBOR_SHELTER_INNER)},${fmt(HARBOR_SHELTER_OUTER)},harborDist);
+   }
+   #ifdef HAS_VERTEX_SHORE
+   float vDepth=24.0-texture2D(shore,vec2(0.5+0.5/1024.0)+baseP/${oceanSpan}.0).r*31.875;
+   shelter*=0.26+0.74*smoothstep(0.5,14.0,vDepth);
+   #endif
+
+   vec2 env=waveGroup(baseP,waveMeta.x);
+   float s0=waveBands.x*env.x*shelter*longAtten;
+   float s1=waveBands.y*(0.55*env.x+0.45*env.y)*shelter*medAtten;
+   float s2=waveBands.z*env.y*shelter*shortAtten;
+
+   vec3 disp=vec3(0.0);
+   vec3 T=vec3(1.0,0.0,0.0);
+   vec3 B=vec3(0.0,0.0,1.0);
+   float pinch=0.0;
+${buildGerstnerCalls()}
+
+   pos=vec3(baseP.x+disp.x,disp.y,baseP.y+disp.z);
+   vec3 gNorm=normalize(cross(B,T));
+   slope=-gNorm.xz/max(0.32,gNorm.y);
+   vCrest=clamp(disp.y/max(0.15,waveMeta.y)*0.65+pinch*1.45,-1.2,1.8);
+   vGroup=env.x;
+
    bowWave(ship0,shipBeam.x);
    bowWave(ship1,shipBeam.y);
    float band=length(pos.xz-impact.xz)-impact.y*14.;
@@ -245,22 +660,76 @@ export function sea(
       fragmentShader:
         noise +
         `
- varying vec3 pos;varying vec2 slope;uniform float t,dusk,storm,typhoon,flash,fogAmt;
+ varying vec3 pos;
+ varying vec2 slope;
+ varying float vCrest;
+ varying float vGroup;
+ uniform float t,dusk,storm,typhoon,flash,fogAmt;
  uniform vec4 ship0,ship1;
  uniform vec2 shipBeam;
  uniform vec4 trail0[${TRAIL_0}];
  uniform vec4 trail1[${TRAIL_1}];
- uniform sampler2D reflection,shore;uniform mat4 mirrorMatrix;
+ uniform sampler2D reflection,shore;
+ uniform mat4 mirrorMatrix;
  uniform vec4 glare,impact;
+
  float depthAt(vec2 p){
    return 24.-texture2D(shore,vec2(.5+.5/1024.)+p/${oceanSpan}.).r*31.875;
  }
  ${trailFunc('propWash0', TRAIL_0, 'trail0')}
  ${trailFunc('propWash1', TRAIL_1, 'trail1')}
- float wave(vec2 p){
-   vec2 b=mat2(.89,-.45,.45,.89)*p;
-   return .45*n(p*vec2(.54,1.32)+vec2(.13,.5)*t)+.34*n(b*vec2(.93,2.9)-.56*t)+.21*n(p*vec2(3.4,5.2)+.94*t);
+
+ // Irrationally rotated, domain-warped multi-scale surface ripples (zero axis-aligned grid patterns).
+ vec2 rippleWarp(vec2 p){
+   mat2 rA=mat2(.914,-.406,.406,.914);
+   mat2 rB=mat2(.326,.945,-.945,.326);
+   return vec2(
+     n(rA*p*.16+vec2(.14,-.09)*t)-.5,
+     n(rB*p*.19+vec2(-.11,.15)*t)-.5
+   );
  }
+ float waveCore(vec2 p,float rough,float farWater){
+   mat2 r1=mat2(.921,-.390,.390,.921);
+   mat2 r2=mat2(.342,.940,-.940,.342);
+   mat2 r3=mat2(-.682,.731,-.731,-.682);
+   float o1=n(r1*p*vec2(.44,.58)+vec2(.22,-.15)*t);
+   float o2=n(r2*p*vec2(.98,1.24)+vec2(-.34,.27)*t);
+   float o3=n(r3*p*vec2(2.15,2.62)+vec2(.58,.41)*t);
+   float w1=mix(.44,.34,rough);
+   float w2=mix(.30,.31,rough);
+   float w3=mix(.18,.22,rough);
+   float w4=mix(.08,.13,rough);
+   float o4=.5;
+   if(farWater<.35){
+     mat2 r4=mat2(.799,.602,-.602,.799);
+     o4=mix(n(r4*p*4.85+vec2(-.82,-.64)*t),.5,smoothstep(.15,.35,farWater));
+   }
+   return w1*o1+w2*o2+w3*o3+w4*o4;
+ }
+
+ // Close-range procedural raindrop impact rings (two rotated cell grids, faded smoothly beyond ~56 units).
+ vec2 rainLayer(vec2 p,float rate,float seed){
+   vec2 cell=floor(p);
+   vec2 f=fract(p);
+   vec2 rnd=hash2(cell+seed);
+   vec2 center=.22+.56*rnd;
+   float age=fract(t*rate+hash(cell+seed+19.7));
+   vec2 dv=f-center;
+   float dist=length(dv);
+   float rad=age*.44;
+   float delta=dist-rad;
+   float env=exp(-delta*delta*160.)*(1.-age)*smoothstep(.0,.07,age)*smoothstep(.46,.22,dist);
+   float ring=cos(delta*42.)*env;
+   return (dv/max(.008,dist))*ring;
+ }
+ vec2 rainRipples(vec2 p){
+   mat2 r1=mat2(.866,-.5,.5,.866);
+   mat2 r2=mat2(-.423,.906,-.906,-.423);
+   vec2 g1=rainLayer(r1*p*.78,1.35+typhoon*.55,3.1);
+   vec2 g2=rainLayer(r2*p*1.12+vec2(13.7,7.3),1.75+typhoon*.65,27.4);
+   return g1*r1+g2*r2;
+ }
+
  void shipWater(vec2 p,vec4 sh,float beam,float h,float bubbles,float turb,inout float ao,inout float foam,inout float turq){
    if(beam<.01)return;
    vec2 q=mat2(cos(sh.z),-sin(sh.z),sin(sh.z),cos(sh.z))*(p-sh.xy);
@@ -271,7 +740,7 @@ export function sea(
    ao=max(ao,.50*exp(-dHull*1.55));
    float action=sh.w*(.52+.48*smoothstep(6.,15.,q.x));
    float lap=exp(-dHull*(3.2-action*1.6))*smoothstep(.30,.72,h+.12*sin(p.x*.85+p.y*.65+t));
-   lap*=.58+.52*n(p*1.65+vec2(.18,-.12)*t);
+   lap*=.58+.52*n(mat2(.81,-.58,.58,.81)*p*1.65+vec2(.18,-.12)*t);
    foam=max(foam,lap*(.52+.36*sh.w));
    float bowMask=smoothstep(-6.,11.,q.x)*(1.-smoothstep(15.2,16.5,q.x));
    float run=max(0.,15.8-q.x);
@@ -284,37 +753,76 @@ export function sea(
    turq=max(turq,.58*localFoam);
    foam=max(foam,localFoam*.72);
  }
+
  void main(){
    vec2 p=pos.xz;vec3 eye=cameraPosition-pos;
-   float range=length(eye);vec3 v=eye/range;
-   float h=wave(p);
-   vec2 fine=vec2(h-wave(p+vec2(.08,0.)),h-wave(p+vec2(0.,.08)));
+   float range=length(eye);vec3 v=eye/max(.001,range);
    float farWater=smoothstep(41.,310.,range);
-   vec2 gradient=fine*mix(1.58,.19,farWater)-slope*(1.-.57*farWater);
+   float rough=clamp(storm*.55+typhoon*.45,0.,1.);
+
+   vec2 wOff=rippleWarp(p)*(1.15+1.25*rough);
+   vec2 pw=p+wOff;
+   float eps=mix(.08,.18,farWater);
+   float h=waveCore(pw,rough,farWater);
+   vec2 fine=vec2(h-waveCore(pw+vec2(eps,0.),rough,farWater),h-waveCore(pw+vec2(0.,eps),rough,farWater))*(.08/eps);
+   float fineAmp=mix(1.58,.22,farWater)*(1.+storm*.34+typhoon*.30);
+   vec2 gradient=fine*fineAmp-slope*(1.-.45*farWater);
+
+   // Subtle close-range raindrop impact ripples during storm & typhoon.
+   float rainSparkle=0.;
+   if(storm>.5&&range<58.){
+     float rainFade=(1.-smoothstep(20.,56.,range))*storm;
+     vec2 rn=rainRipples(p);
+     gradient+=rn*rainFade*(.34+.26*typhoon);
+     rainSparkle=clamp(length(rn)*rainFade,0.,1.);
+   }
+
    vec3 norm=normalize(vec3(gradient.x,1.,gradient.y));
-   float f=pow(clamp(1.-dot(norm,v),0.,1.),3.);
-   float sun=max(dot(reflect(-v,norm),normalize(vec3(.82,.265,-.56))),0.);
+   vec3 sunDir=normalize(vec3(.82,.265,-.56));
+   float f=pow(clamp(1.-dot(norm,v),0.,1.),3.1);
+   float sun=max(dot(reflect(-v,norm),sunDir),0.);
    float depth=depthAt(p);
    float shelf=1.-smoothstep(1.,21.,depth);
-   float shade=clamp(.42*n(p*.039)+.32*mix(h,.5,farWater)+.14+pos.y*.34,0.,1.);
+
+   mat2 rPatch=mat2(.77,-.64,.64,.77);
+   float macroShade=n(rPatch*p*.037+wOff*.12);
+   float shade=clamp(.40*macroShade+.30*mix(h,.5,farWater)+.15+clamp(pos.y*.22,-.25,.35),0.,1.);
    vec3 c=mix(vec3(.007,.163,.263),vec3(.012,.495,.547),shade);
    c=mix(c,vec3(.09,.66,.61)+.09*shade,shelf*.85);
-   vec3 reflectedSky=mix(vec3(.29,.61,.79),vec3(.75,.866,.93),1.-smoothstep(.0,.48,reflect(-v,norm).y));
-   reflectedSky=mix(reflectedSky,vec3(.31,.38,.44),storm*.78);
-   reflectedSky=mix(reflectedSky,vec3(.20,.26,.32),typhoon*.65);
-   c=mix(c,reflectedSky,f*(.75-.19*farWater))+.042*h;
-   c=mix(c,vec3(.105,.4,.49),farWater*.25);
+
+   // Storm & typhoon water body: deep abyssal troughs vs translucent jade-teal backlit crests.
+   float troughMask=smoothstep(.15,-.80,vCrest);
+   float crestMask=smoothstep(.16,.95,vCrest);
+   vec3 abyssal=mix(vec3(.010,.058,.098),vec3(.004,.022,.045),typhoon);
+   c=mix(c,abyssal,troughMask*(storm*.58+typhoon*.30));
+
+   float viewBack=pow(clamp(dot(v,-sunDir),0.,1.),2.2);
+   float sss=crestMask*(.45+.55*(1.-farWater))*(.42+.58*viewBack+.30*max(0.,norm.y));
+   vec3 sssCol=mix(vec3(.03,.46,.44),vec3(.04,.35,.32),typhoon);
+   sssCol=mix(sssCol,vec3(.18,.36,.32),dusk*(1.-storm*.65));
+   c+=sssCol*sss*(.14+storm*.36+typhoon*.34);
+   c+=vec3(.12,.34,.38)*flash*crestMask*.55;
+
+   vec3 reflDir=reflect(-v,norm);
+   vec3 reflectedSky=mix(vec3(.29,.61,.79),vec3(.75,.866,.93),1.-smoothstep(.0,.48,reflDir.y));
+   reflectedSky=mix(reflectedSky,mix(vec3(.24,.30,.36),vec3(.44,.52,.59),1.-smoothstep(.0,.55,reflDir.y)),storm*.82);
+   reflectedSky=mix(reflectedSky,mix(vec3(.14,.19,.25),vec3(.30,.37,.44),1.-smoothstep(.0,.55,reflDir.y)),typhoon*.72);
+   c=mix(c,reflectedSky,f*(.75-.19*farWater+storm*.08))+.038*h;
+   c=mix(c,vec3(.105,.4,.49),farWater*.25*(1.-storm*.75));
    c=mix(c,c*vec3(.64,.53,.76)+vec3(.53,.24,.11)*f,dusk*(1.-storm*.55));
-   c=mix(c,c*vec3(.56,.62,.69),storm*.72);
-   c=mix(c,c*vec3(.58,.68,.69),typhoon*.55);
-   c+=vec3(.35,.46,.62)*flash*(.35+f*.65);
+   c=mix(c,c*vec3(.56,.64,.71),storm*.68);
+   c=mix(c,c*vec3(.56,.68,.70),typhoon*.50);
+   c+=vec3(.36,.48,.66)*flash*(.32+f*.68);
+   c+=vec3(.16,.21,.26)*rainSparkle*(.22+.35*f+.55*flash);
    c+=mix(vec3(1.,.98,.87),vec3(1.,.69,.38),dusk)*(1.-storm*.88-fogAmt*.6)*(.91*pow(sun,260.)+.22*pow(sun,57.))*(1.-.46*farWater);
+
    vec4 proj=mirrorMatrix*vec4(pos.x,0.,pos.z,1.);
    vec2 uv=proj.xy/proj.w*.5+.5;
    vec2 ripple=norm.xz*vec2(.037,.087)+vec2(0.,.037*(h-.5));
    vec4 hull=texture2D(reflection,clamp(uv+ripple,vec2(.001),vec2(.999)));
    float closeUp=1.-smoothstep(50.,140.,range);
-   c=mix(c,vec3(.033,.114,.159)+hull.rgb*.42,hull.a*(.38+f*.35)*closeUp*(.74+.35*h));
+   float reflCalm=1.-storm*.30-typhoon*.22;
+   c=mix(c,vec3(.033,.114,.159)+hull.rgb*.42,hull.a*(.38+f*.35)*closeUp*(.74+.35*h)*reflCalm);
 
    vec2 worldDrift=p*.42+vec2(.18,-.11)*t;
    float bubbles=fbm(worldDrift+h*.95);
@@ -328,19 +836,50 @@ export function sea(
    shipWater(p,ship1,shipBeam.y,h,bubbles,turb,ao,foam,turq);
    c*=1.-ao;
    c=mix(c,vec3(.19,.71,.74),.55*turq);
-   float churn=clamp(.52*bubbles+.30*h+.20*n(p*2.8-vec2(.24,.14)*t)+turb*.25,0.,1.);
+   float churn=clamp(.52*bubbles+.30*h+.20*n(mat2(.73,-.68,.68,.73)*p*2.8-vec2(.24,.14)*t)+turb*.25,0.,1.);
    foam*=.12+1.12*smoothstep(.36,.68,churn);
 
-   // Open-ocean whitecaps rise during storms and wind-driven streaks in typhoons.
-   foam=max(foam,storm*smoothstep(.66,.90,h+.24*n(p*.55+t*.6))*.62*(1.-farWater*.65));
-   if(typhoon>.5){
-     float streak=n(vec2(p.x*.18+t*1.9,p.y*.95-t*.55));
-     float crest=smoothstep(.58,.86,h+.25*n(p*.45+t*.95));
-     foam=max(foam,max(crest*.78,smoothstep(.76,.92,streak)*.62)*(1.-farWater*.45));
+   // Storm & typhoon open-ocean whitecap lace + domain-warped downwind spindrift ribbons.
+   if(storm>.5){
+     vec2 windDir=vec2(-.9167,.3996);
+     vec2 windPerp=vec2(-.3996,-.9167);
+     mat2 rF1=mat2(.84,-.54,.54,.84);
+     mat2 rF2=mat2(-.37,.93,-.93,-.37);
+     mat2 rF3=mat2(.59,.81,-.81,.59);
+     vec2 fWarp=vec2(
+       fbm(rF1*p*.062+windDir*t*.14),
+       fbm(rF2*p*.069-windDir*t*.11)
+     )-.5;
+     float foamLace=fbm(rF2*p*.34+fWarp*2.6-windDir*t*.52);
+     float foamFine=n(rF3*p*1.48+fWarp*3.2-windDir*t*.96);
+     float laceCut=smoothstep(.26,.68,foamLace*.66+foamFine*.44);
+
+     // Breaking crest whitecaps anchored to actual 3D Gerstner peaks & wave-group surges.
+     float breakSig=vCrest*(.76+.26*typhoon)+(foamLace-.48)*.76+(foamFine-.5)*.34+(vGroup-1.)*.26;
+     float capThresh=mix(.56,.36,typhoon);
+     float capFoam=smoothstep(capThresh,capThresh+.34,breakSig)*(.32+.68*laceCut);
+     float slopeSpill=smoothstep(.12,.68,vCrest+(foamLace-.5)*.58)*smoothstep(.46,.80,foamLace)*(.20+.26*typhoon);
+     float stormFoam=max(capFoam*(.72+.24*typhoon),slopeSpill);
+
+     // Irregular, curved downwind foam ribbons in typhoon (heavily domain-warped & gust-masked).
+     if(typhoon>.5){
+       vec2 wp=vec2(dot(p,windDir),dot(p,windPerp));
+       vec2 rWarp=vec2(
+         fbm(rF1*p*.046+vec2(.11,-.07)*t),
+         fbm(rF3*p*.053+vec2(-.08,.13)*t)
+       )-.5;
+       vec2 sp=wp*vec2(.072,.31)+rWarp*vec2(1.45,2.85)-vec2(t*.52,0.);
+       float ribTex=fbm(sp)*.68+n(sp*2.35+rWarp*1.9)*.32;
+       float gustPatch=smoothstep(.35,.74,fbm(rF2*p*.031-windDir*t*.26));
+       float ribMask=.28+.72*smoothstep(-.22,.62,vCrest);
+       float ribbon=smoothstep(.61,.84,ribTex)*gustPatch*ribMask*smoothstep(.55,1.25,vGroup);
+       stormFoam=max(stormFoam,ribbon*.68*laceCut);
+     }
+     foam=max(foam,stormFoam*(1.-farWater*.48));
    }
 
    if(depth<7.){
-     float surf=depth+.53*sin(t*1.4+p.y*.16)+h;
+     float surf=depth+(.53+.32*storm)*sin(t*1.4+p.y*.16)+h;
      float white=1.-smoothstep(.15,1.75,abs(surf-1.1));
      float breaker=pow(.5+.5*cos(4.25*surf+t*2.1),5.)*(1.-smoothstep(1.,6.,depth));
      foam=max(foam,(white+breaker)*(.4+h));
@@ -348,7 +887,8 @@ export function sea(
    float ring=length(p-impact.xz)-impact.y*14.;
    foam+=impact.w*(1.-smoothstep(.45,1.2,impact.y))*(1.-smoothstep(.1,1.9,abs(ring+h-.5)));
    vec3 whitecap=mix(vec3(.88,.97,.995),vec3(.97,.76,.62),dusk);
-   whitecap=mix(whitecap,vec3(.78,.84,.88),storm*.55);
+   whitecap=mix(whitecap,mix(vec3(.68,.75,.80),vec3(.86,.91,.95),smoothstep(-.15,.75,vCrest)),storm*.62);
+   whitecap+=vec3(.24,.30,.38)*flash;
    c=mix(c,whitecap,clamp(foam,0.,.98));
    vec3 ignition=glare.xyz-pos;
    c+=vec3(1.,.45,.095)*glare.w*min(1.1,13./(dot(ignition,ignition)+2.))*(.55+h);
@@ -365,6 +905,7 @@ export function sea(
     }),
   )
   scene.add(water)
+
   const light = new T.DirectionalLight(0xfff0d4, 2.3)
   light.castShadow = true
   const shadowSize =
@@ -394,6 +935,7 @@ export function sea(
   scene.fog = fog
   const beamOf = (b: Boat | null) =>
     !b || b.hp <= 0 ? 0 : b.ship === 'bismarck' ? 2.12 : 1.83
+
   return (
     t: number,
     b: Boat,
@@ -413,12 +955,15 @@ export function sea(
       const trig = 1.5 + (Math.sin(cyc * 91.7) * 0.5 + 0.5) * 4.5
       const d = phase - trig
       if (d >= 0 && d < 0.28) {
-        flashVal = d < 0.08 ? 1.0 : d < 0.14 ? 0.18 : 0.72 * (1 - (d - 0.14) / 0.14)
+        flashVal =
+          d < 0.08 ? 1.0 : d < 0.14 ? 0.18 : 0.72 * (1 - (d - 0.14) / 0.14)
       }
     }
     terrain.setMode(mode)
     uniforms.shore.value =
       mode === 'duel' ? terrain.shoreDuel : terrain.shoreTraining
+
+    const prof = WAVE_PROFILES[weather]
     uniforms.waveScale.value = isTyphoon
       ? 2.75
       : isStorm
@@ -426,6 +971,9 @@ export function sea(
         : isFog
           ? 0.78
           : 1.0
+    uniforms.waveBands.value.set(prof.long, prof.med, prof.short, prof.steep)
+    uniforms.waveMeta.value.set(prof.mod, prof.normH, mode === 'duel' ? 1 : 0)
+
     uniforms.cloudCover.value = isStorm ? 1.0 : isFog ? 0.65 : 0.0
     uniforms.storm.value = terrain.weatherStorm.value = isStorm
     uniforms.typhoon.value = terrain.weatherTyphoon.value = isTyphoon
@@ -440,7 +988,8 @@ export function sea(
       (dusk ? 3.3 : 3.02) *
         (isTyphoon ? 0.28 : isStorm ? 0.42 : isFog ? 0.66 : 1) +
       flashVal * 3.6
-    rim.intensity = (dusk ? 0.25 : 0.54) * (isStorm ? 0.55 : 1) + flashVal * 1.4
+    rim.intensity =
+      (dusk ? 0.25 : 0.54) * (isStorm ? 0.55 : 1) + flashVal * 1.4
     uniforms.t.value = t
     trail0.update(t, b)
     trail1.update(t, other)
