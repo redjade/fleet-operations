@@ -449,6 +449,23 @@
   color: #744e0b;
 }
 
+.navchart-badge--smoke {
+  background: rgba(63, 100, 117, 0.18);
+  color: #264757;
+}
+
+.navchart-val--cyan {
+  color: #0b6f86;
+}
+
+.navchart-val--ok {
+  color: #146a4d;
+}
+
+.navchart-val--warn {
+  color: var(--nc-enemy);
+}
+
 /* Weather instrument inside left card */
 .navchart-weather-top {
   display: flex;
@@ -623,8 +640,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 8px;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  overflow-x: hidden;
   padding: 8px max(14px, env(safe-area-inset-right))
     max(8px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
   background: rgba(244, 236, 217, 0.96);
@@ -632,10 +651,28 @@
   box-shadow: 0 -2px 10px rgba(17, 42, 58, 0.08);
 }
 
+.navchart-dock-aux {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .navchart-group {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+
+.navchart-group--combat {
+  flex: 0 0 auto;
+}
+
+.navchart-group--zoom {
+  margin-left: auto;
 }
 
 .navchart .navchart-btn--active {
@@ -663,6 +700,40 @@
   border-color: #7c540e;
 }
 
+.navchart .navchart-btn--torp {
+  background: linear-gradient(180deg, #d7f1f6 0%, #a5dce7 100%);
+  border-color: #12748a;
+  color: #0b3946;
+  font-weight: 800;
+  padding: 7px 12px;
+  white-space: nowrap;
+}
+
+.navchart .navchart-btn--torp:hover:enabled {
+  background: linear-gradient(180deg, #e5f7fa 0%, #b8e6ef 100%);
+  border-color: #0b586b;
+}
+
+.navchart .navchart-btn--torp-oor {
+  border-color: rgba(184, 50, 39, 0.65);
+  color: #7d1f18;
+  background: linear-gradient(180deg, #f5e5e2 0%, #ebd2cd 100%);
+}
+
+.navchart .navchart-btn--smoke {
+  background: linear-gradient(180deg, #edf3f5 0%, #cedbe1 100%);
+  border-color: #466575;
+  color: #163044;
+  font-weight: 800;
+  padding: 7px 12px;
+  white-space: nowrap;
+}
+
+.navchart .navchart-btn--smoke:hover:enabled {
+  background: linear-gradient(180deg, #f6fafb 0%, #dce6eb 100%);
+  border-color: #274759;
+}
+
 .navchart .navchart-btn--icon {
   min-width: 38px;
   padding: 6px 8px;
@@ -678,6 +749,7 @@
 }
 
 .navchart-cursor-readout {
+  margin: 0 auto;
   background: rgba(255, 252, 245, 0.78);
   border: 1px solid var(--nc-border);
   border-radius: 99px;
@@ -696,6 +768,8 @@
   transform: translateX(-50%);
   z-index: 6;
   pointer-events: none;
+  max-width: calc(100% - 24px);
+  text-align: center;
   background: rgba(22, 48, 68, 0.92);
   color: #f9f3e4;
   border: 1px solid rgba(243, 213, 141, 0.65);
@@ -705,6 +779,14 @@
   font-weight: 700;
   box-shadow: 0 6px 18px rgba(10, 26, 38, 0.28);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 1320px) {
+  .navchart-cursor-readout {
+    display: none;
+  }
 }
 
 /* Tight desktop (1040-1200px): slightly slimmer side panels for ample chart margin */
@@ -839,7 +921,13 @@
   }
 }
 
-@media (max-height: 679px) and (min-width: 720px) {
+@media (max-width: 900px) {
+  .navchart .navchart-btn-txt {
+    display: none;
+  }
+}
+
+@media (max-height: 679px) and (min-width: 600px) {
   .navchart-topbar {
     flex-wrap: nowrap;
   }
@@ -847,17 +935,71 @@
   .navchart-telemetry {
     order: 0;
     width: auto;
-    gap: 10px;
-    padding: 3px 9px;
+    gap: 8px;
+    padding: 3px 8px;
     flex-shrink: 0;
   }
 
   .navchart-hpbar {
-    width: 40px;
+    width: 36px;
+  }
+
+  .navchart .navchart-btn-txt {
+    display: none;
+  }
+
+  .navchart-dock {
+    gap: 5px;
+  }
+
+  .navchart-dock-aux {
+    gap: 5px;
+  }
+
+  .navchart-group {
+    gap: 4px;
+  }
+
+  .navchart button {
+    padding: 4px 7px;
+    font-size: 11.5px;
+    min-height: 32px;
+    gap: 4px;
+  }
+
+  .navchart button svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .navchart .navchart-btn--fire,
+  .navchart .navchart-btn--torp,
+  .navchart .navchart-btn--smoke {
+    padding: 4px 8px;
+  }
+
+  .navchart .navchart-btn--icon {
+    min-width: 32px;
+    padding: 4px 5px;
+  }
+
+  .navchart-zoom-val {
+    min-width: 34px;
+    font-size: 11px;
   }
 }
 
-@media (max-width: 640px) {
+@media (max-height: 679px) and (max-width: 719px) and (min-width: 600px) {
+  .navchart-hpbar {
+    display: none;
+  }
+
+  .navchart-seal {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) and (min-height: 480px), (max-width: 599px) {
   .navchart-topbar {
     gap: 5px;
     padding: max(6px, env(safe-area-inset-top))
@@ -935,29 +1077,61 @@
   }
 
   .navchart-dock {
-    justify-content: space-between;
-    gap: 4px;
-    padding: 6px max(8px, env(safe-area-inset-right))
-      max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    padding: 5px max(8px, env(safe-area-inset-right))
+      max(5px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
   }
 
   .navchart-group {
     gap: 4px;
   }
 
-  .navchart button {
-    font-size: 12px;
-    padding: 5px 8px;
-    min-height: 36px;
+  .navchart-group--combat {
+    width: 100%;
+    justify-content: flex-start;
   }
 
-  .navchart .navchart-btn--fire {
-    padding: 5px 10px;
+  .navchart-group--combat button {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .navchart-group--combat .navchart-btn--stop {
+    flex: 0 0 auto;
+  }
+
+  .navchart-dock-aux {
+    width: 100%;
+    justify-content: space-between;
+    gap: 4px;
+  }
+
+  .navchart button {
+    font-size: 11.5px;
+    padding: 5px 7px;
+    min-height: 34px;
+    gap: 4px;
+  }
+
+  .navchart button svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .navchart .navchart-btn--fire,
+  .navchart .navchart-btn--torp,
+  .navchart .navchart-btn--smoke {
+    padding: 5px 7px;
   }
 
   .navchart .navchart-btn--icon {
-    min-width: 34px;
-    padding: 5px 6px;
+    min-width: 32px;
+    padding: 5px 5px;
   }
 
   .navchart-zoom-val {
@@ -970,7 +1144,7 @@
   }
 }
 
-@media (max-width: 380px) {
+@media (max-width: 395px) {
   .navchart-seal {
     display: none;
   }
@@ -982,5 +1156,16 @@
 
   .navchart-hpbar {
     display: none;
+  }
+
+  .navchart-group--combat button {
+    font-size: 11px;
+    padding: 4px 5px;
+    gap: 3px;
+  }
+
+  .navchart-group--combat button svg {
+    width: 13px;
+    height: 13px;
   }
 }

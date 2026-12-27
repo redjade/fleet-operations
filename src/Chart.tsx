@@ -18,6 +18,8 @@ import {
   FULL_SPEED,
   HARBOR_ANCHOR,
   HARBOR_ZONE,
+  SMOKE_DURATION,
+  TORP_RANGE,
   arenaLimit,
   clamp,
   firingArc,
@@ -28,10 +30,14 @@ import {
   minMainRange,
   secondaryRange,
   shellDuration,
+  smokeBetween,
+  torpedoFan,
   weatherParams,
   type Boat,
   type IslandDef,
   type ShipClass,
+  type Smoke,
+  type Torpedo,
   type Weather,
   type World,
 } from './sim'
@@ -480,8 +486,18 @@ function ShipSilhouette({
         fill={stroke}
         opacity={0.85}
       />
-      <circle cx={6.2 * lenSc} cy={0} r={Math.max(0.9, 1.25 * lenSc)} fill={stroke} />
-      <circle cx={-7.2 * lenSc} cy={0} r={Math.max(0.85, 1.15 * lenSc)} fill={stroke} />
+      <circle
+        cx={6.2 * lenSc}
+        cy={0}
+        r={Math.max(0.9, 1.25 * lenSc)}
+        fill={stroke}
+      />
+      <circle
+        cx={-7.2 * lenSc}
+        cy={0}
+        r={Math.max(0.85, 1.15 * lenSc)}
+        fill={stroke}
+      />
     </g>
   )
 }
@@ -908,6 +924,12 @@ export default function Chart({
   const shots = w.shots ?? []
   const targets = w.targets ?? []
   const crashes = w.crashes ?? []
+  const torpedoes: Torpedo[] = w.torpedoes ?? []
+  const smokes: Smoke[] = w.smokes ?? []
+
+  const isAsashio = b.ship === 'asashio'
+  const torpReload = b.torpReload ?? 0
+  const smokeReload = b.smokeReload ?? 0
 
   const lockedEnemy = isDuel
     ? (boats.find((o) => o.slot === target && o.team !== b.team && o.hp > 0) ??
@@ -943,6 +965,11 @@ export default function Chart({
       'main',
       shellDuration(w, b, aimDist),
     )
+  const smokeInLine =
+    !!activeAimPos &&
+    b.hp > 0 &&
+    smokeBetween(w, b.x, b.z, activeAimPos[0], activeAimPos[1])
+
   const arc = lockedEnemy ? firingArc(b, lockedEnemy.x, lockedEnemy.z) : null
   const arcLabel =
     arc === 'broadside'
@@ -953,11 +980,71 @@ export default function Chart({
           ? '함미 포탑'
           : ''
 
+  const playableNow =
+    w.outcome === 'playing' && !w.waiting && !w.win && b.hp > 0
+
+  const rawTorpFan = isAsashio && playableNow ? torpedoFan(w, b, target) : []
+  const sortedTorpFan: Pt[] = (() => {
+    if (rawTorpFan.length <= 2) return rawTorpFan
+    let sx = 0
+    let sz = 0
+    for (const [ex, ez] of rawTorpFan) {
+      const dx = ex - b.x
+      const dz = ez - b.z
+      const len = Math.hypot(dx, dz) || 1
+      sx += dx / len
+      sz += dz / len
+    }
+    const mid = Math.atan2(sz, sx)
+    return [...rawTorpFan].sort((p1, p2) => {
+      const a1 = Math.atan2(p1[1] - b.z, p1[0] - b.x) - mid
+      const a2 = Math.atan2(p2[1] - b.z, p2[0] - b.x) - mid
+      return (
+        Math.atan2(Math.sin(a1), Math.cos(a1)) -
+        Math.atan2(Math.sin(a2), Math.cos(a2))
+      )
+    })
+  })()
+
+  const torpHasTarget = !!activeAimPos
+  const torpOutOfRange =
+    isAsashio &&
+    torpHasTarget &&
+    (aimDist > TORP_RANGE || rawTorpFan.length === 0)
+
+  const canTorp =
+    isAsashio &&
+    playableNow &&
+    torpReload <= 0 &&
+    torpHasTarget &&
+    !torpOutOfRange
+
+  const torpBtnLabel =
+    torpReload > 0
+      ? `어뢰 ${Math.ceil(torpReload)}초`
+      : torpOutOfRange
+        ? '어뢰 사거리밖'
+        : '어뢰'
+
+  const torpBtnTitle =
+    torpReload > 0
+      ? `어뢰 재장전 중 (${Math.ceil(torpReload)}초)`
+      : !torpHasTarget
+        ? '조준할 표적을 먼저 선택하세요'
+        : torpOutOfRange
+          ? `어뢰 사거리 밖 (최대 ${(TORP_RANGE * 0.1).toFixed(1)}km · 현재 ${(aimDist * 0.1).toFixed(1)}km)`
+          : `선택 표적 방향으로 어뢰 3발 발사 (${(TORP_RANGE * 0.1).toFixed(1)}km)`
+
+  const canSmoke = isAsashio && playableNow && smokeReload <= 0
+  const smokeBtnLabel =
+    smokeReload > 0 ? `연막 ${Math.ceil(smokeReload)}초` : '연막'
+  const smokeBtnTitle =
+    smokeReload > 0
+      ? `연막 재장전 중 (${Math.ceil(smokeReload)}초)`
+      : '연막 전개 · 아군·적군 양측 포격 명중률 저하 (은신 없음 · 어뢰 무관)'
+
   const canFire =
-    w.outcome === 'playing' &&
-    !w.waiting &&
-    !w.win &&
-    b.hp > 0 &&
+    playableNow &&
     b.reload <= 0 &&
     (isDuel ? !!lockedEnemy && !outOfRange && !tooClose : !!lockedBuoy)
 
@@ -971,6 +1058,15 @@ export default function Chart({
           : !activeAimPos
             ? '표적 없음'
             : '주포 발사'
+
+  // Pick newest smoke puff per ship so only one clean label appears per smoke screen
+  const newestSmokeIdxByFrom = new Map<number, number>()
+  smokes.forEach((s, idx) => {
+    const prevIdx = newestSmokeIdxByFrom.get(s.from)
+    if (prevIdx === undefined || s.age < smokes[prevIdx].age) {
+      newestSmokeIdxByFrom.set(s.from, idx)
+    }
+  })
 
   const goalDist = b.goal ? Math.hypot(b.goal[0] - b.x, b.goal[1] - b.z) : 0
   const goalBearingDeg = b.goal
@@ -1331,6 +1427,11 @@ export default function Chart({
                           섬에 가림
                         </span>
                       )}
+                      {smokeInLine && (
+                        <span className="navchart-badge navchart-badge--smoke">
+                          연막 차폐 · 양측 명중↓
+                        </span>
+                      )}
                     </div>
                   </>
                 ) : !isDuel && lockedBuoy ? (
@@ -1348,12 +1449,52 @@ export default function Chart({
                         {(aimDist * 0.1).toFixed(1)} km
                       </b>
                     </div>
+                    {smokeInLine && (
+                      <div className="navchart-tactical-tags">
+                        <span className="navchart-badge navchart-badge--smoke">
+                          연막 차폐 · 양측 명중↓
+                        </span>
+                      </div>
+                    )}
                   </>
                 ) : (
                   <div className="navchart-tactical-row">
                     <span>조준 대상</span>
                     <b>없음</b>
                   </div>
+                )}
+
+                {isAsashio && (
+                  <>
+                    <div className="navchart-tactical-row">
+                      <span>어뢰 ({(TORP_RANGE * 0.1).toFixed(1)}km)</span>
+                      <b
+                        className={
+                          torpOutOfRange
+                            ? 'navchart-val--warn'
+                            : canTorp
+                              ? 'navchart-val--cyan'
+                              : ''
+                        }
+                      >
+                        {torpReload > 0
+                          ? `재장전 ${Math.ceil(torpReload)}초`
+                          : !torpHasTarget
+                            ? '표적 없음'
+                            : torpOutOfRange
+                              ? `사거리 밖 (${(aimDist * 0.1).toFixed(1)}km)`
+                              : '발사 가능'}
+                      </b>
+                    </div>
+                    <div className="navchart-tactical-row">
+                      <span>연막</span>
+                      <b className={canSmoke ? 'navchart-val--ok' : ''}>
+                        {smokeReload > 0
+                          ? `재장전 ${Math.ceil(smokeReload)}초`
+                          : '사용 가능'}
+                      </b>
+                    </div>
+                  </>
                 )}
 
                 <div className="navchart-tactical-row">
@@ -1365,6 +1506,13 @@ export default function Chart({
                   </b>
                 </div>
               </div>
+
+              {(smokeInLine || smokes.length > 0 || isAsashio) && (
+                <div className="navchart-tactical-note">
+                  연막은 시야를 가리지 않으며 통과 사격 시 아군·적군 양측 포격
+                  명중률을 낮춥니다 (어뢰 무관).
+                </div>
+              )}
 
               {harborInfo && (
                 <div className="navchart-tactical-note">{harborInfo.label}</div>
@@ -1415,6 +1563,23 @@ export default function Chart({
                 <stop offset="0%" stopColor="#f4f2ea" stopOpacity="0.06" />
                 <stop offset="75%" stopColor="#ebe8df" stopOpacity="0.22" />
                 <stop offset="100%" stopColor="#e4e0d5" stopOpacity="0.38" />
+              </radialGradient>
+
+              {/* Drifting smoke gradients (translucent, never hides ships) */}
+              <radialGradient
+                id="navchart-smoke-ally"
+                cx="46%"
+                cy="44%"
+                r="58%"
+              >
+                <stop offset="0%" stopColor="#f8fbfc" stopOpacity="0.68" />
+                <stop offset="62%" stopColor="#c9d9e0" stopOpacity="0.46" />
+                <stop offset="100%" stopColor="#86a2b0" stopOpacity="0.16" />
+              </radialGradient>
+              <radialGradient id="navchart-smoke-foe" cx="46%" cy="44%" r="58%">
+                <stop offset="0%" stopColor="#f8f4f2" stopOpacity="0.64" />
+                <stop offset="62%" stopColor="#d5c6c3" stopOpacity="0.44" />
+                <stop offset="100%" stopColor="#9c7e7b" stopOpacity="0.16" />
               </radialGradient>
 
               {/* Ivory land stippling pattern */}
@@ -2378,6 +2543,92 @@ export default function Chart({
                       />
                     </>
                   )}
+                  {isAsashio && (
+                    <g>
+                      <circle
+                        cx={b.x}
+                        cy={b.z}
+                        r={TORP_RANGE}
+                        fill="none"
+                        stroke="#0d8aa6"
+                        strokeWidth="1.2"
+                        strokeDasharray="7 5"
+                        opacity={torpOutOfRange ? 0.82 : 0.56}
+                      />
+                      <text
+                        x={b.x - TORP_RANGE * 0.68}
+                        y={b.z - TORP_RANGE * 0.72}
+                        textAnchor="end"
+                        fontSize="6.7"
+                        fontWeight="800"
+                        fill="#0a6b82"
+                        opacity="0.88"
+                      >
+                        어뢰 {(TORP_RANGE * 0.1).toFixed(1)}km
+                      </text>
+                    </g>
+                  )}
+                </g>
+              )}
+
+              {/* Asashio-only Subtle Cyan Three-Lane Torpedo Fan Overlay */}
+              {isAsashio && sortedTorpFan.length > 0 && (
+                <g pointerEvents="none" opacity={torpReload > 0 ? 0.48 : 0.92}>
+                  {sortedTorpFan.length === 3 && (
+                    <>
+                      <polygon
+                        points={`${b.x.toFixed(1)},${b.z.toFixed(1)} ${ptsAttr(sortedTorpFan)}`}
+                        fill="#14a3bf"
+                        fillOpacity={torpReload > 0 ? 0.045 : 0.095}
+                      />
+                      <polyline
+                        points={ptsAttr(sortedTorpFan)}
+                        fill="none"
+                        stroke="#0d8aa6"
+                        strokeWidth="0.9"
+                        strokeDasharray="3 3"
+                        opacity="0.65"
+                      />
+                    </>
+                  )}
+                  {sortedTorpFan.map(([ex, ez], idx) => {
+                    const isCenter =
+                      sortedTorpFan.length === 3 ? idx === 1 : idx === 0
+                    const angDeg =
+                      (Math.atan2(ez - b.z, ex - b.x) * 180) / Math.PI
+                    return (
+                      <g key={idx}>
+                        <line
+                          x1={b.x}
+                          y1={b.z}
+                          x2={ex}
+                          y2={ez}
+                          stroke={isCenter ? '#097c96' : '#1298b3'}
+                          strokeWidth={isCenter ? 1.35 : 1.0}
+                          strokeDasharray={isCenter ? '9 4' : '6 4'}
+                          opacity={isCenter ? 0.8 : 0.62}
+                        />
+                        <g
+                          transform={`translate(${ex.toFixed(1)}, ${ez.toFixed(1)}) rotate(${angDeg.toFixed(1)})`}
+                        >
+                          <line
+                            x1="0"
+                            y1="-3.2"
+                            x2="0"
+                            y2="3.2"
+                            stroke="#097c96"
+                            strokeWidth="1.2"
+                            opacity="0.85"
+                          />
+                          <polygon
+                            points="2.8,0 -2.4,-2.2 -2.4,2.2"
+                            fill="#0e8fa8"
+                            opacity="0.82"
+                          />
+                        </g>
+                      </g>
+                    )
+                  })}
                 </g>
               )}
 
@@ -2389,11 +2640,39 @@ export default function Chart({
                     y1={b.z}
                     x2={activeAimPos[0]}
                     y2={activeAimPos[1]}
-                    stroke={terrainBlocked ? '#b83227' : '#8d3b5c'}
+                    stroke={
+                      terrainBlocked
+                        ? '#b83227'
+                        : smokeInLine
+                          ? '#466575'
+                          : '#8d3b5c'
+                    }
                     strokeWidth="1.25"
                     strokeDasharray={terrainBlocked ? '3 3' : '8 5'}
                     opacity="0.82"
                   />
+                  {torpOutOfRange && aimDist > TORP_RANGE && (
+                    <g
+                      transform={`translate(${(b.x + ((activeAimPos[0] - b.x) / aimDist) * TORP_RANGE).toFixed(1)}, ${(b.z + ((activeAimPos[1] - b.z) / aimDist) * TORP_RANGE).toFixed(1)}) rotate(${((Math.atan2(activeAimPos[1] - b.z, activeAimPos[0] - b.x) * 180) / Math.PI).toFixed(1)})`}
+                    >
+                      <line
+                        x1="0"
+                        y1="-6.5"
+                        x2="0"
+                        y2="6.5"
+                        stroke="#0d8aa6"
+                        strokeWidth="1.6"
+                      />
+                      <circle
+                        cx="0"
+                        cy="0"
+                        r="2.4"
+                        fill="#f8f2e4"
+                        stroke="#0d8aa6"
+                        strokeWidth="1.2"
+                      />
+                    </g>
+                  )}
                   {aimDist > 26 && (
                     <g
                       transform={`translate(${((b.x + activeAimPos[0]) * 0.5).toFixed(1)}, ${((b.z + activeAimPos[1]) * 0.5).toFixed(1)})`}
@@ -2421,6 +2700,33 @@ export default function Chart({
                         {(aimDist * 0.1).toFixed(1)}
                         km
                       </text>
+                      {(torpOutOfRange || smokeInLine) && (
+                        <g transform="translate(0, 14)">
+                          <rect
+                            x="-37"
+                            y="-6.2"
+                            width="74"
+                            height="12.4"
+                            rx="6"
+                            fill="#f8f2e4"
+                            fillOpacity="0.94"
+                            stroke={torpOutOfRange ? '#b83227' : '#466575'}
+                            strokeWidth="0.85"
+                          />
+                          <text
+                            x="0"
+                            y="2.2"
+                            textAnchor="middle"
+                            fontSize="6.1"
+                            fontWeight="800"
+                            fill={torpOutOfRange ? '#9e231a' : '#2d4d5e'}
+                          >
+                            {torpOutOfRange
+                              ? '어뢰 사거리 밖'
+                              : '연막 차폐 · 명중↓'}
+                          </text>
+                        </g>
+                      )}
                     </g>
                   )}
                 </g>
@@ -2477,6 +2783,81 @@ export default function Chart({
                     stroke="#12508a"
                     className="navchart-anim-ripple"
                   />
+                </g>
+              )}
+
+              {/* Translucent Drifting Smoke Circles at Exact Sim Coords (rendered under ships so ships stay visible) */}
+              {smokes.length > 0 && (
+                <g pointerEvents="none">
+                  {smokes.map((s, idx) => {
+                    const fadeIn = Math.min(1, s.age / 0.35)
+                    const fadeOut = Math.min(
+                      1,
+                      Math.max(0, (SMOKE_DURATION - s.age) / 2.2),
+                    )
+                    const op = Math.max(0.08, Math.min(1, fadeIn * fadeOut))
+                    const isFoeSmoke = isDuel && s.team !== b.team
+                    const showTag = newestSmokeIdxByFrom.get(s.from) === idx
+                    const remSec = Math.max(
+                      1,
+                      Math.ceil(SMOKE_DURATION - s.age),
+                    )
+                    const r = Math.max(4, s.radius)
+                    return (
+                      <g
+                        key={idx}
+                        transform={`translate(${s.x.toFixed(1)}, ${s.z.toFixed(1)})`}
+                        opacity={op.toFixed(2)}
+                      >
+                        <circle
+                          cx="0"
+                          cy="0"
+                          r={r}
+                          fill={
+                            isFoeSmoke
+                              ? 'url(#navchart-smoke-foe)'
+                              : 'url(#navchart-smoke-ally)'
+                          }
+                        />
+                        <circle
+                          cx={(-r * 0.24).toFixed(1)}
+                          cy={(-r * 0.16).toFixed(1)}
+                          r={(r * 0.44).toFixed(1)}
+                          fill="#f7fafb"
+                          fillOpacity="0.22"
+                        />
+                        <circle
+                          cx={(r * 0.22).toFixed(1)}
+                          cy={(r * 0.18).toFixed(1)}
+                          r={(r * 0.38).toFixed(1)}
+                          fill="#f7fafb"
+                          fillOpacity="0.18"
+                        />
+                        <circle
+                          cx="0"
+                          cy="0"
+                          r={r}
+                          fill="none"
+                          stroke={isFoeSmoke ? '#825753' : '#3f6475'}
+                          strokeWidth="1.25"
+                          strokeDasharray="5 3.5"
+                          opacity="0.82"
+                        />
+                        {showTag && (
+                          <text
+                            x="0"
+                            y={(-r - 4.2).toFixed(1)}
+                            textAnchor="middle"
+                            fontSize="6.4"
+                            fontWeight="800"
+                            fill={isFoeSmoke ? '#6e3d39' : '#2c4f61'}
+                          >
+                            연막 {remSec}초 (명중↓)
+                          </text>
+                        )}
+                      </g>
+                    )
+                  })}
                 </g>
               )}
 
@@ -2950,6 +3331,146 @@ export default function Chart({
                   </g>
                 )
               })}
+
+              {/* Active Torpedo Wakes, Contrasting Danger Vectors & Resolved Impacts */}
+              {torpedoes.length > 0 && (
+                <g pointerEvents="none">
+                  {torpedoes.map((t, idx) => {
+                    const isHostile = isDuel && t.team !== b.team
+                    if (t.resolved) {
+                      const prog = Math.min(1, Math.max(0, t.age / 0.65))
+                      const alpha = Math.max(0, 1 - prog)
+                      return (
+                        <g
+                          key={idx}
+                          transform={`translate(${t.x.toFixed(1)}, ${t.z.toFixed(1)})`}
+                          opacity={alpha.toFixed(2)}
+                        >
+                          {t.hit ? (
+                            <>
+                              <circle
+                                cx="0"
+                                cy="0"
+                                r={(4 + prog * 14).toFixed(1)}
+                                fill="#e86a2c"
+                                fillOpacity="0.24"
+                                stroke="#c62828"
+                                strokeWidth="1.7"
+                              />
+                              <circle
+                                cx="0"
+                                cy="0"
+                                r={(2.5 + prog * 6).toFixed(1)}
+                                fill="#f6c144"
+                                fillOpacity="0.72"
+                              />
+                            </>
+                          ) : (
+                            <circle
+                              cx="0"
+                              cy="0"
+                              r={(3 + prog * 8).toFixed(1)}
+                              fill="none"
+                              stroke="#3b7487"
+                              strokeWidth="1.1"
+                              strokeDasharray="2.5 2.5"
+                            />
+                          )}
+                        </g>
+                      )
+                    }
+
+                    const spd = Math.hypot(t.vx, t.vz)
+                    const deg =
+                      spd > 0.001 ? (Math.atan2(t.vz, t.vx) * 180) / Math.PI : 0
+                    const wakeLen = Math.min(
+                      36,
+                      Math.max(8, Math.min(t.age * spd, 8 + t.age * 11)),
+                    )
+                    const bodyFill = isHostile ? '#e02424' : '#088ca8'
+                    const bodyStroke = isHostile ? '#5e0b0b' : '#053b4a'
+                    const dangerStroke = isHostile ? '#d11f26' : '#0a7a94'
+
+                    return (
+                      <g
+                        key={idx}
+                        transform={`translate(${t.x.toFixed(1)}, ${t.z.toFixed(1)})`}
+                      >
+                        {isHostile && (
+                          <circle
+                            cx="0"
+                            cy="0"
+                            r="9.5"
+                            fill="#e02424"
+                            fillOpacity="0.14"
+                            stroke="#d11f26"
+                            strokeWidth="1.35"
+                            strokeDasharray="3.5 2.5"
+                            className="navchart-anim-pulse"
+                          />
+                        )}
+                        <g transform={`rotate(${deg.toFixed(1)})`}>
+                          {/* Frothy moving torpedo wake */}
+                          <line
+                            x1="-4"
+                            y1="0"
+                            x2={(-4 - wakeLen).toFixed(1)}
+                            y2="0"
+                            stroke="#ffffff"
+                            strokeWidth={isHostile ? 2.8 : 2.3}
+                            strokeLinecap="round"
+                            opacity="0.82"
+                          />
+                          <line
+                            x1="-4"
+                            y1="0"
+                            x2={(-4 - wakeLen).toFixed(1)}
+                            y2="0"
+                            stroke={dangerStroke}
+                            strokeWidth="1.15"
+                            strokeDasharray="4 3"
+                            opacity="0.88"
+                            className="navchart-anim-wake"
+                          />
+                          {/* Contrasting forward moving-heading vector */}
+                          <line
+                            x1="5.5"
+                            y1="0"
+                            x2={isHostile ? 26 : 16}
+                            y2="0"
+                            stroke={dangerStroke}
+                            strokeWidth={isHostile ? 1.55 : 1.15}
+                            strokeDasharray={isHostile ? '4 2.5' : '3 2.5'}
+                            opacity={isHostile ? 0.95 : 0.85}
+                          />
+                          <polygon
+                            points={
+                              isHostile
+                                ? '29.5,0 23.5,-3 23.5,3'
+                                : '19,0 14.5,-2.3 14.5,2.3'
+                            }
+                            fill={dangerStroke}
+                          />
+                          {/* Slender torpedo silhouette */}
+                          <path
+                            d="M 5.4 0 L 1.6 -1.8 L -4.8 -1.3 L -5.6 0 L -4.8 1.3 L 1.6 1.8 Z"
+                            fill={bodyFill}
+                            stroke={bodyStroke}
+                            strokeWidth="0.9"
+                            strokeLinejoin="round"
+                          />
+                          <circle
+                            cx="3.4"
+                            cy="0"
+                            r="0.9"
+                            fill={isHostile ? '#ffe169' : '#d6fbff'}
+                          />
+                        </g>
+                      </g>
+                    )
+                  })}
+                </g>
+              )}
             </g>
 
             {/* ==================== GRADUATED NAUTICAL NEATLINE MARGINS ==================== */}
@@ -3309,6 +3830,95 @@ export default function Chart({
                 <span className="navchart-legend-swatch" aria-hidden="true">
                   <svg width="24" height="12" viewBox="0 0 24 12">
                     <line
+                      x1="1"
+                      y1="6"
+                      x2="13"
+                      y2="6"
+                      stroke="#ffffff"
+                      strokeWidth="2.8"
+                    />
+                    <line
+                      x1="1"
+                      y1="6"
+                      x2="13"
+                      y2="6"
+                      stroke="#0a7a94"
+                      strokeWidth="1.2"
+                      strokeDasharray="3 2"
+                    />
+                    <polygon points="22,6 15,3.2 15,8.8" fill="#d11f26" />
+                    <path
+                      d="M 16 6 L 13 4.4 L 8.5 4.8 L 8.5 7.2 L 13 7.6 Z"
+                      fill="#088ca8"
+                      stroke="#053b4a"
+                      strokeWidth="0.7"
+                    />
+                  </svg>
+                </span>
+                <span>어뢰 항적 · 진행 방향 (적 붉은 경고)</span>
+              </div>
+              {isAsashio && (
+                <div className="navchart-legend-item">
+                  <span className="navchart-legend-swatch" aria-hidden="true">
+                    <svg width="24" height="14" viewBox="0 0 24 14">
+                      <polygon
+                        points="2,7 22,2 22,12"
+                        fill="#14a3bf"
+                        fillOpacity="0.16"
+                      />
+                      <line
+                        x1="2"
+                        y1="7"
+                        x2="22"
+                        y2="2.5"
+                        stroke="#1298b3"
+                        strokeWidth="1"
+                        strokeDasharray="3 2"
+                      />
+                      <line
+                        x1="2"
+                        y1="7"
+                        x2="22"
+                        y2="7"
+                        stroke="#097c96"
+                        strokeWidth="1.3"
+                        strokeDasharray="4 2"
+                      />
+                      <line
+                        x1="2"
+                        y1="7"
+                        x2="22"
+                        y2="11.5"
+                        stroke="#1298b3"
+                        strokeWidth="1"
+                        strokeDasharray="3 2"
+                      />
+                    </svg>
+                  </span>
+                  <span>어뢰 3발 조준선 (21.0km)</span>
+                </div>
+              )}
+              <div className="navchart-legend-item">
+                <span className="navchart-legend-swatch" aria-hidden="true">
+                  <svg width="24" height="14" viewBox="0 0 24 14">
+                    <circle
+                      cx="12"
+                      cy="7"
+                      r="5.8"
+                      fill="#c9d9e0"
+                      fillOpacity="0.55"
+                      stroke="#3f6475"
+                      strokeWidth="1.2"
+                      strokeDasharray="3 2"
+                    />
+                  </svg>
+                </span>
+                <span>연막 (쌍방 포격 명중↓ · 어뢰 무관)</span>
+              </div>
+              <div className="navchart-legend-item">
+                <span className="navchart-legend-swatch" aria-hidden="true">
+                  <svg width="24" height="12" viewBox="0 0 24 12">
+                    <line
                       x1="2"
                       y1="6"
                       x2="17"
@@ -3323,8 +3933,9 @@ export default function Chart({
               </div>
             </div>
             <div className="navchart-legend-note">
-              표기된 수심(m) 및 외곽 연안 지형은 게임 항해 연출용 가상
-              자료입니다. 실제 항해에 사용할 수 없습니다.
+              연막은 함선을 숨기지 않으며 통과 사격 시 아군·적군 양측 포격
+              명중률만 낮춥니다(어뢰 영향 없음). 표기된 수심(m) 및 외곽 연안
+              지형은 게임 항해 연출용 가상 자료입니다.
             </div>
           </section>
         )}
@@ -3332,9 +3943,14 @@ export default function Chart({
 
       {/* ==================== BOTTOM CONTROLS DOCK ==================== */}
       <div className="navchart-dock">
-        <div className="navchart-group" role="toolbar" aria-label="함선 명령">
+        <div
+          className="navchart-group navchart-group--combat"
+          role="toolbar"
+          aria-label="함선 명령"
+        >
           <button
             type="button"
+            className="navchart-btn--stop"
             onClick={() => act('stop')}
             disabled={b.hp <= 0 || w.outcome !== 'playing'}
             title="기관 정지 및 항로 취소"
@@ -3354,152 +3970,250 @@ export default function Chart({
             <Crosshair size={16} />
             <span>{fireLabel}</span>
           </button>
-          <button
-            type="button"
-            className={showRings ? 'navchart-btn--active' : ''}
-            aria-pressed={showRings}
-            onClick={() => setShowRings((v) => !v)}
-            title="거리환 및 사거리 원 표시 전환"
-            aria-label="거리환 표시 전환"
-          >
-            <svg
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              aria-hidden="true"
-            >
-              <circle cx="10" cy="10" r="7.5" strokeDasharray="3 2" />
-              <circle cx="10" cy="10" r="3.8" />
-              <circle cx="10" cy="10" r="1" fill="currentColor" />
-            </svg>
-            <span className="navchart-btn-txt">거리환</span>
-          </button>
-          <button
-            type="button"
-            className={showLegend ? 'navchart-btn--active' : ''}
-            aria-pressed={showLegend}
-            onClick={toggleLegend}
-            title="해도 범례 열기 또는 닫기"
-            aria-label="범례 표시 전환"
-          >
-            <svg
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              aria-hidden="true"
-            >
-              <rect x="3" y="3.5" width="14" height="13" rx="2" />
-              <line x1="6.5" y1="7.5" x2="13.5" y2="7.5" />
-              <line x1="6.5" y1="10.5" x2="13.5" y2="10.5" />
-              <line x1="6.5" y1="13.5" x2="11" y2="13.5" />
-            </svg>
-            <span className="navchart-btn-txt">범례</span>
-          </button>
+          {isAsashio && (
+            <>
+              <button
+                type="button"
+                className={
+                  'navchart-btn--torp' +
+                  (torpOutOfRange && torpReload <= 0
+                    ? ' navchart-btn--torp-oor'
+                    : '')
+                }
+                onClick={() => act('torpedo')}
+                disabled={!canTorp}
+                title={torpBtnTitle}
+                aria-label={torpBtnTitle}
+              >
+                <svg
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3 10h11" />
+                  <path d="M12.5 6.8L17.5 10l-5 3.2" />
+                  <path d="M3.5 7.2L6.2 10l-2.7 2.8" />
+                </svg>
+                <span>{torpBtnLabel}</span>
+              </button>
+              <button
+                type="button"
+                className="navchart-btn--smoke"
+                onClick={() => {
+                  act('smoke')
+                  showNotice(
+                    '연막 전개 · 아군·적군 양측 포격 명중률 저하 (어뢰 무관)',
+                  )
+                }}
+                disabled={!canSmoke}
+                title={smokeBtnTitle}
+                aria-label={smokeBtnTitle}
+              >
+                <svg
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M5.5 14.5h9a3.2 3.2 0 0 0 .4-6.35A4.4 4.4 0 0 0 6.5 7a3.2 3.2 0 0 0-1 7.5Z" />
+                  <path d="M4.5 17.2h10.5" strokeDasharray="2.5 2.5" />
+                </svg>
+                <span>{smokeBtnLabel}</span>
+              </button>
+            </>
+          )}
         </div>
 
-        {cursorWorld && (
-          <div className="navchart-cursor-readout" aria-hidden="true">
-            {cursorWorld.inside ? '항로 지정 가능' : '작전 해역 외곽'} ·{' '}
-            {cursorWorld.x >= 0 ? 'E' : 'W'}
-            {(Math.abs(cursorWorld.x) * 0.1).toFixed(1)}km,{' '}
-            {cursorWorld.z <= 0 ? 'N' : 'S'}
-            {(Math.abs(cursorWorld.z) * 0.1).toFixed(1)}km ·{' '}
-            {fmtBearing(
-              toHeadingDeg(
-                Math.atan2(cursorWorld.z - b.z, cursorWorld.x - b.x),
-              ),
-            )}{' '}
-            (
-            {(
-              Math.hypot(cursorWorld.x - b.x, cursorWorld.z - b.z) * 0.1
-            ).toFixed(1)}
-            km)
+        <div className="navchart-dock-aux">
+          <div
+            className="navchart-group navchart-group--tools"
+            role="toolbar"
+            aria-label="해도 표시"
+          >
+            <button
+              type="button"
+              className={showRings ? 'navchart-btn--active' : ''}
+              aria-pressed={showRings}
+              onClick={() => setShowRings((v) => !v)}
+              title="거리환 및 사거리 원 표시 전환"
+              aria-label="거리환 표시 전환"
+            >
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                aria-hidden="true"
+              >
+                <circle cx="10" cy="10" r="7.5" strokeDasharray="3 2" />
+                <circle cx="10" cy="10" r="3.8" />
+                <circle cx="10" cy="10" r="1" fill="currentColor" />
+              </svg>
+              <span className="navchart-btn-txt">거리환</span>
+            </button>
+            <button
+              type="button"
+              className={showLegend ? 'navchart-btn--active' : ''}
+              aria-pressed={showLegend}
+              onClick={toggleLegend}
+              title="해도 범례 열기 또는 닫기"
+              aria-label="범례 표시 전환"
+            >
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                aria-hidden="true"
+              >
+                <rect x="3" y="3.5" width="14" height="13" rx="2" />
+                <line x1="6.5" y1="7.5" x2="13.5" y2="7.5" />
+                <line x1="6.5" y1="10.5" x2="13.5" y2="10.5" />
+                <line x1="6.5" y1="13.5" x2="11" y2="13.5" />
+              </svg>
+              <span className="navchart-btn-txt">범례</span>
+            </button>
           </div>
-        )}
 
-        <div
-          className="navchart-group"
-          role="toolbar"
-          aria-label="해도 확대 및 시점 조절"
-        >
-          <button
-            type="button"
-            className="navchart-btn--icon"
-            onClick={() => zoomAt(zoom / 1.25)}
-            disabled={zoom <= MIN_ZOOM + 0.001}
-            aria-label="해도 축소"
-            title="축소 (-)"
+          {cursorWorld && (
+            <div className="navchart-cursor-readout" aria-hidden="true">
+              {cursorWorld.inside ? '항로 지정 가능' : '작전 해역 외곽'} ·{' '}
+              {cursorWorld.x >= 0 ? 'E' : 'W'}
+              {(Math.abs(cursorWorld.x) * 0.1).toFixed(1)}km,{' '}
+              {cursorWorld.z <= 0 ? 'N' : 'S'}
+              {(Math.abs(cursorWorld.z) * 0.1).toFixed(1)}km ·{' '}
+              {fmtBearing(
+                toHeadingDeg(
+                  Math.atan2(cursorWorld.z - b.z, cursorWorld.x - b.x),
+                ),
+              )}{' '}
+              (
+              {(
+                Math.hypot(cursorWorld.x - b.x, cursorWorld.z - b.z) * 0.1
+              ).toFixed(1)}
+              km)
+            </div>
+          )}
+
+          <div
+            className="navchart-group navchart-group--zoom"
+            role="toolbar"
+            aria-label="해도 확대 및 시점 조절"
           >
-            <svg
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              aria-hidden="true"
+            <button
+              type="button"
+              className="navchart-btn--icon"
+              onClick={() => zoomAt(zoom / 1.25)}
+              disabled={zoom <= MIN_ZOOM + 0.001}
+              aria-label="해도 축소"
+              title="축소 (-)"
             >
-              <line x1="4.5" y1="10" x2="15.5" y2="10" strokeLinecap="round" />
-            </svg>
-          </button>
-          <span className="navchart-zoom-val" aria-live="polite">
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            className="navchart-btn--icon"
-            onClick={() => zoomAt(zoom * 1.25)}
-            disabled={zoom >= MAX_ZOOM - 0.001}
-            aria-label="해도 확대"
-            title="확대 (+)"
-          >
-            <svg
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              aria-hidden="true"
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.1"
+                aria-hidden="true"
+              >
+                <line
+                  x1="4.5"
+                  y1="10"
+                  x2="15.5"
+                  y2="10"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </button>
+            <span className="navchart-zoom-val" aria-live="polite">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              className="navchart-btn--icon"
+              onClick={() => zoomAt(zoom * 1.25)}
+              disabled={zoom >= MAX_ZOOM - 0.001}
+              aria-label="해도 확대"
+              title="확대 (+)"
             >
-              <line x1="10" y1="4.5" x2="10" y2="15.5" strokeLinecap="round" />
-              <line x1="4.5" y1="10" x2="15.5" y2="10" strokeLinecap="round" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setPan(clampPan(b.x, b.z))
-              if (zoom < 1.35) setZoom(1.5)
-            }}
-            aria-label="내 함선 중심으로 이동"
-            title="기함 중심 보기"
-          >
-            <svg
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              aria-hidden="true"
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.1"
+                aria-hidden="true"
+              >
+                <line
+                  x1="10"
+                  y1="4.5"
+                  x2="10"
+                  y2="15.5"
+                  strokeLinecap="round"
+                />
+                <line
+                  x1="4.5"
+                  y1="10"
+                  x2="15.5"
+                  y2="10"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPan(clampPan(b.x, b.z))
+                if (zoom < 1.35) setZoom(1.5)
+              }}
+              aria-label="내 함선 중심으로 이동"
+              title="기함 중심 보기"
             >
-              <circle cx="10" cy="10" r="4.5" />
-              <line x1="10" y1="2.2" x2="10" y2="5.2" strokeLinecap="round" />
-              <line x1="10" y1="14.8" x2="10" y2="17.8" strokeLinecap="round" />
-              <line x1="2.2" y1="10" x2="5.2" y2="10" strokeLinecap="round" />
-              <line x1="14.8" y1="10" x2="17.8" y2="10" strokeLinecap="round" />
-            </svg>
-            <span className="navchart-btn-txt">기함</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setZoom(1)
-              setPan({ x: 0, y: 0 })
-            }}
-            aria-label="해도 시점 초기화"
-            title="전체 해역 보기 (0)"
-          >
-            <RotateCcw size={15} />
-            <span className="navchart-btn-txt">초기화</span>
-          </button>
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                aria-hidden="true"
+              >
+                <circle cx="10" cy="10" r="4.5" />
+                <line x1="10" y1="2.2" x2="10" y2="5.2" strokeLinecap="round" />
+                <line
+                  x1="10"
+                  y1="14.8"
+                  x2="10"
+                  y2="17.8"
+                  strokeLinecap="round"
+                />
+                <line x1="2.2" y1="10" x2="5.2" y2="10" strokeLinecap="round" />
+                <line
+                  x1="14.8"
+                  y1="10"
+                  x2="17.8"
+                  y2="10"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span className="navchart-btn-txt">기함</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setZoom(1)
+                setPan({ x: 0, y: 0 })
+              }}
+              aria-label="해도 시점 초기화"
+              title="전체 해역 보기 (0)"
+            >
+              <RotateCcw size={15} />
+              <span className="navchart-btn-txt">초기화</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

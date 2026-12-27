@@ -10,6 +10,7 @@ import {
 } from './ship'
 import { sea, seaHeight, seaState, type Weather } from './sea'
 import { effects } from './effects'
+import { createDestroyerFx } from './destroyer'
 import {
   clamp,
   FULL_SPEED,
@@ -114,6 +115,7 @@ export function view(
   initialized = true
   const fx = effects(scene)
   const water = sea(scene, renderer, fx)
+  const destroyerFx = createDestroyerFx(scene)
   const scoutTemplate = aircraft()
   const ships: (ShipEntry | null)[] = Array(8).fill(null)
 
@@ -759,6 +761,16 @@ export function view(
     const other =
       foe ?? w.boats.find((o) => o.slot !== b.slot && o.hp > 0) ?? null
     const flash = water(t, b, other, w.mode, dusk, weather, camera)
+    destroyerFx.update(
+      w,
+      b,
+      dusk,
+      weather,
+      camera.position,
+      Boolean(inspect),
+      reduceFx,
+      flash,
+    )
     const advancing = lastDrawTime >= 0 && t > lastDrawTime
     if (advancing) {
       shakeAmt *= Math.exp(-(t - lastDrawTime) * 5.2)
@@ -783,6 +795,7 @@ export function view(
     reset,
     clearFx: () => {
       fx.reset()
+      destroyerFx.reset()
       shakeAmt = 0
       lastDrawTime = -1
     },

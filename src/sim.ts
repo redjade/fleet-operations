@@ -52,6 +52,22 @@ export const TURRET_REST_ELEV = 0.115
 export const TURRET_ELEV_RATE = 0.45
 export const QUEUE_TTL = 4.5
 export const CANCEL_NOTE_TTL = 1.6
+export const TORP_RANGE = 210
+export const TORP_SPEED = 19
+export const TORP_SPREAD = 0.095
+export const TORP_RELOAD = 18
+export const SMOKE_RELOAD = 26
+export const SMOKE_DURATION = 11
+
+const TORP_MAX_AGE = TORP_RANGE / TORP_SPEED
+const TORP_RESOLVED_TTL = 0.65
+// Even a full three-hit fan leaves a healthy destroyer time to retreat.
+const TORP_DMG = 18
+const TORP_AI_DMG = 14
+const TORP_HULL_PAD = 0.75
+const TORP_BUOY_RADIUS = 5.5
+const SMOKE_START_RADIUS = 13
+const SMOKE_END_RADIUS = 24
 
 export type ShipSimStat = {
   team: 0 | 1
@@ -430,6 +446,8 @@ export type Boat = {
   goal: [number, number] | null
   reload: number
   secReload: number
+  torpReload: number
+  smokeReload: number
   ramCd: number
   flight: number
   score: number
@@ -469,6 +487,26 @@ export type Shot = {
   zone: HitZone
   damage: number
 }
+export type Torpedo = {
+  hitSlot?: number
+  from: number
+  team: 0 | 1
+  x: number
+  z: number
+  vx: number
+  vz: number
+  age: number
+  resolved: boolean
+  hit: boolean
+}
+export type Smoke = {
+  x: number
+  z: number
+  age: number
+  radius: number
+  from: number
+  team: 0 | 1
+}
 export type World = {
   time: number
   mode: Mode
@@ -481,6 +519,8 @@ export type World = {
   seed: number
   boats: Boat[]
   shots: Shot[]
+  torpedoes: Torpedo[]
+  smokes: Smoke[]
   crashes: CrashEvent[]
   targets: { x: number; z: number; hp: number }[]
   win: boolean
@@ -500,6 +540,8 @@ export const start = (
   seed: 1337,
   boats: [],
   shots: [],
+  torpedoes: [],
+  smokes: [],
   crashes: [],
   win: false,
   targets:
@@ -534,6 +576,8 @@ export const spawn = (
     goal: null,
     reload: 0,
     secReload: 0,
+    torpReload: 0,
+    smokeReload: 0,
     ramCd: 0,
     flight: 0,
     score: 0,
@@ -1058,6 +1102,406 @@ function stepAi(w: World, b: Boat, dt: number) {
   if (w.time >= grace && b.reload <= 0 && inRange && !blocked) {
     command(w, b, 'fire', foe.slot)
   }
+  if (
+    b.ship === 'asashio' &&
+    b.ai === 'normal' &&
+    w.difficulty === 'normal'
+  ) {
+    if (
+      b.smokeReload <= 0 &&
+      w.time >= 2.0 &&
+      !smokeBetween(w, b.x, b.z, foe.x, foe.z)
+    ) {
+      const damaged =
+        b.hp <= b.maxHp * 0.72 && distToFoe <= mainRange(foe.ship) + 10
+      const pressured = distToFoe < 95 && b.hp < b.maxHp
+      if (dodging || damaged || pressured) {
+        command(w, b, 'smoke')
+      }
+    }
+    if (
+      b.torpReload <= 0 &&
+      w.time >= 4.0 &&
+      distToFoe >= 85 &&
+      distToFoe <= TORP_RANGE - 15 &&
+      segmentIslandHit(w.mode, b.x, b.z, foe.x - b.x, foe.z - b.z) === null &&
+      nextRand(w) < dt * 0.45
+    ) {
+      command(w, b, 'torpedo', foe.slot)
+    }
+  }
+}
+
+function pointToSegmentDistSq(
+  px: number,
+  pz: number,
+  x1: number,
+  z1: number,
+  x2: number,
+  z2: number,
+): number {
+  const dx = x2 - x1
+  const dz = z2 - z1
+  const lenSq = dx * dx + dz * dz
+  if (lenSq <= 1e-12) {
+    const ex = px - x1
+    const ez = pz - z1
+    return ex * ex + ez * ez
+  }
+  const t = Math.max(
+    0,
+    Math.min(1, ((px - x1) * dx + (pz - z1) * dz) / lenSq),
+  )
+  const cx = x1 + dx * t
+  const cz = z1 + dz * t
+  const ex = px - cx
+  const ez = pz - cz
+  return ex * ex + ez * ez
+}
+
+function smokeCoverCount(
+  w: World,
+  x: number,
+  z: number,
+  tx: number,
+  tz: number,
+): number {
+  let count = 0
+  for (const sm of w.smokes) {
+    if (sm.age >= SMOKE_DURATION - 1e-9 || sm.radius <= 0) continue
+    if (
+      pointToSegmentDistSq(sm.x, sm.z, x, z, tx, tz) <=
+      sm.radius * sm.radius
+    ) {
+      count++
+    }
+  }
+  return count
+}
+
+export function smokeBetween(
+  w: World,
+  x: number,
+  z: number,
+  tx: number,
+  tz: number,
+): boolean {
+  return smokeCoverCount(w, x, z, tx, tz) > 0
+}
+
+function smokeGunSpread(
+  w: World,
+  x: number,
+  z: number,
+  tx: number,
+  tz: number,
+  caliber: Caliber,
+): number {
+  const count = smokeCoverCount(w, x, z, tx, tz)
+  if (count <= 0) return 0
+  if (caliber === 'secondary') {
+    return Math.min(9.5, 6.0 + (count - 1) * 2.5)
+  }
+  return Math.min(9.0, 5.5 + (count - 1) * 2.5)
+}
+
+function torpedoAngles(w: World, b: Boat, target: unknown): number[] {
+  if (
+    w.outcome !== 'playing' ||
+    w.win ||
+    w.waiting ||
+    b.hp <= 0 ||
+    b.ship !== 'asashio' ||
+    !w.boats.includes(b)
+  ) {
+    return []
+  }
+  if (typeof target !== 'number' || !Number.isInteger(target)) return []
+  let base: number
+  if (w.mode === 'training') {
+    const t = w.targets[target]
+    if (!t || t.hp <= 0) return []
+    const dist = Math.hypot(t.x - b.x, t.z - b.z)
+    if (dist <= 1e-6 || dist > TORP_RANGE) return []
+    base = Math.atan2(t.z - b.z, t.x - b.x)
+  } else {
+    const foe = w.boats.find(
+      (o) => o.slot === target && o.team !== b.team && o.hp > 0,
+    )
+    if (!foe) return []
+    const dist = Math.hypot(foe.x - b.x, foe.z - b.z)
+    if (dist <= 1e-6 || dist > TORP_RANGE) return []
+    const leadT = Math.min(3.0, (dist / TORP_SPEED) * 0.5)
+    const aimX = foe.x + Math.cos(foe.yaw) * foe.speed * leadT
+    const aimZ = foe.z + Math.sin(foe.yaw) * foe.speed * leadT
+    const dx = aimX - b.x
+    const dz = aimZ - b.z
+    base =
+      Math.hypot(dx, dz) > 1e-6
+        ? Math.atan2(dz, dx)
+        : Math.atan2(foe.z - b.z, foe.x - b.x)
+  }
+  return [base - TORP_SPREAD, base, base + TORP_SPREAD]
+}
+
+export function torpedoFan(
+  w: World,
+  b: Boat,
+  target: number,
+): [number, number][] {
+  const angles = torpedoAngles(w, b, target)
+  return angles.map((a) => [
+    b.x + Math.cos(a) * TORP_RANGE,
+    b.z + Math.sin(a) * TORP_RANGE,
+  ])
+}
+
+function segmentAabbHit(
+  x0: number,
+  z0: number,
+  dx: number,
+  dz: number,
+  hx: number,
+  hz: number,
+): number | null {
+  let tmin = 0
+  let tmax = 1
+  if (Math.abs(dx) < 1e-9) {
+    if (x0 < -hx || x0 > hx) return null
+  } else {
+    const inv = 1 / dx
+    let t1 = (-hx - x0) * inv
+    let t2 = (hx - x0) * inv
+    if (t1 > t2) [t1, t2] = [t2, t1]
+    tmin = Math.max(tmin, t1)
+    tmax = Math.min(tmax, t2)
+    if (tmin > tmax) return null
+  }
+  if (Math.abs(dz) < 1e-9) {
+    if (z0 < -hz || z0 > hz) return null
+  } else {
+    const inv = 1 / dz
+    let t1 = (-hz - z0) * inv
+    let t2 = (hz - z0) * inv
+    if (t1 > t2) [t1, t2] = [t2, t1]
+    tmin = Math.max(tmin, t1)
+    tmax = Math.min(tmax, t2)
+    if (tmin > tmax) return null
+  }
+  return tmin >= 0 && tmin <= 1 ? tmin : null
+}
+
+function segmentCircleHit(
+  x0: number,
+  z0: number,
+  dx: number,
+  dz: number,
+  cx: number,
+  cz: number,
+  r: number,
+): number | null {
+  const fx = x0 - cx
+  const fz = z0 - cz
+  if (fx * fx + fz * fz <= r * r) return 0
+  const a = dx * dx + dz * dz
+  if (a < 1e-12) return null
+  const b = 2 * (fx * dx + fz * dz)
+  const c = fx * fx + fz * fz - r * r
+  const disc = b * b - 4 * a * c
+  if (disc < 0) return null
+  const t1 = (-b - Math.sqrt(disc)) / (2 * a)
+  return t1 >= 0 && t1 <= 1 ? t1 : null
+}
+
+function segmentArenaExit(
+  x0: number,
+  z0: number,
+  dx: number,
+  dz: number,
+  lim: number,
+): number | null {
+  if (Math.abs(x0) > lim || Math.abs(z0) > lim) return 0
+  let best: number | null = null
+  if (x0 + dx > lim && dx > 1e-9) {
+    const u = (lim - x0) / dx
+    if (u >= 0 && u <= 1 && (best === null || u < best)) best = u
+  } else if (x0 + dx < -lim && dx < -1e-9) {
+    const u = (-lim - x0) / dx
+    if (u >= 0 && u <= 1 && (best === null || u < best)) best = u
+  }
+  if (z0 + dz > lim && dz > 1e-9) {
+    const u = (lim - z0) / dz
+    if (u >= 0 && u <= 1 && (best === null || u < best)) best = u
+  } else if (z0 + dz < -lim && dz < -1e-9) {
+    const u = (-lim - z0) / dz
+    if (u >= 0 && u <= 1 && (best === null || u < best)) best = u
+  }
+  return best
+}
+
+function segmentIslandHit(
+  mode: Mode,
+  x0: number,
+  z0: number,
+  dx: number,
+  dz: number,
+): number | null {
+  if (!activeIslands(mode).length) return null
+  if (isLand(mode, x0, z0, 0)) return 0
+  const segLen = Math.hypot(dx, dz)
+  if (segLen < 1e-9) return null
+  const samples = Math.max(4, Math.ceil(segLen / 0.5))
+  for (let k = 1; k <= samples; k++) {
+    const u = k / samples
+    if (isLand(mode, x0 + dx * u, z0 + dz * u, 0)) {
+      let lo = (k - 1) / samples
+      let hi = u
+      for (let iter = 0; iter < 5; iter++) {
+        const mid = (lo + hi) * 0.5
+        if (isLand(mode, x0 + dx * mid, z0 + dz * mid, 0)) hi = mid
+        else lo = mid
+      }
+      return hi
+    }
+  }
+  return null
+}
+
+function stepSmokes(w: World, dt: number) {
+  const lim = arenaLimit(w.mode)
+  const wp = weatherParams(w.weather)
+  const driftX = -0.55 + wp.driftX * 2.2
+  const driftZ = 0.24 + wp.driftZ * 2.2
+  const grow = 1 + (wp.spreadMult - 1) * 0.35
+  for (const sm of w.smokes) {
+    sm.age += dt
+    sm.x = clamp(sm.x + driftX * dt, lim)
+    sm.z = clamp(sm.z + driftZ * dt, lim)
+    const frac = Math.min(1, sm.age / SMOKE_DURATION)
+    sm.radius =
+      SMOKE_START_RADIUS +
+      (SMOKE_END_RADIUS - SMOKE_START_RADIUS) * frac * grow
+  }
+  w.smokes = w.smokes.filter((sm) => sm.age < SMOKE_DURATION - 1e-9)
+}
+
+function stepTorpedoes(w: World, dt: number) {
+  const lim = arenaLimit(w.mode)
+  for (const t of w.torpedoes) {
+    if (t.resolved) {
+      t.age += dt
+      continue
+    }
+    const rem = Math.max(0, TORP_MAX_AGE - t.age)
+    const moveDt = Math.min(dt, rem)
+    const x0 = t.x
+    const z0 = t.z
+    const dx = t.vx * moveDt
+    const dz = t.vz * moveDt
+
+    let bestU = Infinity
+    let hitKind: 'none' | 'arena' | 'island' | 'buoy' | 'ship' = 'none'
+    let hitBuoy = -1
+    let hitShip: Boat | null = null
+
+    const arenaU = segmentArenaExit(x0, z0, dx, dz, lim)
+    if (arenaU !== null && arenaU < bestU) {
+      bestU = arenaU
+      hitKind = 'arena'
+    }
+
+    const islandU = segmentIslandHit(w.mode, x0, z0, dx, dz)
+    if (islandU !== null && islandU < bestU) {
+      bestU = islandU
+      hitKind = 'island'
+    }
+
+    if (w.mode === 'training') {
+      for (let i = 0; i < w.targets.length; i++) {
+        const buoy = w.targets[i]
+        if (!buoy || buoy.hp <= 0) continue
+        const u = segmentCircleHit(
+          x0,
+          z0,
+          dx,
+          dz,
+          buoy.x,
+          buoy.z,
+          TORP_BUOY_RADIUS,
+        )
+        if (u !== null && u < bestU) {
+          bestU = u
+          hitKind = 'buoy'
+          hitBuoy = i
+        }
+      }
+    } else {
+      for (const o of w.boats) {
+        if (o.team === t.team || o.hp <= 0) continue
+        const stat = SHIP_STATS[o.ship]
+        const c = Math.cos(o.yaw)
+        const sn = Math.sin(o.yaw)
+        const rx = x0 - o.x
+        const rz = z0 - o.z
+        const lx0 = rx * c + rz * sn
+        const lz0 = -rx * sn + rz * c
+        const ldx = dx * c + dz * sn
+        const ldz = -dx * sn + dz * c
+        const u = segmentAabbHit(
+          lx0,
+          lz0,
+          ldx,
+          ldz,
+          stat.halfL + TORP_HULL_PAD,
+          stat.halfB + TORP_HULL_PAD,
+        )
+        if (u !== null && u < bestU) {
+          bestU = u
+          hitKind = 'ship'
+          hitShip = o
+        }
+      }
+    }
+
+    if (hitKind !== 'none') {
+      t.x = clamp(x0 + dx * bestU, lim)
+      t.z = clamp(z0 + dz * bestU, lim)
+      t.resolved = true
+      t.age = 0
+      const shooter = w.boats.find((b) => b.slot === t.from)
+      if (hitKind === 'buoy' && hitBuoy >= 0) {
+        t.hit = true
+        const buoy = w.targets[hitBuoy]
+        if (buoy && buoy.hp > 0) {
+          buoy.hp--
+          if (shooter) shooter.score++
+        }
+      } else if (hitKind === 'ship' && hitShip && hitShip.hp > 0) {
+        t.hit = true
+        t.hitSlot = hitShip.slot
+        const isAi = shooter !== undefined && shooter.ai !== null
+        const dmg = isAi ? TORP_AI_DMG : TORP_DMG
+        hitShip.hp = Math.max(0, hitShip.hp - dmg)
+        if (hitShip.hp <= 0) hitShip.queued = null
+        if (shooter) shooter.score++
+      } else {
+        t.hit = false
+      }
+      continue
+    }
+
+    t.x = x0 + dx
+    t.z = z0 + dz
+    t.age += dt
+    if (t.age >= TORP_MAX_AGE - 1e-9) {
+      t.resolved = true
+      t.hit = false
+      t.age = 0
+    }
+  }
+  w.torpedoes = w.torpedoes.filter(
+    (t) => !t.resolved || t.age < TORP_RESOLVED_TTL - 1e-9,
+  )
 }
 
 function wrapAngle(a: number): number {
@@ -1226,17 +1670,24 @@ function launchMainShot(
     if (typeof target !== 'number' || !Number.isInteger(target)) return false
     const t = w.targets[target]
     if (!t?.hp) return false
+    const smokeSpread = smokeGunSpread(w, b.x, b.z, t.x, t.z, 'main')
+    const tx = smokeSpread
+      ? clamp(t.x + (nextRand(w) * 2 - 1) * smokeSpread, lim)
+      : t.x
+    const tz = smokeSpread
+      ? clamp(t.z + (nextRand(w) * 2 - 1) * smokeSpread, lim)
+      : t.z
     b.reload = stat.mainReload
     w.shots.push({
       from: b.slot,
       team: b.team,
       x: b.x,
       z: b.z,
-      tx: t.x,
-      tz: t.z,
-      ix: t.x,
+      tx,
+      tz,
+      ix: tx,
       iy: 0,
-      iz: t.z,
+      iz: tz,
       age: 0,
       duration: 1.8,
       kind: target,
@@ -1255,11 +1706,14 @@ function launchMainShot(
     const dist = Math.hypot(target[0] - b.x, target[1] - b.z)
     const waveScatter =
       w.weather === 'typhoon' ? 2.4 : w.weather === 'storm' ? 1.1 : 0
-    const tx = waveScatter
-      ? clamp(target[0] + (nextRand(w) * 2 - 1) * waveScatter, lim)
+    const totalScatter =
+      waveScatter +
+      smokeGunSpread(w, b.x, b.z, target[0], target[1], 'main')
+    const tx = totalScatter
+      ? clamp(target[0] + (nextRand(w) * 2 - 1) * totalScatter, lim)
       : target[0]
-    const tz = waveScatter
-      ? clamp(target[1] + (nextRand(w) * 2 - 1) * waveScatter, lim)
+    const tz = totalScatter
+      ? clamp(target[1] + (nextRand(w) * 2 - 1) * totalScatter, lim)
       : target[1]
     b.reload =
       b.ai === 'easy'
@@ -1308,7 +1762,8 @@ function launchMainShot(
   const extraRangeSpread =
     w.difficulty === 'normal' && dist > 210 ? (dist - 210) * 0.012 : 0
   const spread =
-    (baseSpread + extraRangeSpread) * weatherParams(w.weather).spreadMult
+    (baseSpread + extraRangeSpread) * weatherParams(w.weather).spreadMult +
+    smokeGunSpread(w, b.x, b.z, foe.x, foe.z, 'main')
   const tx = clamp(
     foe.x +
       Math.cos(foe.yaw) * foe.speed * duration +
@@ -1351,8 +1806,15 @@ function launchMainShot(
   return true
 }
 
-export function command(w: World, b: Boat, kind: string, v: unknown) {
-  if (w.outcome !== 'playing' || w.win || w.waiting || b.hp <= 0) return
+export function command(w: World, b: Boat, kind: string, v?: unknown) {
+  if (
+    w.outcome !== 'playing' ||
+    w.win ||
+    w.waiting ||
+    b.hp <= 0 ||
+    !w.boats.includes(b)
+  )
+    return
   const lim = arenaLimit(w.mode)
   if (kind === 'sail' && isValidCoord(v, lim)) {
     b.goal = isLand(w.mode, v[0], v[1], 10)
@@ -1366,6 +1828,39 @@ export function command(w: World, b: Boat, kind: string, v: unknown) {
   }
   if (kind === 'scout') {
     if (SHIP_STATS[b.ship].hasScout && !b.flight) b.flight = 16
+    return
+  }
+  if (kind === 'torpedo') {
+    if (b.ship !== 'asashio' || b.torpReload > 0) return
+    const angles = torpedoAngles(w, b, v)
+    if (angles.length !== 3) return
+    b.torpReload = TORP_RELOAD
+    for (const a of angles) {
+      w.torpedoes.push({
+        from: b.slot,
+        team: b.team,
+        x: b.x,
+        z: b.z,
+        vx: Math.cos(a) * TORP_SPEED,
+        vz: Math.sin(a) * TORP_SPEED,
+        age: 0,
+        resolved: false,
+        hit: false,
+      })
+    }
+    return
+  }
+  if (kind === 'smoke') {
+    if (b.ship !== 'asashio' || b.smokeReload > 0) return
+    b.smokeReload = SMOKE_RELOAD
+    w.smokes.push({
+      x: b.x,
+      z: b.z,
+      age: 0,
+      radius: SMOKE_START_RADIUS,
+      from: b.slot,
+      team: b.team,
+    })
     return
   }
   if (kind === 'aim') {
@@ -1441,6 +1936,8 @@ export function step(w: World, dt: number) {
     }
     b.reload = Math.max(0, b.reload - dt)
     b.secReload = Math.max(0, b.secReload - dt)
+    b.torpReload = Math.max(0, b.torpReload - dt)
+    b.smokeReload = Math.max(0, b.smokeReload - dt)
     b.ramCd = Math.max(0, b.ramCd - dt)
     b.flight = Math.max(0, b.flight - dt)
     if (b.cancelNote) {
@@ -1461,7 +1958,9 @@ export function step(w: World, dt: number) {
         if (dist <= stat.secRange) {
           b.secReload = stat.secReload
           const duration = Math.min(1.8, Math.max(1.0, 1.0 + dist / 110))
-          const secSpread = 3.6 * weatherParams(w.weather).spreadMult
+          const secSpread =
+            3.6 * weatherParams(w.weather).spreadMult +
+            smokeGunSpread(w, b.x, b.z, foe.x, foe.z, 'secondary')
           const tx = clamp(
             foe.x +
               Math.cos(foe.yaw) * foe.speed * duration +
@@ -1632,6 +2131,7 @@ export function step(w: World, dt: number) {
   }
   for (const c of w.crashes) c.age += dt
   w.crashes = w.crashes.filter((c) => c.age < 1.5)
+  stepSmokes(w, dt)
   for (const s of w.shots) {
     const prevAge = s.age
     s.age += dt
@@ -1772,6 +2272,7 @@ export function step(w: World, dt: number) {
     }
   }
   w.shots = w.shots.filter((s) => s.age < s.duration + 1.2)
+  stepTorpedoes(w, dt)
   if (w.mode === 'training') {
     const won =
       w.targets.length > 0 && w.targets.every((t) => !t.hp) && !w.shots.length

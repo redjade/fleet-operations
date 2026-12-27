@@ -59,7 +59,15 @@ import {
   TURRET_SPECS,
   isShipClass,
   turretStatus,
+  TORP_RANGE,
+  TORP_SPEED,
+  TORP_RELOAD,
+  SMOKE_RELOAD,
+  SMOKE_DURATION,
+  smokeBetween,
+  torpedoFan,
   type AimTarget,
+  type Boat,
   type World,
   type ShipClass,
 } from './sim'
@@ -130,6 +138,11 @@ let notice: Notice | null = null
 const seenLaunched = new Set<string>()
 const seenResolved = new Set<string>()
 const seenCrashes = new Set<string>()
+const seenTorpLaunched = new Set<string>()
+const seenTorpResolved = new Set<string>()
+let lastTorpLaunchFx = 0
+let lastSmokeFx = 0
+let prevTorpWarn = false
 let prevOutcome: World['outcome'] = 'playing'
 let prevFlash = false
 let prevPlayerHp = 100
@@ -164,10 +177,114 @@ const resetFeedback = () => {
   seenLaunched.clear()
   seenResolved.clear()
   seenCrashes.clear()
+  seenTorpLaunched.clear()
+  seenTorpResolved.clear()
+  lastTorpLaunchFx = 0
+  lastSmokeFx = 0
+  prevTorpWarn = false
   prevOutcome = 'playing'
   prevFlash = false
   prevPlayerHp = me()?.maxHp ?? 100
   world.clearFx()
+}
+
+type TorpThreat = {
+  eta: number
+  rel: number
+}
+
+function incomingTorpThreat(worldState: World, b: Boat): TorpThreat | null {
+  if (b.hp <= 0) return null
+  const torps = worldState.torpedoes
+  if (!torps || torps.length === 0) return null
+  const stat = SHIP_STATS[b.ship]
+  const threatR = stat.halfL + 7.5
+  const horizon = 6.2
+  const bvx = b.speed * Math.cos(b.yaw)
+  const bvz = b.speed * Math.sin(b.yaw)
+  let best: TorpThreat | null = null
+
+  for (const t of torps) {
+    if (t.resolved || t.team === b.team || t.from === b.slot) continue
+    const spd = Math.hypot(t.vx, t.vz) || TORP_SPEED
+    const remTime = TORP_RANGE / spd - t.age
+    if (remTime <= 0) continue
+
+    const rx = t.x - b.x
+    const rz = t.z - b.z
+    const curDist = Math.hypot(rx, rz)
+    const maxT = Math.min(horizon, remTime + 0.25)
+
+    const rvx = t.vx - bvx
+    const rvz = t.vz - bvz
+    const rv2 = rvx * rvx + rvz * rvz
+    let hitEta = Infinity
+    if (rv2 > 1e-4) {
+      const tRel = -(rx * rvx + rz * rvz) / rv2
+      if (tRel >= 0 && tRel <= maxT) {
+        const dRel = Math.hypot(rx + rvx * tRel, rz + rvz * tRel)
+        if (dRel <= threatR) hitEta = Math.min(hitEta, tRel)
+      }
+    }
+
+    const tv2 = spd * spd
+    const tAbs = -(rx * t.vx + rz * t.vz) / tv2
+    if (tAbs >= 0 && tAbs <= maxT) {
+      const dAbs = Math.hypot(rx + t.vx * tAbs, rz + t.vz * tAbs)
+      if (dAbs <= threatR - 1) hitEta = Math.min(hitEta, tAbs)
+    }
+
+    if (
+      curDist <= threatR &&
+      (rx * t.vx + rz * t.vz < 0 || rx * rvx + rz * rvz < 0)
+    ) {
+      hitEta = Math.min(hitEta, Math.max(0.1, curDist / spd))
+    }
+
+    if (hitEta <= horizon) {
+      const ang = Math.atan2(t.z - b.z, t.x - b.x)
+      const rel = Math.atan2(Math.sin(ang - b.yaw), Math.cos(ang - b.yaw))
+      if (!best || hitEta < best.eta) {
+        best = { eta: hitEta, rel }
+      }
+    }
+  }
+  return best
+}
+
+function TorpedoIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M21 12c-1.8-2.2-4.6-3.2-7.8-3.2H7.5L5 6.8v10.4l2.5-2h5.7c3.2 0 6-1 7.8-3.2Z" />
+      <path d="M15.5 9.2v5.6" />
+      <path d="M3 10.2h2M3 13.8h2" />
+    </svg>
+  )
+}
+
+function SmokeIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M6.5 16.5h11a3.5 3.5 0 0 0 .6-6.95A4.8 4.8 0 0 0 8.8 7.8a3.6 3.6 0 0 0-2.3 8.7Z" />
+      <path d="M4 20h10M16.5 20H20" />
+    </svg>
+  )
 }
 
 const syncFullscreen = () => {
@@ -269,7 +386,9 @@ function sendAim(nextTarget: AimTarget) {
 
 function act(k: string, v?: unknown) {
   if (k === 'aim') {
-    const next = Array.isArray(v) ? ([Number(v[0]), Number(v[1])] as [number, number]) : Number(v)
+    const next = Array.isArray(v)
+      ? ([Number(v[0]), Number(v[1])] as [number, number])
+      : Number(v)
     if (typeof next === 'number') target = next
     sendAim(next)
     return
@@ -483,13 +602,39 @@ function act(k: string, v?: unknown) {
     const selfBoat = me()
     if (!selfBoat || !SHIP_STATS[selfBoat.ship].hasScout) return
   }
+  if (k === 'torpedo') {
+    const selfBoat = me()
+    if (
+      !selfBoat ||
+      selfBoat.ship !== 'asashio' ||
+      selfBoat.hp <= 0 ||
+      selfBoat.torpReload > 0
+    )
+      return
+    const torpTarget = typeof v === 'number' ? v : target
+    if (torpedoFan(w, selfBoat, torpTarget).length === 0) return
+    v = torpTarget
+  }
+  if (k === 'smoke') {
+    const selfBoat = me()
+    if (
+      !selfBoat ||
+      selfBoat.ship !== 'asashio' ||
+      selfBoat.hp <= 0 ||
+      selfBoat.smokeReload > 0
+    )
+      return
+    v = undefined
+  }
   if (k === 'fire') {
     const selfBoat = me()
     if (selfBoat?.queued && selfBoat.queued.target === target) return
     v = target
   }
-  if (room) room.send(k, v)
-  else command(w, me(), k, v)
+  if (room) {
+    if (v === undefined) room.send(k)
+    else room.send(k, v)
+  } else command(w, me(), k, v)
 }
 
 type CreateMode = 'training' | 'pvp-easy' | 'pvp-normal'
@@ -546,9 +691,12 @@ async function join(
     })
     stopped = false
     close()
-  } catch {
+  } catch (err) {
     if (attempt === joinAttempt && panel === 'crew')
-      error = '초대 암호와 방 번호를 확인해 주세요.'
+      error =
+        err instanceof Error && err.message.includes('coop-full')
+          ? '협동전 자리가 가득 찼어요. 최대 4명까지 참가할 수 있어요.'
+          : '초대 암호와 방 번호를 확인해 주세요.'
   } finally {
     if (attempt === joinAttempt) busy = false
   }
@@ -578,19 +726,29 @@ function displayState(now: number): World {
     Math.min(1, (now - received) / (interval * 1000)),
   )
   const mix = (a: number, b: number) => a + (b - a) * fraction
+  const backDt = (1 - fraction) * interval
+  const prevSmokes = prev.smokes ?? []
   return {
     ...w,
     time: mix(prev.time, w.time),
     boats: w.boats.map((b) => {
       const a = prev.boats.find((p) => p.slot === b.slot)
-      if (!a || Math.hypot(a.x - b.x, a.z - b.z) > FULL_SPEED * interval + 0.1)
-        return b
+      const maxStep =
+        Math.max(FULL_SPEED, SHIP_STATS[b.ship].topSpeed) * interval + 0.25
+      if (!a || Math.hypot(a.x - b.x, a.z - b.z) > maxStep) {
+        return {
+          ...b,
+          turrets: Array.isArray(b.turrets) ? [...b.turrets] : b.turrets,
+        }
+      }
       const turrets =
         Array.isArray(b.turrets) &&
         Array.isArray(a.turrets) &&
         a.turrets.length === b.turrets.length
           ? b.turrets.map((val, idx) => mix(a.turrets[idx], val))
-          : b.turrets
+          : Array.isArray(b.turrets)
+            ? [...b.turrets]
+            : b.turrets
       const elev =
         typeof a.elev === 'number' && typeof b.elev === 'number'
           ? mix(a.elev, b.elev)
@@ -604,6 +762,43 @@ function displayState(now: number): World {
         speed: mix(a.speed, b.speed),
         turrets,
         elev,
+      }
+    }),
+    torpedoes: (w.torpedoes ?? []).map((t) => {
+      if (t.resolved) {
+        return {
+          ...t,
+          age: Math.max(0, t.age - backDt),
+        }
+      }
+      const back = Math.min(Math.max(0, t.age), backDt)
+      return {
+        ...t,
+        x: t.x - t.vx * back,
+        z: t.z - t.vz * back,
+        age: Math.max(0, t.age - back),
+      }
+    }),
+    smokes: (w.smokes ?? []).map((s) => {
+      const p = prevSmokes.find(
+        (o) =>
+          o.from === s.from &&
+          o.team === s.team &&
+          Math.abs(s.age - o.age - interval) < 0.08 &&
+          Math.hypot(s.x - o.x, s.z - o.z) < 8,
+      )
+      if (!p) {
+        return {
+          ...s,
+          age: Math.max(0, s.age - backDt),
+        }
+      }
+      return {
+        ...s,
+        x: mix(p.x, s.x),
+        z: mix(p.z, s.z),
+        age: mix(p.age, s.age),
+        radius: mix(p.radius, s.radius),
       }
     }),
   }
@@ -764,6 +959,81 @@ function frame(now: number) {
         }
       }
     }
+    const activeTorpLaunchKeys = new Set<string>()
+    const activeTorpResolvedKeys = new Set<string>()
+    for (const t of w.torpedoes ?? []) {
+      if (!t.resolved) {
+        const lk = `${t.from}:${t.team}:${t.vx.toFixed(2)}:${t.vz.toFixed(2)}`
+        activeTorpLaunchKeys.add(lk)
+        if (!seenTorpLaunched.has(lk)) {
+          seenTorpLaunched.add(lk)
+          if (t.age <= 0.35 && now - lastTorpLaunchFx > 300) {
+            lastTorpLaunchFx = now
+            const dist = Math.hypot(t.x - playerBoat.x, t.z - playerBoat.z)
+            sfx.splash(dist)
+            if (t.from === slot) {
+              notice = {
+                text: '어뢰 3발 발사!',
+                tone: 'glance',
+                until: now + 1300,
+              }
+            }
+          }
+        }
+      } else {
+        const rk = `${t.from}:${t.team}:${Math.round(t.x)}:${Math.round(t.z)}:${t.hit ? 1 : 0}`
+        activeTorpResolvedKeys.add(rk)
+        if (!seenTorpResolved.has(rk)) {
+          seenTorpResolved.add(rk)
+          if (t.age <= 0.35 && t.hit) {
+            const dist = Math.hypot(t.x - playerBoat.x, t.z - playerBoat.z)
+            if (t.team === playerTeam) {
+              sfx.hit(false, false, dist, true)
+              notice = {
+                text: w.mode === 'duel' ? '어뢰 명중!' : '어뢰 표적 명중!',
+                tone: 'hit',
+                until: now + 1650,
+              }
+            } else {
+              const hitMe = t.hitSlot === playerBoat.slot
+              sfx.hit(false, hitMe, dist, true)
+              if (hitMe) {
+                world.shake(0.75)
+                notice = {
+                  text: '어뢰 피격!',
+                  tone: 'hurt',
+                  until: now + 1750,
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    for (const k of seenTorpLaunched) {
+      if (!activeTorpLaunchKeys.has(k)) seenTorpLaunched.delete(k)
+    }
+    for (const k of seenTorpResolved) {
+      if (!activeTorpResolvedKeys.has(k)) seenTorpResolved.delete(k)
+    }
+    for (const sm of w.smokes ?? []) {
+      if (sm.age <= 0.35 && sm.from === slot && now - lastSmokeFx > 1500) {
+        lastSmokeFx = now
+        notice = {
+          text: '연막 전개! 주포 명중률 감소',
+          tone: 'miss',
+          until: now + 1500,
+        }
+      }
+    }
+    const hasTorpThreat =
+      !stopped &&
+      !panel &&
+      !w.waiting &&
+      w.outcome === 'playing' &&
+      incomingTorpThreat(w, playerBoat) !== null
+    if (hasTorpThreat && !prevTorpWarn) sfx.warning()
+    prevTorpWarn = hasTorpThreat
     if (playerBoat.hp > prevPlayerHp && playerBoat.harbor === 'repair') {
       sfx.repairTick()
     }
@@ -800,8 +1070,8 @@ function frame(now: number) {
       target = foe.slot
       sendAim(target)
     }
-    if (notice && now >= notice.until) notice = null
   }
+  if (notice && now >= notice.until) notice = null
   const myOutcome = w.waiting ? 'playing' : outcomeFor(w, playerTeam)
   if (prevOutcome === 'playing' && myOutcome !== 'playing') {
     sfx.outcome(myOutcome)
@@ -852,12 +1122,24 @@ addEventListener('keydown', (e) => {
     return
   }
   if (panel) return
-  const key = (
-    { ' ': 'fire', m: 'map', p: 'pause', r: 'reset', f: 'scout' } as Record<
-      string,
-      string
-    >
-  )[e.key.toLowerCase()]
+  const key =
+    (
+      {
+        ' ': 'fire',
+        m: 'map',
+        p: 'pause',
+        r: 'reset',
+        f: 'scout',
+        t: 'torpedo',
+        g: 'smoke',
+      } as Record<string, string>
+    )[e.key.toLowerCase()] ??
+    (
+      {
+        KeyT: 'torpedo',
+        KeyG: 'smoke',
+      } as Record<string, string>
+    )[e.code]
   if (key) {
     e.preventDefault()
     act(key)
@@ -993,6 +1275,21 @@ function App() {
   const maxGunRange = mainRange(b.ship)
   const minGunRange = minMainRange(b.ship)
   const hasScout = SHIP_STATS[b.ship].hasScout
+  const isAsashio = b.ship === 'asashio'
+  const targetPos = isDuel
+    ? enemy && enemy.hp > 0
+      ? { x: enemy.x, z: enemy.z }
+      : null
+    : w.targets[target]?.hp
+      ? w.targets[target]
+      : null
+  const distToTarget = targetPos
+    ? Math.hypot(targetPos.x - b.x, targetPos.z - b.z)
+    : Infinity
+  const smokeOnLine =
+    !!targetPos &&
+    b.hp > 0 &&
+    smokeBetween(w, b.x, b.z, targetPos.x, targetPos.z)
   const outOfRange =
     isNormal && !!enemy && enemy.hp > 0 && distToEnemy > maxGunRange
   const tooClose =
@@ -1048,6 +1345,41 @@ function App() {
     w.shots.some(
       (s) => !s.resolved && s.team !== b.team && s.caliber === 'main',
     )
+  const torpThreat =
+    myOutcome === 'playing' && !overlayOpen && !stopped
+      ? incomingTorpThreat(w, b)
+      : null
+  const torpThreatText = torpThreat
+    ? (() => {
+        const sec = Math.max(1, Math.ceil(torpThreat.eta))
+        if (Math.abs(torpThreat.rel) < 0.48)
+          return `앞에서 어뢰! (${sec}초) 옆으로 크게 꺾어요`
+        if (Math.abs(torpThreat.rel) > Math.PI - 0.48)
+          return `뒤에서 어뢰! (${sec}초) 옆으로 크게 꺾어요`
+        return torpThreat.rel > 0
+          ? `오른쪽 어뢰! (${sec}초) 방향을 크게 꺾어요`
+          : `왼쪽 어뢰! (${sec}초) 방향을 크게 꺾어요`
+      })()
+    : null
+  const torpCd = b.torpReload ?? 0
+  const smokeCd = b.smokeReload ?? 0
+  const torpFan = isAsashio && b.hp > 0 ? torpedoFan(w, b, target) : []
+  const torpOutOfRange =
+    isAsashio &&
+    !!targetPos &&
+    (distToTarget > TORP_RANGE || torpFan.length === 0)
+  const torpDisabled =
+    !isAsashio ||
+    blocked ||
+    overlayOpen ||
+    b.hp <= 0 ||
+    torpCd > 0 ||
+    torpFan.length === 0
+  const smokeDisabled =
+    !isAsashio || blocked || overlayOpen || b.hp <= 0 || smokeCd > 0
+  const mySmokeActive =
+    isAsashio &&
+    (w.smokes ?? []).some((sm) => sm.from === b.slot && sm.age < SMOKE_DURATION)
   const fireDisabled = isDuel
     ? blocked ||
       overlayOpen ||
@@ -1149,7 +1481,9 @@ function App() {
                       >
                         <span>{SHIP_MENU_LABEL[id]}</span>
                         <em>
-                          {id === 'tiger' ? '전후 경순양함' : SHIP_SPECS[id].role}
+                          {id === 'tiger'
+                            ? '전후 경순양함'
+                            : SHIP_SPECS[id].role}
                         </em>
                       </button>
                     ))}
@@ -1371,6 +1705,9 @@ function App() {
                     {terrainBlocked && (
                       <span className="tag-warn">산악 차폐</span>
                     )}
+                    {smokeOnLine && (
+                      <span className="tag-smoke">연막 · 쌍방 명중↓</span>
+                    )}
                     {(weather === 'storm' || weather === 'typhoon') && (
                       <span className="tag-warn">
                         {weather === 'typhoon'
@@ -1400,18 +1737,30 @@ function App() {
                   </i>
                 ))}
               </div>
+              {smokeOnLine && (
+                <div className="tactics">
+                  <span className="tag-smoke">연막 · 주포 명중↓</span>
+                </div>
+              )}
             </>
           )}
         </div>
       )}
       {!overlayOpen &&
-        (incoming ||
+        (torpThreatText ||
+          incoming ||
           notice ||
           cancelMsg ||
           harborMsg ||
           (room && isDuel && b.hp <= 0 && myOutcome === 'playing') ||
           performance.now() < fsTipUntil) && (
           <div className="alerts">
+            {torpThreatText && (
+              <div className="alert torp-warn" role="alert">
+                <AlertTriangle size={18} />
+                {torpThreatText}
+              </div>
+            )}
             {room && isDuel && b.hp <= 0 && myOutcome === 'playing' && (
               <div className="alert miss">전투 불능 · 아군 관전 중</div>
             )}
@@ -1469,7 +1818,7 @@ function App() {
               °
             </span>
           </section>
-          <nav>
+          <nav className={isAsashio ? 'has-dd-tools' : undefined}>
             <button title="함선 대백과" onClick={() => act('book')}>
               <BookOpen />
               대백과
@@ -1503,8 +1852,10 @@ function App() {
                       className="queue-fill"
                       style={{
                         width:
-                          Math.max(0, Math.min(100, (tStatus.ttl / QUEUE_TTL) * 100)) +
-                          '%',
+                          Math.max(
+                            0,
+                            Math.min(100, (tStatus.ttl / QUEUE_TTL) * 100),
+                          ) + '%',
                       }}
                     />
                   </span>
@@ -1527,6 +1878,85 @@ function App() {
                         : '주포 발사'}
               </button>
             </div>
+            {isAsashio && (
+              <>
+                <button
+                  className="dd-btn torp-btn"
+                  title={`어뢰 3발 발사 (사거리 ${(TORP_RANGE * 0.1).toFixed(0)}km · 재장전 ${TORP_RELOAD}초 · 단축키 T)`}
+                  onClick={() => act('torpedo')}
+                  disabled={torpDisabled}
+                >
+                  <TorpedoIcon />
+                  <span>어뢰</span>
+                  <span
+                    className={
+                      'btn-meta' +
+                      (torpCd > 0
+                        ? ' meta-cd'
+                        : torpOutOfRange || !targetPos
+                          ? ' meta-warn'
+                          : '')
+                    }
+                  >
+                    {torpCd > 0
+                      ? `${Math.ceil(torpCd)}초`
+                      : !targetPos
+                        ? '표적 없음'
+                        : torpOutOfRange
+                          ? `${(TORP_RANGE * 0.1).toFixed(0)}km 밖`
+                          : `${(TORP_RANGE * 0.1).toFixed(0)}km`}
+                  </span>
+                  {torpCd > 0 && (
+                    <span className="cd-bar" aria-hidden="true">
+                      <span
+                        style={{
+                          width:
+                            Math.max(
+                              0,
+                              Math.min(
+                                100,
+                                ((TORP_RELOAD - torpCd) / TORP_RELOAD) * 100,
+                              ),
+                            ) + '%',
+                        }}
+                      />
+                    </span>
+                  )}
+                </button>
+                <button
+                  className={
+                    'dd-btn smoke-btn' + (mySmokeActive ? ' smoke-active' : '')
+                  }
+                  title={`연막 전개 (${SMOKE_DURATION}초 지속 · 재장전 ${SMOKE_RELOAD}초 · 단축키 G)`}
+                  onClick={() => act('smoke')}
+                  disabled={smokeDisabled}
+                >
+                  <SmokeIcon />
+                  <span>연막</span>
+                  <span
+                    className={'btn-meta' + (smokeCd > 0 ? ' meta-cd' : '')}
+                  >
+                    {smokeCd > 0 ? `${Math.ceil(smokeCd)}초` : '준비'}
+                  </span>
+                  {smokeCd > 0 && (
+                    <span className="cd-bar" aria-hidden="true">
+                      <span
+                        style={{
+                          width:
+                            Math.max(
+                              0,
+                              Math.min(
+                                100,
+                                ((SMOKE_RELOAD - smokeCd) / SMOKE_RELOAD) * 100,
+                              ),
+                            ) + '%',
+                        }}
+                      />
+                    </span>
+                  )}
+                </button>
+              </>
+            )}
             {hasScout && (
               <button
                 onClick={() => act('scout')}
@@ -1608,6 +2038,48 @@ function App() {
                     />
                   </>
                 )}
+                {isAsashio && b.hp > 0 && (
+                  <circle
+                    cx={b.x}
+                    cy={b.z}
+                    r={TORP_RANGE}
+                    fill="none"
+                    stroke="#66e5ff55"
+                    strokeWidth={2.5}
+                    strokeDasharray="6 8"
+                  />
+                )}
+                {(w.smokes ?? []).map((sm, idx) => (
+                  <circle
+                    key={'sm-' + idx}
+                    cx={sm.x}
+                    cy={sm.z}
+                    r={sm.radius}
+                    fill="#d8e8f244"
+                    stroke="#d8e8f299"
+                    strokeWidth={2}
+                  />
+                ))}
+                {(w.torpedoes ?? [])
+                  .filter((t) => !t.resolved)
+                  .map((t, idx) => {
+                    const spd = Math.hypot(t.vx, t.vz) || 1
+                    const ux = t.vx / spd
+                    const uz = t.vz / spd
+                    const hostile = t.team !== b.team
+                    return (
+                      <line
+                        key={'tp-' + idx}
+                        x1={t.x - ux * 10}
+                        y1={t.z - uz * 10}
+                        x2={t.x + ux * 6}
+                        y2={t.z + uz * 6}
+                        stroke={hostile ? '#ff5c4d' : '#6df0ff'}
+                        strokeWidth={hostile ? 4.5 : 3.5}
+                        strokeLinecap="round"
+                      />
+                    )
+                  })}
               </svg>
               {!isDuel &&
                 w.targets.map(
@@ -1790,8 +2262,8 @@ function App() {
                 <span className="era-badge era-postwar">
                   HMS 타이거: 전후 취역 (1959) · 2차대전 실전 미참가
                 </span>
-                <span className="era-badge era-planned">
-                  아사시오: v0.6 어뢰·연막 예정 (1차 고속·속사)
+                <span className="era-badge era-dd">
+                  아사시오: 3발 부채꼴 어뢰 (21km) · 연막 전개 가능
                 </span>
               </div>
               <p className="cmp-note">
@@ -1827,8 +2299,8 @@ function App() {
                   </span>
                 )}
                 {bookShip === 'asashio' && (
-                  <span className="era-badge era-planned">
-                    v0.6 어뢰·연막 예정 (1차 고속·속사)
+                  <span className="era-badge era-dd">
+                    구축함 특기 · 3발 부채꼴 어뢰 (21km) · 연막 전개
                   </span>
                 )}
                 <div className="spec-chip">
@@ -2229,8 +2701,8 @@ function App() {
                     <h2>사격 훈련과 해전</h2>
                     {!room && (
                       <p>
-                        <b>항모</b>에서 와스프·다이호 출격 훈련을 시작해요.
-                        함선 4척과 항공모함을 구석구석 살펴보려면{' '}
+                        <b>항모</b>에서 와스프·다이호 출격 훈련을 시작해요. 함선
+                        4척과 항공모함을 구석구석 살펴보려면{' '}
                         <b>대백과 → 3D 전시실</b>을 눌러요. 돌아올 때까지 혼자
                         하던 전투는 멈춰요.
                       </p>
@@ -2240,9 +2712,10 @@ function App() {
                       동안에도 바다에서는 시간이 흘러요.
                     </p>
                     <p>
-                      오른쪽 위 버튼으로 <b>함선</b>(아이오와·HMS 타이거·비스마르크·아사시오),{' '}
-                      <b>날씨</b>(맑음·안개·폭풍우·태풍), <b>소리/음량</b>,{' '}
-                      <b>전체화면</b>을 바꿀 수 있어요.
+                      오른쪽 위 버튼으로 <b>함선</b>(아이오와·HMS
+                      타이거·비스마르크·아사시오), <b>날씨</b>
+                      (맑음·안개·폭풍우·태풍), <b>소리/음량</b>, <b>전체화면</b>
+                      을 바꿀 수 있어요.
                     </p>
                     <p>
                       파도가 높은 <b>폭풍우·태풍</b>에서는 속력이 줄고 바람에
@@ -2265,6 +2738,13 @@ function App() {
                       나가고, 전함·순양함은 가까워지면 부포가 자동으로 발사돼요.
                     </p>
                     <p>
+                      <b>아사시오(구축함)</b>는 훈련과 해전 모두에서 사거리{' '}
+                      <b>21 km</b> 안에 <b>어뢰(T)</b> 3발을 부채꼴로 쏘고,{' '}
+                      <b>연막(G)</b>을 펼쳐 <b>양쪽 모두의 주포 명중률</b>을
+                      낮출 수 있어요(어뢰는 연막 영향을 받지 않아요). 적 어뢰
+                      경보가 뜨면 바로 옆으로 크게 꺾어 피하세요!
+                    </p>
+                    <p>
                       해전에서 적함과 <b>충돌</b>하면 상대 속도에 따라 양쪽
                       내구도가 깎이고 배가 밀려나요. 아군이나 협동 훈련에서는
                       피해 없이 살짝 밀려나요.
@@ -2280,7 +2760,7 @@ function App() {
                       다음 판 함선을 바로 바꿀 수 있어요.
                     </p>
                     <p>
-                      M 해도　 R 시점 복귀　 F 수상기
+                      M 해도　 R 시점 복귀　 F 수상기　 T 어뢰　 G 연막
                       <br />
                       {room
                         ? '함께 플레이할 때는 시간이 계속 흘러요.'
