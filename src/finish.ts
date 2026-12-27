@@ -1,4 +1,5 @@
 import * as T from 'three'
+import type { ShipClass } from './sim'
 
 // All surface maps are painted once, in local coordinates. No downloaded textures.
 function surface(
@@ -60,7 +61,76 @@ function runoff(
   ctx.fillRect(x - radius, y, radius * 2, length)
 }
 
-function hullPaint() {
+function hullPaint(kind: ShipClass) {
+  if (kind === 'bismarck') {
+    return surface(4096, 256, 1941, (ctx, r) => {
+      const gradient = ctx.createLinearGradient(0, 0, 0, 256)
+      for (const [offset, c] of [
+        [0, '#626f78'],
+        [0.06, '#76828b'],
+        [0.32, '#5c6872'],
+        [0.58, '#4a5660'],
+        [0.71, '#36414a'],
+        [0.75, '#1d242a'],
+        [0.91, '#171d22'],
+        [0.92, '#682f29'],
+        [1, '#582520'],
+      ] as const)
+        gradient.addColorStop(offset, c)
+      ctx.fillStyle = gradient
+      ctx.fillRect(0, 0, 4096, 256)
+      ctx.save()
+      ctx.globalAlpha = 0.56
+      plates(ctx, r, 42, 175)
+      ctx.restore()
+      for (let x = 0; x < 4096; x += 2 + r() * 6) {
+        runoff(
+          ctx,
+          x,
+          0,
+          30 + r() * 130,
+          1 + r() * 3.5,
+          r() < 0.5 ? '#1b26310e' : '#edf4f70f',
+        )
+        runoff(
+          ctx,
+          x,
+          182 + r() * 34,
+          24,
+          r() * 6,
+          r() < 0.5 ? '#182b333d' : '#9bb3b628',
+        )
+      }
+      function oxide(x: number, y: number, length: number) {
+        runoff(ctx, x, y, length, 5, '#683b2644')
+        runoff(ctx, x - 1, y, length * 0.82, 2, '#914d2490')
+        runoff(ctx, x, y, 5, 5.5, '#683a1a80')
+      }
+      oxide(1020, 84, 22)
+      oxide(2340, 42, 26)
+      oxide(3310, 84, 18)
+      const drains: number[] = []
+      for (let x = 310; x < 3620; x += 98 + Math.round(r() * 52)) {
+        ctx.fillStyle = '#1f262c'
+        ctx.fillRect(x - 5, 32, 11, 5)
+        ctx.fillStyle = '#9aa3a7'
+        ctx.fillRect(x - 5, 30, 11, 2)
+        runoff(ctx, x, 37, 12 + r() * 20, 2.5, '#2b384236')
+        drains.push(x)
+      }
+      for (const [index, length] of [
+        [4, 28],
+        [14, 34],
+        [24, 24],
+      ]) {
+        if (index < drains.length) oxide(drains[index], 37, length)
+      }
+      for (let j = 0; j < 680; j++) {
+        ctx.fillStyle = r() < 0.5 ? '#2b343d48' : '#c6cbd03a'
+        ctx.fillRect(r() * 4096, r() * 202, r() * 3.5, 1)
+      }
+    })
+  }
   return surface(4096, 256, 761, (ctx, r) => {
     const gradient = ctx.createLinearGradient(0, 0, 0, 256)
     for (const [offset, c] of [
@@ -144,14 +214,14 @@ function hullPaint() {
     }
   })
 }
-function timber() {
-  return surface(4096, 512, 287, (ctx, r) => {
-    ctx.fillStyle = '#3e4446'
+function timber(kind: ShipClass) {
+  return surface(4096, 512, kind === 'bismarck' ? 409 : 287, (ctx, r) => {
+    ctx.fillStyle = kind === 'bismarck' ? '#4a4337' : '#3e4446'
     ctx.fillRect(0, 0, 4096, 512)
     for (let z = 0; z < 512; z += 7) {
       for (let x = -Math.floor(120 * r()); x < 4096; x += 126) {
-        const c = 111 + Math.floor(r() * 39)
-        ctx.fillStyle = 'rgb(' + c + ',' + (c - 11) + ',' + (c - 28) + ')'
+        const c = (kind === 'bismarck' ? 128 : 111) + Math.floor(r() * 36)
+        ctx.fillStyle = 'rgb(' + c + ',' + (c - 12) + ',' + (c - 30) + ')'
         ctx.fillRect(x, z, 125, 6)
         ctx.fillStyle = '#e7d7ad55'
         ctx.fillRect(x, z, 125, 1)
@@ -159,9 +229,12 @@ function timber() {
         ctx.fillRect(x + 3, z + 3, 1.5, 1.5)
       }
     }
-    ctx.scale(128, 128)
-    ctx.translate(16, 2)
-    for (const x of [-9.95, 6.36, 8.92]) {
+    ctx.save()
+    ctx.scale(128, kind === 'bismarck' ? 512 / 4.6 : 128)
+    ctx.translate(16, kind === 'bismarck' ? 2.3 : 2)
+    const turrets =
+      kind === 'bismarck' ? [-10.0, -6.8, 6.8, 10.0] : [-9.95, 6.36, 8.92]
+    for (const x of turrets) {
       const g = ctx.createRadialGradient(x, 0, 0.84, x, 0, 1.39)
       g.addColorStop(0, '#121e25ee')
       g.addColorStop(1, '#24282a00')
@@ -171,7 +244,9 @@ function timber() {
     ctx.shadowColor = '#131e24'
     ctx.shadowBlur = 48
     ctx.fillStyle = '#222731'
-    ctx.fillRect(-7.98, -1.16, 13.92, 2.32)
+    if (kind === 'bismarck') ctx.fillRect(-5.6, -1.35, 11.1, 2.7)
+    else ctx.fillRect(-7.98, -1.16, 13.92, 2.32)
+    ctx.restore()
   })
 }
 function steelPaint() {
@@ -198,16 +273,22 @@ function steelPaint() {
   return t
 }
 
-export function navalFinish() {
+const cache = new Map<ShipClass, T.MeshStandardMaterial>()
+let sharedSteel: T.CanvasTexture | null = null
+
+export function navalFinish(kind: ShipClass = 'iowa') {
+  const existing = cache.get(kind)
+  if (existing) return existing
   const mat = new T.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.57,
     metalness: 0.18,
     side: T.DoubleSide,
   })
-  const hull = hullPaint(),
-    deck = timber(),
-    steel = steelPaint()
+  const hull = hullPaint(kind),
+    deck = timber(kind),
+    steel = (sharedSteel ??= steelPaint())
+  mat.customProgramCacheKey = () => 'naval-' + kind
   mat.onBeforeCompile = (shader) => {
     const vary =
       'varying vec3 vFinish; varying vec3 vPart; varying vec3 vFace;\n'
@@ -215,6 +296,7 @@ export function navalFinish() {
       hull: { value: hull },
       deck: { value: deck },
       steel: { value: steel },
+      flipNumeral: { value: kind === 'iowa' ? 1 : 0 },
     })
     shader.vertexShader =
       'attribute vec3 finish;\n' +
@@ -227,7 +309,7 @@ export function navalFinish() {
       )
     shader.fragmentShader =
       vary +
-      'uniform sampler2D hull,deck,steel;\n' +
+      'uniform sampler2D hull,deck,steel;\nuniform float flipNumeral;\n' +
       shader.fragmentShader
         .replace(
           '#include <color_fragment>',
@@ -243,7 +325,7 @@ export function navalFinish() {
     diffuseColor.rgb*=texture2D(deck,vFinish.xy).rgb;
    }else if(vFinish.z>.5){
     vec2 uvHull=vFinish.xy;
-    if(vPart.z<0.){
+    if(flipNumeral>.5&&vPart.z<0.){
       float x=uvHull.x*4096.;
       if(x>3676.&&x<3796.)uvHull.x=(7472.-x)/4096.;
       if(x>124.&&x<216.)uvHull.x=(340.-x)/4096.;
@@ -279,5 +361,6 @@ export function navalFinish() {
    #include <opaque_fragment>`,
         )
   }
+  cache.set(kind, mat)
   return mat
 }

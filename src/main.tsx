@@ -18,15 +18,103 @@ import {
   HelpCircle,
   Navigation,
   Check,
+  Swords,
+  Target,
+  AlertTriangle,
+  Ship,
+  Volume2,
+  VolumeX,
 } from 'lucide-react'
-import { start, spawn, step, command, FULL_SPEED, type World } from './sim'
+import {
+  start,
+  spawn,
+  duel,
+  step,
+  command,
+  FULL_SPEED,
+  type World,
+  type ShipClass,
+} from './sim'
 import { view } from './view'
+import { createAudio } from './audio'
 import './style.css'
 
-const solo = () => {
+const shipMeta: Record<
+  ShipClass,
+  {
+    code: string
+    role: string
+    name: string
+    en: string
+    speedKn: number
+    tabs: [string, string, string, string]
+    facts: [string, string][]
+  }
+> = {
+  iowa: {
+    code: 'BB-61',
+    role: '전함',
+    name: '아이오와',
+    en: 'USS IOWA',
+    speedKn: 33,
+    tabs: ['전경', '주포', '함교', '수상기'],
+    facts: [
+      [
+        '아이오와급 전함',
+        '1944년의 아이오와를 바탕으로 만든 관찰용 모형이에요. 손가락이나 마우스로 돌려 보세요.',
+      ],
+      [
+        '주포 · 16인치',
+        '포탑 하나에 포신이 세 개씩 있어요. 앞쪽 두 곳과 뒤쪽 한 곳을 합치면 모두 아홉 문이에요.',
+      ],
+      [
+        '함교와 마스트',
+        '함교에서는 항로를 살피고 배를 지휘해요. 높이 솟은 마스트에는 먼 곳을 살피는 장비가 있어요.',
+      ],
+      [
+        '함미의 수상기',
+        '배 뒤쪽 발사기에서 출발해요. 돌아올 때는 바다에 내려앉고, 배의 기중기로 끌어올려요.',
+      ],
+    ],
+  },
+  bismarck: {
+    code: '1941',
+    role: '전함',
+    name: '비스마르크',
+    en: 'BISMARCK',
+    speedKn: 30,
+    tabs: ['전경', '주포', '함교', '연돌·수상기'],
+    facts: [
+      [
+        '비스마르크급 전함',
+        '1941년의 비스마르크를 바탕으로 만든 관찰용 모형이에요. 넓은 선체와 짙은 회색 포탑 지붕이 특징이에요.',
+      ],
+      [
+        '주포 · 38cm',
+        '포탑 하나에 포신이 두 개씩 있어요. 앞쪽 두 곳과 뒤쪽 두 곳을 합치면 모두 여덟 문이에요.',
+      ],
+      [
+        '장갑 함교와 거리측정기',
+        '계단식으로 솟은 튼튼한 함교 위에는 적의 거리를 재는 광학 측정기가 올라가 있어요.',
+      ],
+      [
+        '단일 연돌과 수상기',
+        '가운데의 커다란 굴뚝 하나와 선체 중앙의 수상기 발사대가 비스마르크만의 실루엣을 만들어요.',
+      ],
+    ],
+  },
+}
+
+let ship: ShipClass = 'iowa'
+const solo = (s: ShipClass = ship) => {
   const w = start()
-  w.boats.push(spawn(0))
+  w.boats.push(spawn(0, { ship: s }))
   return w
+}
+type Notice = {
+  text: string
+  tone: 'hit' | 'glance' | 'miss' | 'hurt'
+  until: number
 }
 let w = solo(),
   slot = 0,
@@ -36,6 +124,12 @@ let w = solo(),
   panel = '',
   focus = 0,
   wide = false
+let notice: Notice | null = null
+const seenLaunched = new Set<string>()
+const seenResolved = new Set<string>()
+let prevOutcome: World['outcome'] = 'playing'
+const sfx = createAudio()
+let muted = false
 let room: import('@colyseus/sdk').Room | null = null
 let previous: World | undefined
 let received = 0
@@ -43,6 +137,14 @@ let error = '',
   busy = false
 const endpoint = import.meta.env.VITE_GAME_URL as string | undefined
 const me = () => w.boats.find((b) => b.slot === slot) ?? w.boats[0]
+const shotKey = (s: World['shots'][number]) =>
+  `${s.from}:${s.x.toFixed(1)}:${s.z.toFixed(1)}:${s.tx.toFixed(1)}:${s.tz.toFixed(1)}`
+const resetFeedback = () => {
+  notice = null
+  seenLaunched.clear()
+  seenResolved.clear()
+  prevOutcome = 'playing'
+}
 const canvas = document.createElement('canvas')
 document.body.prepend(canvas)
 const world = (() => {
@@ -71,6 +173,11 @@ function act(k: string, v?: unknown) {
     dusk = !dusk
     return
   }
+  if (k === 'mute') {
+    sfx.unlock()
+    muted = sfx.toggleMute()
+    return
+  }
   if (k === 'map') {
     wide = !wide
     world.reset(wide)
@@ -95,12 +202,53 @@ function act(k: string, v?: unknown) {
     }
     return
   }
+  if (k === 'ship') {
+    if (room) return
+    ship = ship === 'iowa' ? 'bismarck' : 'iowa'
+    if (w.mode === 'duel') {
+      w = duel(w.difficulty, ship)
+      target = 1
+    } else {
+      w = solo(ship)
+      target = 0
+    }
+    slot = 0
+    stopped = false
+    resetFeedback()
+    close()
+    world.reset((wide = false))
+    return
+  }
+  if (k === 'mode') {
+    if (room) return
+    if (v === 'training') {
+      w = solo(ship)
+      slot = 0
+      target = 0
+    } else {
+      w = duel(v === 'normal' ? 'normal' : 'easy', ship)
+      slot = 0
+      target = 1
+    }
+    stopped = false
+    resetFeedback()
+    close()
+    world.reset((wide = false))
+    return
+  }
   if (k === 'again') {
     if (room) room.send(k)
     else {
-      w = solo()
-      target = 0
+      if (w.mode === 'duel') {
+        w = duel(w.difficulty, ship)
+        target = 1
+      } else {
+        w = solo(ship)
+        target = 0
+      }
+      slot = 0
       stopped = false
+      resetFeedback()
       close()
       world.reset((wide = false))
     }
@@ -124,6 +272,7 @@ async function join(invite: string, code: string) {
     room = r
     previous = undefined
     received = 0
+    resetFeedback()
     r.onMessage('slot', (s: number) => {
       slot = s
     })
@@ -137,7 +286,9 @@ async function join(invite: string, code: string) {
       if (room === r) {
         room = null
         slot = 0
-        w = solo()
+        ship = 'iowa'
+        w = solo('iowa')
+        resetFeedback()
         panel = 'crew'
         error = '연결이 끊겼어요.'
       }
@@ -184,18 +335,90 @@ function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000)
   last = now
   if (!room && !stopped && !panel) step(w, dt)
-  if (!w.targets[target].hp)
-    target = Math.max(
-      0,
-      w.targets.findIndex((t) => t.hp),
-    )
+  const playerBoat = me()
+  const playerTeam = playerBoat?.team ?? 0
+  if (playerBoat) {
+    for (const s of w.shots) {
+      const key = shotKey(s)
+      if (!s.resolved && !seenLaunched.has(key)) {
+        seenLaunched.add(key)
+        if (s.age <= 0.35) {
+          const shooter = w.boats.find((o) => o.slot === s.from)
+          const dist = Math.hypot(s.x - playerBoat.x, s.z - playerBoat.z)
+          sfx.salvo(
+            shooter?.ship === 'bismarck' ? 2 : 3,
+            dist,
+            s.team !== playerTeam,
+          )
+          if (s.from === slot) world.shake(0.32)
+          if (w.mode === 'duel' && s.team !== playerTeam) sfx.warning()
+        }
+      }
+      if (s.resolved && !seenResolved.has(key)) {
+        seenResolved.add(key)
+        const dist = Math.hypot(s.tx - playerBoat.x, s.tz - playerBoat.z)
+        if (w.mode === 'duel' && (s.result === 'hit' || s.result === 'glance')) {
+          const playerHurt = s.team !== playerTeam
+          sfx.hit(s.result === 'glance', playerHurt, dist)
+          if (playerHurt) world.shake(s.result === 'hit' ? 0.55 : 0.25)
+        } else {
+          sfx.splash(dist)
+        }
+        if (w.mode === 'duel') {
+          if (s.team === playerTeam) {
+            if (s.result === 'hit')
+              notice = {
+                text: '명중! -' + s.damage,
+                tone: 'hit',
+                until: now + 1500,
+              }
+            else if (s.result === 'glance')
+              notice = {
+                text: '장갑 방호! -' + s.damage,
+                tone: 'glance',
+                until: now + 1500,
+              }
+            else notice = { text: '빗나감', tone: 'miss', until: now + 1300 }
+          } else {
+            if (s.damage > 0)
+              notice = {
+                text: '피격! -' + s.damage,
+                tone: 'hurt',
+                until: now + 1600,
+              }
+            else notice = { text: '회피 성공!', tone: 'hit', until: now + 1300 }
+          }
+        }
+      }
+    }
+  }
+  if (w.mode === 'training') {
+    if (w.targets.length > 0 && !w.targets[target]?.hp)
+      target = Math.max(
+        0,
+        w.targets.findIndex((t) => t.hp),
+      )
+  } else {
+    const foe =
+      w.boats.find(
+        (o) => o.slot === target && o.team !== playerTeam && o.hp > 0,
+      ) ?? w.boats.find((o) => o.team !== playerTeam && o.hp > 0)
+    if (foe) target = foe.slot
+    if (notice && now >= notice.until) notice = null
+  }
+  if (prevOutcome === 'playing' && w.outcome !== 'playing') {
+    sfx.outcome(w.outcome)
+  }
+  prevOutcome = w.outcome
   const display = displayState(now)
   const player = display.boats.find((b) => b.slot === slot)
   if (player) world.draw(display, player, target, dusk, focus)
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
+addEventListener('pointerdown', () => sfx.unlock(), { passive: true })
 addEventListener('keydown', (e) => {
+  sfx.unlock()
   if (e.target instanceof HTMLInputElement || e.repeat) return
   if (e.key === 'Escape') {
     if (panel) close()
@@ -214,24 +437,6 @@ addEventListener('keydown', (e) => {
     act(key)
   }
 })
-const facts = [
-  [
-    '아이오와급 전함',
-    '1944년의 아이오와를 바탕으로 만든 관찰용 모형이에요. 손가락이나 마우스로 돌려 보세요.',
-  ],
-  [
-    '주포 · 16인치',
-    '포탑 하나에 포신이 세 개씩 있어요. 앞쪽 두 곳과 뒤쪽 한 곳을 합치면 모두 아홉 문이에요.',
-  ],
-  [
-    '함교와 마스트',
-    '함교에서는 항로를 살피고 배를 지휘해요. 높이 솟은 마스트에는 먼 곳을 살피는 장비가 있어요.',
-  ],
-  [
-    '함미의 수상기',
-    '배 뒤쪽 발사기에서 출발해요. 돌아올 때는 바다에 내려앉고, 배의 기중기로 끌어올려요.',
-  ],
-]
 function App() {
   const [, refresh] = useState(0)
   useEffect(() => {
@@ -240,8 +445,24 @@ function App() {
   }, [])
   const b = me()
   if (!b) return null
+  const myMeta = shipMeta[b.ship]
+  const isDuel = w.mode === 'duel'
+  const enemy = isDuel
+    ? (w.boats.find((o) => o.slot === target && o.team !== b.team) ??
+      w.boats.find((o) => o.team !== b.team))
+    : undefined
+  const enemyMeta = enemy ? shipMeta[enemy.ship] : undefined
   const hit = w.targets.reduce((n, t) => n + 3 - t.hp, 0)
   const blocked = !room && (stopped || !!panel)
+  const incoming =
+    isDuel &&
+    w.outcome === 'playing' &&
+    !panel &&
+    !stopped &&
+    w.shots.some((s) => !s.resolved && s.team !== b.team)
+  const fireDisabled = isDuel
+    ? blocked || b.reload > 0 || b.hp <= 0 || !enemy || enemy.hp <= 0
+    : blocked || b.reload > 0 || !w.targets[target]?.hp
   return (
     <>
       <header>
@@ -254,6 +475,40 @@ function App() {
           </div>
         </div>
         <div className="tools">
+          {!room && (
+            <button title="함선 변경" onClick={() => act('ship')}>
+              <Ship />
+              {myMeta.name}
+            </button>
+          )}
+          {!room &&
+            (isDuel ? (
+              <>
+                <button
+                  title="난이도 변경"
+                  onClick={() =>
+                    act('mode', w.difficulty === 'easy' ? 'normal' : 'easy')
+                  }
+                >
+                  {w.difficulty === 'easy' ? '초급' : '중급'}
+                </button>
+                <button
+                  title="사격 훈련으로"
+                  onClick={() => act('mode', 'training')}
+                >
+                  <Target />
+                  훈련
+                </button>
+              </>
+            ) : (
+              <button
+                title="해전 시작"
+                onClick={() => act('mode', 'easy')}
+              >
+                <Swords />
+                해전
+              </button>
+            ))}
           {endpoint && (
             <button onClick={() => act('crew')}>
               <Users />
@@ -262,6 +517,12 @@ function App() {
           )}
           <button title="시간대 변경" onClick={() => act('time')}>
             {dusk ? <Sunset /> : <Sun />}
+          </button>
+          <button
+            title={muted ? '소리 켜기' : '소리 끄기'}
+            onClick={() => act('mute')}
+          >
+            {muted ? <VolumeX /> : <Volume2 />}
           </button>
           <button title="조작법" onClick={() => act('help')}>
             <HelpCircle />
@@ -278,20 +539,75 @@ function App() {
       </header>
       {!panel && (
         <div className="objective">
-          <small>
-            {room ? '협동 훈련  ·  ' + w.boats.length + ' / 8' : '사격 훈련'}{' '}
-            &nbsp; / &nbsp; 01
-          </small>
-          <strong>
-            해상 표적 맞히기 <em>{hit} / 15</em>
-          </strong>
-          <div className="bars">
-            {w.targets.map((t, i) => (
-              <i key={i}>
-                <u style={{ width: ((3 - t.hp) / 3) * 100 + '%' }} />
-              </i>
-            ))}
-          </div>
+          {isDuel ? (
+            <>
+              <small>
+                싱글 해전 &nbsp; · &nbsp;{' '}
+                {w.difficulty === 'easy' ? '초급' : '중급'}
+              </small>
+              <div className="hp-row">
+                <span>{myMeta.name}</span>
+                <em>
+                  {b.hp} / {b.maxHp}
+                </em>
+              </div>
+              <div className="bars">
+                <i className="hp-track">
+                  <u
+                    className="hp-ally"
+                    style={{ width: (b.hp / b.maxHp) * 100 + '%' }}
+                  />
+                </i>
+              </div>
+              {enemy && enemyMeta && (
+                <>
+                  <div className="hp-row enemy">
+                    <span>{enemyMeta.name}</span>
+                    <em>
+                      {enemy.hp} / {enemy.maxHp}
+                    </em>
+                  </div>
+                  <div className="bars">
+                    <i className="hp-track">
+                      <u
+                        className="hp-enemy"
+                        style={{
+                          width: (enemy.hp / enemy.maxHp) * 100 + '%',
+                        }}
+                      />
+                    </i>
+                  </div>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <small>
+                {room ? '협동 훈련  ·  ' + w.boats.length + ' / 8' : '사격 훈련'}{' '}
+                &nbsp; / &nbsp; 01
+              </small>
+              <strong>
+                해상 표적 맞히기 <em>{hit} / 15</em>
+              </strong>
+              <div className="bars">
+                {w.targets.map((t, i) => (
+                  <i key={i}>
+                    <u style={{ width: ((3 - t.hp) / 3) * 100 + '%' }} />
+                  </i>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {!panel && (incoming || notice) && (
+        <div className="alerts">
+          {incoming && (
+            <div className="alert warn">
+              <AlertTriangle size={17} />적 포탄 접근! 선회로 회피
+            </div>
+          )}
+          {notice && <div className={'alert ' + notice.tone}>{notice.text}</div>}
         </div>
       )}
       {!panel &&
@@ -299,18 +615,29 @@ function App() {
         !b.goal &&
         b.speed === 0 &&
         !w.shots.length &&
-        hit === 0 &&
-        b.flight === 0 && (
-          <div className="hint">바다를 눌러 이동 · 드래그로 둘러보기</div>
-        )}
+        (isDuel ? (
+          w.time < 5 && (
+            <div className="hint">
+              적 포탄의 붉은 원을 보고 선회해 피하세요
+            </div>
+          )
+        ) : (
+          hit === 0 &&
+          b.flight === 0 && (
+            <div className="hint">바다를 눌러 이동 · 드래그로 둘러보기</div>
+          )
+        ))}
       {!panel && (
         <footer>
           <section className="info">
-            <small>BB-61 &nbsp; / &nbsp; 전함</small>
-            <b>아이오와</b>
+            <small>
+              {myMeta.code} &nbsp; / &nbsp; {myMeta.role}
+            </small>
+            <b>{myMeta.name}</b>
             <span>
-              <Navigation size={15} /> {Math.round((b.speed / FULL_SPEED) * 33)}{' '}
-              kn &nbsp; · &nbsp;{' '}
+              <Navigation size={15} />{' '}
+              {Math.round((b.speed / FULL_SPEED) * myMeta.speedKn)} kn &nbsp; ·
+              &nbsp;{' '}
               {String(
                 ((Math.round((b.yaw * 180) / Math.PI + 90) % 360) + 360) % 360,
               ).padStart(3, '0')}
@@ -333,7 +660,7 @@ function App() {
             <button
               className="fire"
               onClick={() => act('fire')}
-              disabled={blocked || b.reload > 0 || !w.targets[target].hp}
+              disabled={fireDisabled}
             >
               <Crosshair />
               {b.reload > 0 ? Math.ceil(b.reload) + '초' : '주포 발사'}
@@ -362,53 +689,100 @@ function App() {
                 ])
               }}
             >
-              {w.targets.map(
-                (t, i) =>
-                  t.hp > 0 && (
-                    <button
-                      aria-label={'표적 ' + (i + 1)}
+              {!isDuel &&
+                w.targets.map(
+                  (t, i) =>
+                    t.hp > 0 && (
+                      <button
+                        aria-label={'표적 ' + (i + 1)}
+                        key={i}
+                        className={target === i ? 'picked' : ''}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          target = i
+                        }}
+                        style={{
+                          left: 50 + t.x / 4.2 + '%',
+                          top: 50 + t.z / 4.2 + '%',
+                        }}
+                      />
+                    ),
+                )}
+              {isDuel &&
+                w.shots
+                  .filter((s) => !s.resolved && s.team !== b.team)
+                  .map((s, i) => (
+                    <span
                       key={i}
-                      className={target === i ? 'picked' : ''}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        target = i
-                      }}
+                      className="incoming-dot"
                       style={{
-                        left: 50 + t.x / 4.2 + '%',
-                        top: 50 + t.z / 4.2 + '%',
+                        left: 50 + s.tx / 4.2 + '%',
+                        top: 50 + s.tz / 4.2 + '%',
                       }}
                     />
-                  ),
-              )}
-              {w.boats.map((p) => (
-                <Navigation
-                  key={p.slot}
-                  size={15}
-                  fill={p === b ? 'white' : 'cyan'}
-                  style={{
-                    left: 50 + p.x / 4.2 + '%',
-                    top: 50 + p.z / 4.2 + '%',
-                    transform:
-                      'translate(-50%,-50%) rotate(' +
-                      (45 + (p.yaw * 180) / Math.PI) +
-                      'deg)',
-                  }}
-                />
-              ))}
+                  ))}
+              {w.boats.map((p) => {
+                const isFoe = p.team !== b.team
+                if (isDuel && isFoe && p.hp <= 0) return null
+                return isFoe ? (
+                  <button
+                    key={p.slot}
+                    aria-label={'적함 ' + shipMeta[p.ship].name}
+                    className={
+                      'enemy-mark' + (target === p.slot ? ' picked' : '')
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      target = p.slot
+                    }}
+                    style={{
+                      left: 50 + p.x / 4.2 + '%',
+                      top: 50 + p.z / 4.2 + '%',
+                    }}
+                  >
+                    <Navigation
+                      size={15}
+                      fill="#ff6f5b"
+                      color="#ffd4cc"
+                      style={{
+                        position: 'static',
+                        transform:
+                          'rotate(' + (45 + (p.yaw * 180) / Math.PI) + 'deg)',
+                      }}
+                    />
+                  </button>
+                ) : (
+                  <Navigation
+                    key={p.slot}
+                    size={15}
+                    fill={p === b ? 'white' : 'cyan'}
+                    style={{
+                      left: 50 + p.x / 4.2 + '%',
+                      top: 50 + p.z / 4.2 + '%',
+                      transform:
+                        'translate(-50%,-50%) rotate(' +
+                        (45 + (p.yaw * 180) / Math.PI) +
+                        'deg)',
+                    }}
+                  />
+                )
+              })}
             </div>
           </section>
         </footer>
       )}
       {panel === 'book' && (
         <aside>
-          <small>함선 대백과 &nbsp; / &nbsp; USS IOWA</small>
+          <small>
+            함선 대백과 &nbsp; / &nbsp; {myMeta.en}
+          </small>
           <button className="close" onClick={close} title="닫기">
             <X />
           </button>
-          <h2>{facts[focus][0]}</h2>
-          <p>{facts[focus][1]}</p>
+          <h2>{myMeta.facts[focus][0]}</h2>
+          <p>{myMeta.facts[focus][1]}</p>
           <div className="tabs">
-            {['전경', '주포', '함교', '수상기'].map((n, i) => (
+            {myMeta.tabs.map((n, i) => (
               <button
                 className={i === focus ? 'active' : ''}
                 key={n}
@@ -423,25 +797,73 @@ function App() {
           </div>
         </aside>
       )}
-      {stopped && !panel && !w.win && (
+      {stopped && !panel && w.outcome === 'playing' && (
         <button className="resume" onClick={() => act('pause')}>
           <Play />
           관찰 중 · 계속하기
         </button>
       )}
-      {(w.win || panel === 'help' || panel === 'crew') && (
+      {(w.outcome !== 'playing' || panel === 'help' || panel === 'crew') && (
         <div className="shade">
           <section className="modal">
-            {w.win ? (
-              <>
-                <Check />
-                <h2>모든 표적 명중!</h2>
-                <p>내가 맞힌 포탄은 {b.score}발이에요.</p>
-                <button onClick={() => act('again')}>
-                  <RotateCcw />
-                  다시 훈련하기
-                </button>
-              </>
+            {w.outcome !== 'playing' ? (
+              isDuel ? (
+                <>
+                  {w.outcome === 'win' ? (
+                    <Check />
+                  ) : (
+                    <AlertTriangle color="#ff8e7a" />
+                  )}
+                  <h2>
+                    {w.outcome === 'win'
+                      ? '해전 승리!'
+                      : w.outcome === 'draw'
+                        ? '동시 전투 불능!'
+                        : '전투 불능'}
+                  </h2>
+                  <p>
+                    {w.outcome === 'win'
+                      ? (enemyMeta ? enemyMeta.name + '를' : '적함을') +
+                        ' 제압했어요.'
+                      : w.outcome === 'draw'
+                        ? '두 함선이 동시에 전투력을 잃었어요.'
+                        : '다음에는 붉은 예고 원을 보고 선회해 보세요.'}
+                  </p>
+                  <p className="summary">
+                    명중 {b.score}발 · 남은 내구도 {b.hp} · {Math.round(w.time)}
+                    초
+                  </p>
+                  <div className="modal-actions">
+                    <button onClick={() => act('again')}>
+                      <RotateCcw />
+                      다시 도전
+                    </button>
+                    {w.outcome === 'win' && w.difficulty === 'easy' && (
+                      <button
+                        className="accent-btn"
+                        onClick={() => act('mode', 'normal')}
+                      >
+                        <Swords />
+                        중급 도전
+                      </button>
+                    )}
+                    <button onClick={() => act('mode', 'training')}>
+                      <Target />
+                      훈련으로
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <Check />
+                  <h2>모든 표적 명중!</h2>
+                  <p>내가 맞힌 포탄은 {b.score}발이에요.</p>
+                  <button onClick={() => act('again')}>
+                    <RotateCcw />
+                    다시 훈련하기
+                  </button>
+                </>
+              )
             ) : (
               <>
                 <button className="close" title="닫기" onClick={close}>
@@ -450,15 +872,18 @@ function App() {
                 {panel === 'help' ? (
                   <>
                     <small>함장 안내서</small>
-                    <h2>다섯 표적을 세 번씩!</h2>
+                    <h2>사격 훈련과 1대1 해전</h2>
                     <p>
-                      오른쪽 해도의 빨간 점을 누르면 표적이 선택돼요. 주포 발사
-                      버튼이나 스페이스 키로 포탄을 쏘세요. 재장전에는 3초가
-                      걸려요.
+                      오른쪽 위 <b>함선 변경</b> 버튼으로 아이오와와
+                      비스마르크를 바꿀 수 있어요. <b>훈련</b>에서는 해도의
+                      빨간 점을 눌러 표적을 선택하고 주포 발사나 스페이스 키로
+                      쏘세요.
                     </p>
                     <p>
-                      바다를 누르면 이동하고 배를 누르면 자세히 볼 수 있어요.
-                      드래그로 회전하고 휠이나 두 손가락으로 확대하세요.
+                      <b>해전</b>에서는 오른쪽 위 <b>해전</b> 버튼으로 상대
+                      전함과 겨룰 수 있어요. 적 포탄이 날아오면 바다에 붉은
+                      원이 생기니, 원이 차오르기 전에 바다를 눌러 선회해
+                      피하세요.
                     </p>
                     <p>
                       M 해도　 R 시점 복귀　 F 수상기
@@ -494,8 +919,10 @@ function App() {
                         const r = room
                         room = null
                         void r?.leave()
-                        w = solo()
+                        ship = 'iowa'
+                        w = solo('iowa')
                         slot = 0
+                        resetFeedback()
                         close()
                       }}
                     >

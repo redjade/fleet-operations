@@ -93,7 +93,8 @@ button,
 aside,
 .modal,
 .radar,
-.hint {
+.hint,
+.alert {
   background: var(--panel);
   border: var(--line);
   box-shadow: 0 5px 18px #00193921;
@@ -155,6 +156,83 @@ u {
   display: block;
   height: 100%;
   background: var(--gold);
+}
+.hp-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  font-size: 13px;
+  font-weight: 700;
+  margin: 8px 0 4px;
+}
+.hp-row.enemy em {
+  color: #ff9a8b;
+}
+.hp-track {
+  height: 8px;
+}
+.hp-ally {
+  background: linear-gradient(90deg, #4db4ff, #80dcff);
+  transition: width 0.2s;
+}
+.hp-enemy {
+  background: linear-gradient(90deg, #f05242, #ff8a75);
+  transition: width 0.2s;
+}
+.alerts {
+  position: absolute;
+  top: calc(4% + 70px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.alert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 18px;
+  border-radius: 50px;
+  font-size: 14px;
+  font-weight: 800;
+}
+.alert.warn {
+  background: #5b1d1ae6;
+  border-color: #ff8e7a;
+  color: #ffe6e1;
+  animation: pulse 0.9s infinite alternate;
+}
+.alert.hit {
+  background: #143f35e6;
+  border-color: #6df0c2;
+  color: #dbfff2;
+}
+.alert.glance {
+  background: #4e3b17e6;
+  border-color: var(--gold);
+  color: #fff2cc;
+}
+.alert.miss {
+  background: #1b3446df;
+  border-color: #9ecce0;
+  color: #e4f4fc;
+}
+.alert.hurt {
+  background: #631b19e8;
+  border-color: #ff7966;
+  color: #ffe4e0;
+}
+@keyframes pulse {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.04);
+  }
 }
 .info {
   padding: 15px 21px;
@@ -241,7 +319,8 @@ nav svg {
   font-weight: bold;
 }
 .plot button,
-.plot svg {
+.plot svg,
+.plot .incoming-dot {
   position: absolute;
   transform: translate(-50%, -50%);
 }
@@ -258,7 +337,7 @@ nav svg {
   height: 26px;
   box-shadow: none;
 }
-.plot button:after {
+.plot button:not(.enemy-mark):after {
   content: '';
   width: 9px;
   height: 9px;
@@ -268,6 +347,21 @@ nav svg {
 }
 .plot .picked {
   border: 2px solid var(--gold);
+}
+.plot .enemy-mark {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+}
+.plot .incoming-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid #ff6b52;
+  background: #ff5b4a44;
+  pointer-events: none;
+  animation: pulse 0.65s infinite alternate;
 }
 aside {
   position: absolute;
@@ -289,6 +383,23 @@ p {
   color: #d9edf6;
   font-size: 15px;
   word-break: keep-all;
+}
+.summary {
+  color: var(--gold);
+  font-weight: 700;
+  font-size: 14px;
+}
+.modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.accent-btn,
+.accent-btn:hover:enabled {
+  background: #ffce68;
+  color: #112e43;
+  border-color: #ffedba;
 }
 h2 {
   margin-bottom: 8px;
@@ -376,6 +487,13 @@ a {
     top: calc(4% + 50px);
     min-width: 174px;
   }
+  .alerts {
+    top: calc(4% + 168px);
+  }
+  .alert {
+    padding: 7px 14px;
+    font-size: 13px;
+  }
   .resume {
     top: 26%;
   }
@@ -385,6 +503,9 @@ a {
     bottom: 0;
   }
   .objective {
+    top: 68px;
+  }
+  .alerts {
     top: 68px;
   }
   aside {

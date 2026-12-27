@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { FULL_SPEED, type Boat, type World } from './sim'
+import type { TurretRig } from './ship'
 
 // Billboards expand in view space, with depth testing against the ship and water.
 // All motion is sampled at simulation time so the camera still works on pause.
@@ -114,62 +115,94 @@ const random = (i: number) => fract(Math.sin(i * 873.23 + 1.113) * 3289.31)
 const sat = (a: number) => Math.min(1, Math.max(0, a))
 const vec = () => new T.Vector3()
 
+type LaunchState = {
+  age: number
+  stamp: number
+  dir: T.Vector3
+  muzzle: T.Vector3
+  barrels: number[]
+}
+
 export function effects(scene: T.Scene) {
-  const cloud = puffs(scene, 1280),
-    fire = puffs(scene, 410, true)
+  const cloud = puffs(scene, 1480),
+    fire = puffs(scene, 512, true)
   const light = new T.PointLight(0xffa33f, 0, 15, 1.65)
   scene.add(light)
-  const launches = Array.from({ length: 8 }, () => ({
-    age: Infinity,
-    stamp: -10,
-    dir: vec(),
-    muzzle: vec(),
-  }))
+  const launches = new Map<string, LaunchState>()
+  const activeKeys = new Set<string>()
   const glare = new T.Vector4(),
     impact = new T.Vector4()
   function salvo(
     w: World,
     player: Boat,
-    ships: { turrets: T.Object3D[] }[],
+    ships: ({ turrets: TurretRig[] } | null)[],
     dusk: boolean,
   ) {
     light.intensity = 0
     glare.w = impact.w = 0
+    activeKeys.clear()
+    let bestHeat = 0
+    let bestSplashAge = Infinity
     for (const s of w.shots) {
-      const shot = launches[s.from]
+      const key = `${s.from}:${s.x.toFixed(1)}:${s.z.toFixed(1)}:${s.tx.toFixed(1)}:${s.tz.toFixed(1)}`
+      activeKeys.add(key)
+      let shot = launches.get(key)
       const age = s.age
       const stamp = w.time - age
-      if (age < shot.age || Math.abs(stamp - shot.stamp) > 0.25) {
+      if (!shot || age < shot.age || Math.abs(stamp - shot.stamp) > 0.25) {
         const boat = w.boats.find((o) => o.slot === s.from)
+        const ship = ships[s.from]
         const heading = boat?.yaw ?? 0
         const front =
           Math.cos(heading) * (s.tx - s.x) + Math.sin(heading) * (s.tz - s.z) >=
           0
-        const gun = ships[s.from].turrets[front ? 0 : 2]
-        gun.updateWorldMatrix(true, false)
-        shot.dir.set(1, 0, 0).transformDirection(gun.matrixWorld)
-        shot.muzzle.set(3.706, 0.995, 0).applyMatrix4(gun.matrixWorld)
-        if (boat) {
-          shot.muzzle.x += s.x - boat.x
-          shot.muzzle.z += s.z - boat.z
+        const dir = vec()
+        const muzzle = vec()
+        let barrels = [-0.513, 0, 0.513]
+        if (ship && ship.turrets.length) {
+          const rig =
+            (front
+              ? ship.turrets.find((t) => t.fore)
+              : [...ship.turrets].reverse().find((t) => !t.fore)) ??
+            ship.turrets[0]
+          rig.guns.updateWorldMatrix(true, false)
+          dir.set(1, 0, 0).transformDirection(rig.guns.matrixWorld)
+          muzzle.set(...rig.muzzle).applyMatrix4(rig.guns.matrixWorld)
+          barrels = rig.barrels
+          if (boat) {
+            muzzle.x += s.x - boat.x
+            muzzle.z += s.z - boat.z
+          }
+        } else {
+          dir.set(Math.cos(heading), 0.115, Math.sin(heading)).normalize()
+          muzzle.set(s.x, 2.2, s.z)
         }
-        shot.stamp = stamp
+        shot = { age, stamp, dir, muzzle, barrels }
+        launches.set(key, shot)
       }
       shot.age = age
-      const { muzzle: m, dir: d } = shot
+      const { muzzle: m, dir: d, barrels } = shot
       const heat = sat(1 - age / 0.38)
-      if (s.from === player.slot) {
-        light.position.copy(m).addScaledVector(d, 1.15)
-        light.intensity = 105 * heat ** 1.4
-        glare.set(m.x, m.y, m.z, heat)
-        if (age >= 1.8) impact.set(s.tx, age - 1.8, s.tz, 1)
+      const distToPlayer = Math.hypot(m.x - player.x, m.z - player.z)
+      if (heat > 0 && (s.from === player.slot || distToPlayer < 170)) {
+        const priority = s.from === player.slot ? heat + 1 : heat
+        if (priority > bestHeat) {
+          bestHeat = priority
+          light.position.copy(m).addScaledVector(d, 1.15)
+          light.intensity = 105 * heat ** 1.4
+          glare.set(m.x, m.y, m.z, heat)
+        }
       }
-      // Three barrel jets. The gas expands quickly, then lifts and drifts downwind.
-      for (let j = -1; j <= 1; j++) {
-        const a = age - (j + 1) * 0.034
+      const hLen = Math.hypot(d.x, d.z) || 1
+      const rightX = -d.z / hLen,
+        rightZ = d.x / hLen
+      // Per-barrel muzzle jets using each turret's actual barrel layout.
+      for (let idx = 0; idx < barrels.length; idx++) {
+        const a = age - idx * 0.034
         if (a < 0) continue
-        const sx = m.x - d.z * j * 0.514,
-          sz = m.z + d.x * j * 0.514
+        const zOff = barrels[idx]
+        const sx = m.x + rightX * zOff,
+          sz = m.z + rightZ * zOff
         const push = 1 - Math.exp(-8 * a)
         const burn = sat(1 - a / 0.295)
         if (burn) {
@@ -177,20 +210,20 @@ export function effects(scene: T.Scene) {
             const f = i / 10,
               r = 0.27 + push * (0.67 + f * 0.82)
             const advance = 0.12 + push * (0.4 + f * 5.7)
-            const width = (random(i + j * 13) - 0.5) * f * push * 2.8
+            const spread = (random(i + idx * 13) - 0.5) * f * push * 2.8
             fire.add(
-              sx + d.x * advance - d.z * width,
-              m.y + 0.115 * advance + width * 0.47,
-              sz + d.z * advance + d.x * width,
+              sx + d.x * advance + rightX * spread,
+              m.y + d.y * advance + spread * 0.47,
+              sz + d.z * advance + rightZ * spread,
               r,
               sat(burn * 2.15),
               2,
-              7 * i + j * 30 - a * 2,
+              7 * i + idx * 30 - a * 2,
             )
           }
           fire.add(
             sx + d.x * 1.3,
-            m.y + 0.28,
+            m.y + d.y * 1.3 + 0.14,
             sz + d.z * 1.3,
             5 + push * 2,
             burn * 0.81,
@@ -199,7 +232,7 @@ export function effects(scene: T.Scene) {
           )
         }
         for (let i = 0; i < 12; i++) {
-          const k = i + (j + 1) * 19 + s.from * 29
+          const k = i + idx * 19 + s.from * 29
           const f = random(k),
             side = (random(k + 45) - 0.5) * (1.4 + 3 * push + 1.6 * a)
           const distance = (0.75 + f * 6.3) * push + a * 0.7
@@ -211,9 +244,9 @@ export function effects(scene: T.Scene) {
             (0.59 + random(k + 144) * 0.62)
           const alpha = sat((a + 0.04) * 6) * sat(1 - a / 2.85) ** 1.55
           cloud.add(
-            sx + d.x * distance - d.z * side - a * 1.95,
-            m.y + height,
-            sz + d.z * distance + d.x * side + 0.55 * a,
+            sx + d.x * distance + rightX * side - a * 1.95,
+            m.y + d.y * distance + height,
+            sz + d.z * distance + rightZ * side + 0.55 * a,
             radius,
             alpha * 0.59,
             -(heat ** 2),
@@ -221,86 +254,153 @@ export function effects(scene: T.Scene) {
           )
         }
       }
-      if (age < 1.8) {
-        const u = age / 1.8
+      const duration = s.duration || 1.8
+      if (age < duration) {
+        const u = age / duration
+        const arcH = 44 + 8 * duration
+        const isFriendly = s.team === player.team
         for (let i = 0; i < 6; i++) {
           const v = Math.max(0, u - i * 0.0036)
           fire.add(
             m.x + (s.tx - m.x) * v,
-            m.y * (1 - v) + 54 * v * (1 - v),
+            m.y * (1 - v) + arcH * v * (1 - v),
             m.z + (s.tz - m.z) * v,
-            0.24 - i * 0.025,
+            (isFriendly ? 0.24 : 0.3) - i * 0.025,
             1 - i / 6,
-            i ? 4 : 3,
+            isFriendly ? (i ? 4 : 3) : 2,
             5,
           )
         }
       } else {
-        const a = age - 1.8
-        for (let i = 0; i < 12; i++) {
-          const angle = i * 2.4
-          cloud.add(
-            s.tx + 5 * a * Math.cos(angle),
-            1 + a * 1.65,
-            s.tz + 5 * a * Math.sin(angle),
-            1.4 + 2.4 * a,
-            0.65 * sat(1 - a / 1.2),
-            1,
-            i + 0.45 * a,
-            0.74,
-          )
-        }
-        // Spreading column of mist and droplets with different ballistic arcs.
-        for (let i = 0; i < 85; i++) {
-          const angle = i * 2.4,
-            k = random(i + 12),
-            radial = (1.4 + 11 * k) * a
-          const y = (38 - 20 * k + random(i) * 6) * a - 34 * a * a
-          if (y < 0) continue
-          cloud.add(
-            s.tx + radial * Math.cos(angle),
-            y,
-            s.tz + radial * Math.sin(angle),
-            i < 24 ? 1.36 + a * 1.59 : 0.079 + k * 0.18,
-            sat(1 - a / 1.2),
-            i < 24 ? 1 : 3,
-            i - a,
-            i < 24 ? 1.85 : 2.3,
-          )
+        const a = age - duration
+        const isShipHit =
+          w.mode === 'duel' && (s.result === 'hit' || s.result === 'glance')
+        if (isShipHit) {
+          const scale = s.result === 'hit' ? 1.0 : 0.68
+          const boom = sat(1 - a / 0.55)
+          if (boom > 0) {
+            for (let i = 0; i < 14; i++) {
+              const angle = i * 2.39,
+                rad = random(i + 7) * 2.9 * scale * (0.4 + a * 2.2)
+              fire.add(
+                s.tx + Math.cos(angle) * rad,
+                2.0 + (0.6 + random(i + 3) * 3.4) * scale + a * 3.5,
+                s.tz + Math.sin(angle) * rad,
+                (1.1 + random(i + 19) * 1.4) * scale * (0.65 + boom * 0.55),
+                boom * 0.95,
+                2,
+                i * 11 + a * 3,
+              )
+            }
+            fire.add(s.tx, 2.6, s.tz, 4.8 * scale, boom * 0.85, 4, 0)
+          }
+          for (let i = 0; i < 20; i++) {
+            const k = i + 211 + s.from * 17
+            const angle = i * 2.4
+            const radial = (0.8 + random(k) * 3.6) * scale * (0.3 + a * 1.4)
+            const y = 2.0 + a * (3.8 + random(k + 5) * 4.5)
+            const alpha = sat((a + 0.05) * 4) * sat(1 - a / 1.2)
+            cloud.add(
+              s.tx + Math.cos(angle) * radial - a * 1.3,
+              y,
+              s.tz + Math.sin(angle) * radial + a * 0.4,
+              (1.0 + a * 2.0) * scale * (0.7 + random(k + 9) * 0.6),
+              alpha * 0.72,
+              -sat(1 - a / 0.4),
+              k + 0.4 * a,
+            )
+          }
+        } else {
+          if (a < bestSplashAge) {
+            bestSplashAge = a
+            impact.set(s.tx, a, s.tz, 1)
+          }
+          for (let i = 0; i < 12; i++) {
+            const angle = i * 2.4
+            cloud.add(
+              s.tx + 5 * a * Math.cos(angle),
+              1 + a * 1.65,
+              s.tz + 5 * a * Math.sin(angle),
+              1.4 + 2.4 * a,
+              0.65 * sat(1 - a / 1.2),
+              1,
+              i + 0.45 * a,
+              0.74,
+            )
+          }
+          // Spreading column of mist and droplets with different ballistic arcs.
+          for (let i = 0; i < 85; i++) {
+            const angle = i * 2.4,
+              k = random(i + 12),
+              radial = (1.4 + 11 * k) * a
+            const y = (38 - 20 * k + random(i) * 6) * a - 34 * a * a
+            if (y < 0) continue
+            cloud.add(
+              s.tx + radial * Math.cos(angle),
+              y,
+              s.tz + radial * Math.sin(angle),
+              i < 24 ? 1.36 + a * 1.59 : 0.079 + k * 0.18,
+              sat(1 - a / 1.2),
+              i < 24 ? 1 : 3,
+              i - a,
+              i < 24 ? 1.85 : 2.3,
+            )
+          }
         }
       }
     }
-    // Spray peels away from either bow shoulder and falls back into the sea.
-    const speed = player.speed / FULL_SPEED
-    if (speed > 0.06) {
-      const sn = Math.sin(player.yaw),
-        cs = Math.cos(player.yaw)
+    for (const key of launches.keys()) {
+      if (!activeKeys.has(key)) launches.delete(key)
+    }
+    // Smooth bow spray for player ship and nearest moving secondary ship.
+    const emitBowSpray = (b: Boat, countPerSide: number) => {
+      const speed = b.speed / FULL_SPEED
+      if (b.hp <= 0 || speed <= 0.06) return
+      const sn = Math.sin(b.yaw),
+        cs = Math.cos(b.yaw)
+      const beamExtra = b.ship === 'bismarck' ? 0.24 : 0
       for (const side of [-1, 1]) {
-        for (let i = 0; i < 122; i++) {
-          const k = i + 167 * side,
-            u = fract(w.time * (0.86 + random(k) * 0.6) + random(k + 7))
-          const launch = 15.53 - random(k + 8) * 4.7
-          const x = launch - u * (2.1 + speed * 5.3)
+        for (let i = 0; i < countPerSide; i++) {
+          const k = i + 167 * side + b.slot * 53,
+            u = fract(w.time * (0.78 + random(k) * 0.55) + random(k + 7))
+          const arc = Math.sin(u * Math.PI)
+          const launch = 15.53 - random(k + 8) * 4.5
+          const x = launch - u * (2.0 + speed * 4.8)
           const z =
             side *
             ((16 - launch) * 0.24 +
-              0.2 +
-              u * (1.7 + speed * (1.15 + random(k + 29) * 2.15)))
-          const y = 0.08 + u * (1 - u) * speed * (1.4 + random(k + 27) * 4.8)
-          const mist = i < 28
+              beamExtra +
+              0.22 +
+              u * (1.6 + speed * (1.2 + random(k + 29) * 2.0)))
+          const y = 0.06 + arc * speed * (0.42 + random(k + 27) * 1.15)
+          const mist = i < Math.round(countPerSide * 0.26)
           cloud.add(
-            player.x + cs * x - sn * z,
+            b.x + cs * x - sn * z,
             y,
-            player.z + sn * x + cs * z,
-            mist ? 0.32 + u * 0.61 : 0.019 + random(k + 3) * 0.063,
-            speed * (1 - u * u) * (mist ? 0.54 : 0.96),
+            b.z + sn * x + cs * z,
+            mist
+              ? 0.28 + u * 0.58 + random(k + 13) * 0.16
+              : 0.02 + random(k + 3) * 0.058,
+            speed * arc * (mist ? 0.5 : 0.88),
             mist ? 1 : 3,
             k + u,
-            mist ? 0.74 : 1.2,
+            mist ? 0.78 : 1.15,
           )
         }
       }
     }
+    emitBowSpray(player, 122)
+    let second: Boat | null = null
+    let bestDist = 220
+    for (const o of w.boats) {
+      if (o.slot === player.slot || o.hp <= 0) continue
+      const d = Math.hypot(o.x - player.x, o.z - player.z)
+      if (d < bestDist) {
+        bestDist = d
+        second = o
+      }
+    }
+    if (second) emitBowSpray(second, 48)
     cloud.flush(dusk)
     fire.flush(dusk)
   }
