@@ -247,7 +247,7 @@ const easeInQuad = (t: number) => {
 }
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 const yawToHeadingDeg = (yaw: number) =>
-  (((Math.round((yaw * 180) / Math.PI) % 360) + 360) % 360)
+  ((Math.round((yaw * 180) / Math.PI) % 360) + 360) % 360
 
 function carrierFaction(id: CarrierId): WarplaneFaction {
   return id === 'wasp' ? 'usn' : 'ijn'
@@ -779,6 +779,16 @@ export default function Carrier({
       windRelDeg: Math.round((WIND_FLOW_YAW * 180) / Math.PI),
     }
   })
+
+  const [rightPanel, setRightPanel] = useState<'none' | 'helm' | 'telemetry'>(
+    'none',
+  )
+
+  useEffect(() => {
+    if (hud.phase === 'attack') {
+      setRightPanel('none')
+    }
+  }, [hud.phase])
 
   // Mutable command bridge between React controls and Three.js animation loop.
   const ctrlRef = useRef<{
@@ -2172,8 +2182,7 @@ export default function Carrier({
 
       const oldSpeed = carrierBoat.speed
       const oldRate = carrierBoat.yawRate
-      const accelStep =
-        requestedSpeed >= oldSpeed ? 1.65 * dt : 2.35 * dt
+      const accelStep = requestedSpeed >= oldSpeed ? 1.65 * dt : 2.35 * dt
       carrierBoat.speed =
         oldSpeed + clamp(requestedSpeed - oldSpeed, -accelStep, accelStep)
       carrierBoat.yawRate =
@@ -2493,16 +2502,12 @@ export default function Carrier({
               u < 0.48 ? '선측 승강기 → 활주로 진입' : '날개 전개 · 활주 준비'
           } else if (t < 6.2) {
             const u = (t - 3.8) / 2.4
-            const lx = lerp(
-              deck.takeoffStartX,
-              deck.bowLiftoffX,
-              easeInQuad(u),
-            )
-            const pitchUp =
-              u > 0.72 ? smoothstep((u - 0.72) / 0.28) * 0.16 : 0
+            const lx = lerp(deck.takeoffStartX, deck.bowLiftoffX, easeInQuad(u))
+            const pitchUp = u > 0.72 ? smoothstep((u - 0.72) / 0.28) * 0.16 : 0
             deckToWorld(
               lx,
-              deck.deckY + (u > 0.85 ? smoothstep((u - 0.85) / 0.15) * 0.22 : 0),
+              deck.deckY +
+                (u > 0.85 ? smoothstep((u - 0.85) / 0.15) * 0.22 : 0),
               0,
               Math.cos(pitchUp),
               Math.sin(pitchUp),
@@ -2614,16 +2619,12 @@ export default function Carrier({
               u < 0.48 ? '선측 승강기 → 활주로 진입' : '날개 전개 · 활주 준비'
           } else if (t < 12.6) {
             const u = (t - 10.2) / 2.4
-            const lx = lerp(
-              deck.takeoffStartX,
-              deck.bowLiftoffX,
-              easeInQuad(u),
-            )
-            const pitchUp =
-              u > 0.72 ? smoothstep((u - 0.72) / 0.28) * 0.16 : 0
+            const lx = lerp(deck.takeoffStartX, deck.bowLiftoffX, easeInQuad(u))
+            const pitchUp = u > 0.72 ? smoothstep((u - 0.72) / 0.28) * 0.16 : 0
             deckToWorld(
               lx,
-              deck.deckY + (u > 0.85 ? smoothstep((u - 0.85) / 0.15) * 0.22 : 0),
+              deck.deckY +
+                (u > 0.85 ? smoothstep((u - 0.85) / 0.15) * 0.22 : 0),
               0,
               Math.cos(pitchUp),
               Math.sin(pitchUp),
@@ -2723,16 +2724,12 @@ export default function Carrier({
             p0.status = '날개 전개 · 활주 준비'
           } else if (t < 6.1) {
             const u = (t - 3.7) / 2.4
-            const lx = lerp(
-              deck.takeoffStartX,
-              deck.bowLiftoffX,
-              easeInQuad(u),
-            )
-            const pitchUp =
-              u > 0.72 ? smoothstep((u - 0.72) / 0.28) * 0.16 : 0
+            const lx = lerp(deck.takeoffStartX, deck.bowLiftoffX, easeInQuad(u))
+            const pitchUp = u > 0.72 ? smoothstep((u - 0.72) / 0.28) * 0.16 : 0
             deckToWorld(
               lx,
-              deck.deckY + (u > 0.85 ? smoothstep((u - 0.85) / 0.15) * 0.22 : 0),
+              deck.deckY +
+                (u > 0.85 ? smoothstep((u - 0.85) / 0.15) * 0.22 : 0),
               0,
               Math.cos(pitchUp),
               Math.sin(pitchUp),
@@ -2819,16 +2816,12 @@ export default function Carrier({
             p1.status = '날개 전개 · 활주 준비'
           } else if (t < 12.4) {
             const u = (t - 10.0) / 2.4
-            const lx = lerp(
-              deck.takeoffStartX,
-              deck.bowLiftoffX,
-              easeInQuad(u),
-            )
-            const pitchUp =
-              u > 0.72 ? smoothstep((u - 0.72) / 0.28) * 0.16 : 0
+            const lx = lerp(deck.takeoffStartX, deck.bowLiftoffX, easeInQuad(u))
+            const pitchUp = u > 0.72 ? smoothstep((u - 0.72) / 0.28) * 0.16 : 0
             deckToWorld(
               lx,
-              deck.deckY + (u > 0.85 ? smoothstep((u - 0.85) / 0.15) * 0.22 : 0),
+              deck.deckY +
+                (u > 0.85 ? smoothstep((u - 0.85) / 0.15) * 0.22 : 0),
               0,
               Math.cos(pitchUp),
               Math.sin(pitchUp),
@@ -3539,12 +3532,7 @@ export default function Carrier({
             // Blend smoothly from carrier horizontal heading frame into pitching/heaving deck frame near touchdown!
             const deckBlend = smoothstep((u - 0.65) / 0.35)
             carrierHeadingToWorld(lx, glideY, 0, tmpV1)
-            carrierHeadingDirToWorld(
-              Math.cos(pitch),
-              Math.sin(pitch),
-              0,
-              tmpV2,
-            )
+            carrierHeadingDirToWorld(Math.cos(pitch), Math.sin(pitch), 0, tmpV2)
             deckToWorld(
               lx,
               glideY,
@@ -4681,202 +4669,251 @@ export default function Carrier({
           </div>
 
           <div className="carrier-right-col">
-            <div className="carrier-telemetry">
-              <div className="carrier-phase-head">
-                <span className="carrier-phase-tag">작전 단계</span>
-                <span className="carrier-phase-name">
-                  {PHASE_LABELS[hud.phase]}
-                </span>
-              </div>
+            <div
+              className="carrier-right-toggles"
+              role="group"
+              aria-label="항모 보조 패널"
+            >
+              <button
+                type="button"
+                className={`carrier-panel-toggle ${rightPanel === 'helm' ? 'is-active' : ''}`}
+                aria-expanded={rightPanel === 'helm'}
+                title="항공모함 항해 조타 패널 열기/닫기"
+                onClick={() =>
+                  setRightPanel((prev) => (prev === 'helm' ? 'none' : 'helm'))
+                }
+              >
+                <Navigation size={15} />
+                <span className="pt-label">조타</span>
+                <span className="pt-meta">{hud.speedKnots}kn</span>
+              </button>
 
-              <div className="carrier-plane-list">
-                <div className="carrier-plane-row">
-                  <span className="p-name">1번기</span>
-                  <span className="p-state">{hud.planeStates[0]}</span>
-                </div>
-                <div className="carrier-plane-row">
-                  <span className="p-name">2번기</span>
-                  <span className="p-state">{hud.planeStates[1]}</span>
-                </div>
-              </div>
+              <button
+                type="button"
+                className={`carrier-panel-toggle ${rightPanel === 'telemetry' ? 'is-active' : ''}`}
+                aria-expanded={rightPanel === 'telemetry'}
+                title="작전 현황 패널 열기/닫기"
+                onClick={() =>
+                  setRightPanel((prev) =>
+                    prev === 'telemetry' ? 'none' : 'telemetry',
+                  )
+                }
+              >
+                <Ship size={15} />
+                <span className="pt-label">현황</span>
+                <span className="pt-meta">{PHASE_LABELS[hud.phase]}</span>
+              </button>
+            </div>
 
-              <div className="carrier-meter">
-                <div className="carrier-meter-head">
-                  <span>{elevatorShortLabel}</span>
-                  <em>
-                    {hud.liftMoving
-                      ? '작동 중'
-                      : liftPct > 85
-                        ? '갑판'
-                        : '격납고'}
-                  </em>
-                </div>
-                <div className="carrier-bar-track">
-                  <div
-                    className="carrier-bar-fill lift"
-                    style={{ width: `${liftPct}%` }}
-                  />
-                </div>
-              </div>
-
-              <div className="carrier-meter">
-                <div className="carrier-meter-head enemy">
-                  <span>
-                    <Ship
-                      size={14}
-                      style={{ verticalAlign: '-2px', marginRight: 4 }}
-                    />
-                    {rivalShipLabel(hud.carrierId)}
+            {rightPanel === 'telemetry' && (
+              <div className="carrier-telemetry">
+                <div className="carrier-phase-head">
+                  <span className="carrier-phase-tag">작전 단계</span>
+                  <span className="carrier-phase-name">
+                    {PHASE_LABELS[hud.phase]}
                   </span>
-                  <em>
-                    {hud.targetHp} / {hud.targetMaxHp}
-                  </em>
                 </div>
-                <div className="carrier-bar-track">
-                  <div
-                    className="carrier-bar-fill enemy"
-                    style={{
-                      width: `${(hud.targetHp / hud.targetMaxHp) * 100}%`,
-                    }}
-                  />
-                </div>
-              </div>
 
-              {hud.phase === 'maintenance' && (
+                <div className="carrier-plane-list">
+                  <div className="carrier-plane-row">
+                    <span className="p-name">1번기</span>
+                    <span className="p-state">{hud.planeStates[0]}</span>
+                  </div>
+                  <div className="carrier-plane-row">
+                    <span className="p-name">2번기</span>
+                    <span className="p-state">{hud.planeStates[1]}</span>
+                  </div>
+                </div>
+
                 <div className="carrier-meter">
                   <div className="carrier-meter-head">
-                    <span>
-                      <Wrench
-                        size={14}
-                        style={{ verticalAlign: '-2px', marginRight: 4 }}
-                      />
-                      정비 · 재무장
-                    </span>
-                    <em>{Math.round(hud.maintProgress * 100)}%</em>
+                    <span>{elevatorShortLabel}</span>
+                    <em>
+                      {hud.liftMoving
+                        ? '작동 중'
+                        : liftPct > 85
+                          ? '갑판'
+                          : '격납고'}
+                    </em>
                   </div>
                   <div className="carrier-bar-track">
                     <div
-                      className="carrier-bar-fill maint"
-                      style={{ width: `${hud.maintProgress * 100}%` }}
+                      className="carrier-bar-fill lift"
+                      style={{ width: `${liftPct}%` }}
                     />
                   </div>
                 </div>
-              )}
-            </div>
+
+                <div className="carrier-meter">
+                  <div className="carrier-meter-head enemy">
+                    <span>
+                      <Ship
+                        size={14}
+                        style={{ verticalAlign: '-2px', marginRight: 4 }}
+                      />
+                      {rivalShipLabel(hud.carrierId)}
+                    </span>
+                    <em>
+                      {hud.targetHp} / {hud.targetMaxHp}
+                    </em>
+                  </div>
+                  <div className="carrier-bar-track">
+                    <div
+                      className="carrier-bar-fill enemy"
+                      style={{
+                        width: `${(hud.targetHp / hud.targetMaxHp) * 100}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {hud.phase === 'maintenance' && (
+                  <div className="carrier-meter">
+                    <div className="carrier-meter-head">
+                      <span>
+                        <Wrench
+                          size={14}
+                          style={{ verticalAlign: '-2px', marginRight: 4 }}
+                        />
+                        정비 · 재무장
+                      </span>
+                      <em>{Math.round(hud.maintProgress * 100)}%</em>
+                    </div>
+                    <div className="carrier-bar-track">
+                      <div
+                        className="carrier-bar-fill maint"
+                        style={{ width: `${hud.maintProgress * 100}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Compact Carrier Helm & Navigation Cluster */}
-            <div className="carrier-helm-panel" aria-label="항공모함 항해 조타">
-              <div className="carrier-helm-readout">
-                <div className="helm-stat">
-                  <span className="helm-k">속력</span>
-                  <strong>{hud.speedKnots} kn</strong>
+            {rightPanel === 'helm' && (
+              <div
+                className="carrier-helm-panel"
+                aria-label="항공모함 항해 조타"
+              >
+                <div className="carrier-helm-readout">
+                  <div className="helm-stat">
+                    <span className="helm-k">속력</span>
+                    <strong>{hud.speedKnots} kn</strong>
+                  </div>
+                  <div className="helm-stat">
+                    <span className="helm-k">침로</span>
+                    <strong>{headingStr}°</strong>
+                  </div>
+                  <div
+                    className="helm-wind-dial"
+                    title="모함 선수 기준 풍향 (화살표가 아래를 향하면 정면 맞바람)"
+                  >
+                    <Wind size={13} />
+                    <span
+                      className="helm-wind-arrow"
+                      style={{ transform: `rotate(${windArrowCssDeg}deg)` }}
+                    >
+                      <ArrowUp size={13} />
+                    </span>
+                  </div>
+                  {hud.headwindFavorable && (
+                    <span className="helm-headwind-badge">
+                      맞바람 이함 유리!
+                    </span>
+                  )}
                 </div>
-                <div className="helm-stat">
-                  <span className="helm-k">침로</span>
-                  <strong>{headingStr}°</strong>
+
+                <div className="carrier-helm-row">
+                  <div className="helm-rudder-group">
+                    <button
+                      type="button"
+                      className={
+                        !hud.hasGoal && !hud.headwindAssist && hud.rudder === -1
+                          ? 'is-active'
+                          : ''
+                      }
+                      title="좌현 변침 (A / ←)"
+                      onClick={() => ctrlRef.current?.setRudder(-1)}
+                    >
+                      <RotateCcw size={14} />
+                      <span>좌현</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        !hud.hasGoal && !hud.headwindAssist && hud.rudder === 0
+                          ? 'is-active'
+                          : ''
+                      }
+                      title="직진 유지"
+                      onClick={() => ctrlRef.current?.setRudder(0)}
+                    >
+                      <span>직진</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        !hud.hasGoal && !hud.headwindAssist && hud.rudder === 1
+                          ? 'is-active'
+                          : ''
+                      }
+                      title="우현 변침 (D / →)"
+                      onClick={() => ctrlRef.current?.setRudder(1)}
+                    >
+                      <span>우현</span>
+                      <RotateCw size={14} />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`helm-wind-btn ${hud.headwindAssist ? 'is-active' : ''} ${hud.headwindFavorable ? 'is-aligned' : ''}`}
+                    title="이함에 유리한 맞바람 방향으로 자동 변침"
+                    onClick={() => ctrlRef.current?.turnIntoWind()}
+                  >
+                    <Wind size={14} />
+                    <span>맞바람</span>
+                  </button>
                 </div>
+
                 <div
-                  className="helm-wind-dial"
-                  title="모함 선수 기준 풍향 (화살표가 아래를 향하면 정면 맞바람)"
+                  className="carrier-helm-throttle"
+                  role="group"
+                  aria-label="기관 출력"
                 >
-                  <Wind size={13} />
-                  <span
-                    className="helm-wind-arrow"
-                    style={{ transform: `rotate(${windArrowCssDeg}deg)` }}
-                  >
-                    <ArrowUp size={13} />
-                  </span>
-                </div>
-                {hud.headwindFavorable && (
-                  <span className="helm-headwind-badge">맞바람 이함 유리!</span>
-                )}
-              </div>
-
-              <div className="carrier-helm-row">
-                <div className="helm-rudder-group">
-                  <button
-                    type="button"
-                    className={
-                      !hud.hasGoal && !hud.headwindAssist && hud.rudder === -1
-                        ? 'is-active'
-                        : ''
-                    }
-                    title="좌현 변침 (A / ←)"
-                    onClick={() => ctrlRef.current?.setRudder(-1)}
-                  >
-                    <RotateCcw size={14} />
-                    <span>좌현</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={
-                      !hud.hasGoal && !hud.headwindAssist && hud.rudder === 0
-                        ? 'is-active'
-                        : ''
-                    }
-                    title="직진 유지"
-                    onClick={() => ctrlRef.current?.setRudder(0)}
-                  >
-                    <span>직진</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={
-                      !hud.hasGoal && !hud.headwindAssist && hud.rudder === 1
-                        ? 'is-active'
-                        : ''
-                    }
-                    title="우현 변침 (D / →)"
-                    onClick={() => ctrlRef.current?.setRudder(1)}
-                  >
-                    <span>우현</span>
-                    <RotateCw size={14} />
-                  </button>
+                  {THROTTLE_LABELS.map((label, idx) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className={hud.throttleStep === idx ? 'is-active' : ''}
+                      title={`기관 ${label} (W/S 또는 ↑/↓)`}
+                      onClick={() =>
+                        ctrlRef.current?.setThrottle(idx as ThrottleStep)
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
 
-                <button
-                  type="button"
-                  className={`helm-wind-btn ${hud.headwindAssist ? 'is-active' : ''} ${hud.headwindFavorable ? 'is-aligned' : ''}`}
-                  title="이함에 유리한 맞바람 방향으로 자동 변침"
-                  onClick={() => ctrlRef.current?.turnIntoWind()}
-                >
-                  <Wind size={14} />
-                  <span>맞바람</span>
-                </button>
+                <div className="carrier-helm-foot">
+                  {hud.hasGoal ? (
+                    <button
+                      type="button"
+                      className="helm-goal-cancel"
+                      onClick={() => ctrlRef.current?.clearGoal()}
+                    >
+                      지정 항로 항해 중 · 취소
+                    </button>
+                  ) : (
+                    <span className="helm-tip">
+                      바다 탭으로 항로 지정 · WASD/방향키 조타
+                    </span>
+                  )}
+                </div>
               </div>
-
-              <div className="carrier-helm-throttle" role="group" aria-label="기관 출력">
-                {THROTTLE_LABELS.map((label, idx) => (
-                  <button
-                    key={label}
-                    type="button"
-                    className={hud.throttleStep === idx ? 'is-active' : ''}
-                    title={`기관 ${label} (W/S 또는 ↑/↓)`}
-                    onClick={() =>
-                      ctrlRef.current?.setThrottle(idx as ThrottleStep)
-                    }
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="carrier-helm-foot">
-                {hud.hasGoal ? (
-                  <button
-                    type="button"
-                    className="helm-goal-cancel"
-                    onClick={() => ctrlRef.current?.clearGoal()}
-                  >
-                    지정 항로 항해 중 · 취소
-                  </button>
-                ) : (
-                  <span className="helm-tip">
-                    바다 탭으로 항로 지정 · WASD/방향키 조타
-                  </span>
-                )}
-              </div>
-            </div>
+            )}
           </div>
         </div>
 
@@ -4885,8 +4922,7 @@ export default function Carrier({
           {hud.phase === 'ready' && (
             <>
               <div className="carrier-hint-chip">
-                바다를 클릭해 항모 항로 지정 · 드래그 회전 · 함재기를 고르고
-                출격하세요!
+                드래그로 시점 회전 · 바다 클릭으로 항로 지정
               </div>
               <div className="carrier-launch-dock">
                 <div className="carrier-kind-group">

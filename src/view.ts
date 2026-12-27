@@ -35,6 +35,40 @@ export type InspectState = {
   part: PartId | null
 }
 
+type InspectFreeFrame = {
+  left: number
+  top: number
+  width: number
+  height: number
+  cx: number
+  cy: number
+}
+
+type InspectCamAnim = {
+  startTime: number
+  duration: number
+  fromLocal: T.Vector3
+  toLocal: T.Vector3
+  fromTheta: number
+  toTheta: number
+  fromPhi: number
+  toPhi: number
+  fromDist: number
+  toDist: number
+}
+
+const INSPECT_MIN_DIST = 0.6
+const Y_AXIS = new T.Vector3(0, 1, 0)
+const INSPECT_HULL_DIMS: Record<
+  ShipClass,
+  { deckY: number; topY: number; pivotY: number }
+> = {
+  iowa: { deckY: 1.55, topY: 6.9, pivotY: 1.9 },
+  bismarck: { deckY: 1.5, topY: 6.8, pivotY: 1.88 },
+  tiger: { deckY: 1.32, topY: 5.95, pivotY: 1.62 },
+  asashio: { deckY: 1.05, topY: 3.85, pivotY: 1.15 },
+}
+
 export function view(
   canvas: HTMLCanvasElement,
   act: (k: string, v?: unknown) => void,
@@ -50,6 +84,8 @@ export function view(
     camera = new T.PerspectiveCamera(43, 1, 0.06, 1900)
   const orbit = new OrbitControls(camera, canvas)
   orbit.enablePan = false
+  orbit.screenSpacePanning = true
+  orbit.zoomToCursor = false
   orbit.minDistance = 4
   orbit.maxDistance = 800
   orbit.maxPolarAngle = 1.51
@@ -57,11 +93,416 @@ export function view(
     initialized = false,
     lastWorld: World | null = null,
     lastPlayer: Boat | null = null
-  function resize() {
-    camera.aspect = innerWidth / innerHeight
+  let lastInspect: InspectState | null = null
+  let inspectRoot: T.Object3D | null = null
+  let inspectYaw = 0
+  let wasInspecting = false
+  let prevInspectShip: ShipClass | null = null
+  let justEnteredInspect = false
+  let userMovedInspectCam = false
+  let internalOrbitUpdate = false
+  let viewOffsetApplied = false
+  let lastViewOffsetKey = ''
+  let lastFramedW = 0
+  let lastFramedH = 0
+  let lastFramedPart: PartId | null = null
+  let camAnim: InspectCamAnim | null = null
+  let deferredFocus: { ship: ShipClass; partId: PartId | null } | null = null
+  let hasInspectPivot = false
+  let shakeAmt = 0
+  let lastDrawTime = -1
+  let reduceMotion = false
+  const inspectPivotLocal = new T.Vector3()
+  const lastInspectTargetWorld = new T.Vector3()
+  const lastInspectInvMatrix = new T.Matrix4()
+  const savedCam = new T.Vector3()
+  const tmpV = new T.Vector3()
+  const tmpV2 = new T.Vector3()
+  const tmpMat = new T.Matrix4()
+
+  function syncOrbit() {
+    internalOrbitUpdate = true
+    orbit.update()
+    internalOrbitUpdate = false
+  }
+
+  orbit.addEventListener('change', () => {
+    if (lastInspect && !internalOrbitUpdate) {
+      camAnim = null
+      userMovedInspectCam = true
+    }
+  })
+
+  function arePinsHidden(): boolean {
+    return !!document.querySelector('.book-shell[data-pins="off"]')
+  }
+
+  function getInspectFrame(): InspectFreeFrame {
+    const w = Math.max(1, innerWidth)
+    const h = Math.max(1, innerHeight)
+    const el = document.querySelector('.book-frame')
+    if (el) {
+      const r = el.getBoundingClientRect()
+      const left = Math.max(0, Math.min(w, r.left))
+      const top = Math.max(0, Math.min(h, r.top))
+      const right = Math.max(left, Math.min(w, r.right))
+      const bottom = Math.max(top, Math.min(h, r.bottom))
+      const width = right - left
+      const height = bottom - top
+      if (width >= 40 && height >= 40) {
+        return {
+          left,
+          top,
+          width,
+          height,
+          cx: left + width * 0.5,
+          cy: top + height * 0.5,
+        }
+      }
+    }
+    return { left: 0, top: 0, width: w, height: h, cx: w * 0.5, cy: h * 0.5 }
+  }
+
+  function clearInspectViewOffset() {
+    if (!viewOffsetApplied && !lastViewOffsetKey) return
+    camera.clearViewOffset()
+    camera.aspect = Math.max(1, innerWidth) / Math.max(1, innerHeight)
     camera.updateProjectionMatrix()
+    viewOffsetApplied = false
+    lastViewOffsetKey = ''
+  }
+
+  function applyInspectViewOffset(force = false) {
+    const w = Math.max(1, innerWidth)
+    const h = Math.max(1, innerHeight)
+    const frame = getInspectFrame()
+    const ox = clamp(w * 0.5 - frame.cx, w * 0.36)
+    const oy = clamp(h * 0.5 - frame.cy, h * 0.36)
+    const key = `${w}|${h}|${Math.round(ox * 2)}|${Math.round(oy * 2)}`
+    if (force || key !== lastViewOffsetKey) {
+      camera.aspect = w / h
+      if (Math.abs(ox) < 0.5 && Math.abs(oy) < 0.5) {
+        camera.clearViewOffset()
+        viewOffsetApplied = false
+      } else {
+        camera.setViewOffset(w, h, ox, oy, w, h)
+        viewOffsetApplied = true
+      }
+      camera.updateProjectionMatrix()
+      lastViewOffsetKey = key
+    }
+    return { frame, ox, oy }
+  }
+
+  function configureOrbitForInspect(
+    inspect: InspectState | null,
+    maxDist?: number,
+  ) {
+    if (inspect) {
+      orbit.enablePan = true
+      orbit.screenSpacePanning = true
+      orbit.zoomToCursor = true
+      orbit.minDistance = INSPECT_MIN_DIST
+      orbit.maxDistance = Math.max(110, maxDist ?? orbit.maxDistance)
+      orbit.maxPolarAngle = 1.51
+    } else {
+      orbit.enablePan = false
+      orbit.zoomToCursor = false
+      orbit.minDistance = 4
+      orbit.maxDistance = 800
+      orbit.maxPolarAngle = 1.51
+    }
+  }
+
+  function clampInspectPivotLocal(v: T.Vector3, ship: ShipClass): T.Vector3 {
+    const prof = HULL_PROFILES[ship]
+    const maxX = prof.halfLength + 2.5
+    const maxZ = Math.max(3.2, prof.maxHalfBeam + 2.4)
+    const maxY = ship === 'asashio' ? 5.2 : ship === 'tiger' ? 7.2 : 8.6
+    v.x = clamp(v.x, maxX)
+    v.z = clamp(v.z, maxZ)
+    v.y = T.MathUtils.clamp(v.y, -0.15, maxY)
+    return v
+  }
+
+  function inspectAvailTan(
+    frame: InspectFreeFrame,
+    ox: number,
+    oy: number,
+    fillX: number,
+    fillY: number,
+  ) {
+    const w = Math.max(1, innerWidth)
+    const h = Math.max(1, innerHeight)
+    const tanVFull = Math.tan(T.MathUtils.degToRad(camera.fov * 0.5))
+    const tanHFull = tanVFull * (w / h)
+    const projCx = w * 0.5 - ox
+    const projCy = h * 0.5 - oy
+    const availHalfX = Math.max(
+      24,
+      Math.min(projCx - frame.left, frame.left + frame.width - projCx),
+    )
+    const availHalfY = Math.max(
+      24,
+      Math.min(projCy - frame.top, frame.top + frame.height - projCy),
+    )
+    return {
+      tanH: Math.max(0.06, tanHFull * (availHalfX / (w * 0.5)) * fillX),
+      tanV: Math.max(0.06, tanVFull * (availHalfY / (h * 0.5)) * fillY),
+    }
+  }
+
+  function computeOverviewPose(
+    ship: ShipClass,
+    frame: InspectFreeFrame,
+    ox: number,
+    oy: number,
+  ) {
+    const prof = HULL_PROFILES[ship]
+    const dims = INSPECT_HULL_DIMS[ship]
+    const frameAspect = frame.width / Math.max(1, frame.height)
+    const portraitBlend = T.MathUtils.clamp((1.15 - frameAspect) / 0.45, 0, 1)
+    const fillX = T.MathUtils.lerp(0.86, 0.89, portraitBlend)
+    const { tanH, tanV } = inspectAvailTan(frame, ox, oy, fillX, 0.84)
+    const dirLocal = new T.Vector3(
+      T.MathUtils.lerp(0.42, 0.58, portraitBlend),
+      T.MathUtils.lerp(0.24, 0.28, portraitBlend),
+      T.MathUtils.lerp(0.875, 0.765, portraitBlend),
+    ).normalize()
+    const fwd = dirLocal.clone().negate()
+    const right = new T.Vector3().crossVectors(fwd, Y_AXIS).normalize()
+    const up = new T.Vector3().crossVectors(right, fwd).normalize()
+    const L = prof.halfLength * 1.02
+    const B = prof.maxHalfBeam * 1.04
+    let dist = Math.max(5, prof.halfLength * 0.9)
+    const fitBox = (
+      x0: number,
+      x1: number,
+      y0: number,
+      y1: number,
+      z0: number,
+      z1: number,
+    ) => {
+      for (const cx of [x0, x1]) {
+        for (const cy of [y0, y1]) {
+          for (const cz of [z0, z1]) {
+            const rx = cx
+            const ry = cy - dims.pivotY
+            const rz = cz
+            const zRel = rx * fwd.x + ry * fwd.y + rz * fwd.z
+            const xRel = Math.abs(rx * right.x + ry * right.y + rz * right.z)
+            const yRel = Math.abs(rx * up.x + ry * up.y + rz * up.z)
+            const need = Math.max(xRel / tanH, yRel / tanV) - zRel
+            if (need > dist) dist = need
+          }
+        }
+      }
+    }
+    fitBox(-L, L, -0.15, dims.deckY, -B, B)
+    fitBox(-L * 0.48, L * 0.42, dims.deckY, dims.topY, -B * 0.85, B * 0.85)
+    dist = T.MathUtils.clamp(
+      dist,
+      Math.max(5, prof.halfLength * 0.9),
+      Math.max(150, prof.halfLength * 9),
+    )
+    const pivotLocal = new T.Vector3(0, dims.pivotY, 0)
+    const offsetWorld = dirLocal
+      .multiplyScalar(dist)
+      .applyAxisAngle(Y_AXIS, -inspectYaw)
+    return { pivotLocal, offsetWorld, dist }
+  }
+
+  function computePartPose(
+    ship: ShipClass,
+    partId: PartId,
+    frame: InspectFreeFrame,
+    ox: number,
+    oy: number,
+  ) {
+    const part = SHIP_PARTS[ship].find((p) => p.id === partId)
+    if (!part) return null
+    const { tanH, tanV } = inspectAvailTan(frame, ox, oy, 0.86, 0.84)
+    const partScale = T.MathUtils.clamp(
+      0.35 / Math.min(tanH, tanV * 1.25),
+      1,
+      1.65,
+    )
+    const pivotLocal = new T.Vector3(...part.pos)
+    const offsetWorld = new T.Vector3(...part.cam)
+      .multiplyScalar(partScale)
+      .applyAxisAngle(Y_AXIS, -inspectYaw)
+    return { pivotLocal, offsetWorld }
+  }
+
+  function ensureOffsetAboveWater(
+    targetWorld: T.Vector3,
+    offset: T.Vector3,
+  ): T.Vector3 {
+    const dist = Math.max(INSPECT_MIN_DIST, offset.length())
+    const minOffsetY = Math.max(0.35 - targetWorld.y, dist * Math.cos(1.51))
+    if (offset.y < minOffsetY) {
+      const clampedY = Math.min(dist * 0.96, minOffsetY)
+      const horizSq = Math.max(0.0001, dist * dist - clampedY * clampedY)
+      const curHoriz = Math.hypot(offset.x, offset.z)
+      if (curHoriz > 1e-4) {
+        const sc = Math.sqrt(horizSq) / curHoriz
+        offset.x *= sc
+        offset.z *= sc
+      } else {
+        offset.x = 0
+        offset.z = Math.sqrt(horizSq)
+      }
+      offset.y = clampedY
+    }
+    return offset
+  }
+
+  function startInspectTransition(
+    toLocal: T.Vector3,
+    toOffset: T.Vector3,
+    animate: boolean,
+    ship: ShipClass,
+  ) {
+    if (!inspectRoot) return
+    inspectRoot.updateMatrixWorld(true)
+    const clampedLocal = clampInspectPivotLocal(toLocal.clone(), ship)
+    const targetWorld = tmpV
+      .copy(clampedLocal)
+      .applyMatrix4(inspectRoot.matrixWorld)
+    const safeOffset = ensureOffsetAboveWater(targetWorld, toOffset.clone())
+
+    if (!animate || reduceMotion || !hasInspectPivot) {
+      camAnim = null
+      inspectPivotLocal.copy(clampedLocal)
+      hasInspectPivot = true
+      orbit.target.copy(targetWorld)
+      camera.position.copy(targetWorld).add(safeOffset)
+      syncOrbit()
+      lastInspectTargetWorld.copy(orbit.target)
+      lastInspectInvMatrix.copy(inspectRoot.matrixWorld).invert()
+      return
+    }
+
+    const fromOffset = camera.position.clone().sub(orbit.target)
+    if (
+      inspectPivotLocal.distanceTo(clampedLocal) < 0.01 &&
+      fromOffset.distanceTo(safeOffset) < 0.05
+    ) {
+      camAnim = null
+      inspectPivotLocal.copy(clampedLocal)
+      orbit.target.copy(targetWorld)
+      camera.position.copy(targetWorld).add(safeOffset)
+      syncOrbit()
+      lastInspectTargetWorld.copy(orbit.target)
+      lastInspectInvMatrix.copy(inspectRoot.matrixWorld).invert()
+      return
+    }
+
+    const fromDist = Math.max(INSPECT_MIN_DIST, fromOffset.length())
+    const toDist = Math.max(INSPECT_MIN_DIST, safeOffset.length())
+    const fromTheta = Math.atan2(fromOffset.x, fromOffset.z)
+    let toTheta = Math.atan2(safeOffset.x, safeOffset.z)
+    let dTheta = toTheta - fromTheta
+    if (dTheta > Math.PI) dTheta -= Math.PI * 2
+    if (dTheta < -Math.PI) dTheta += Math.PI * 2
+    toTheta = fromTheta + dTheta
+    const fromPhi = Math.acos(T.MathUtils.clamp(fromOffset.y / fromDist, -1, 1))
+    const toPhi = Math.acos(T.MathUtils.clamp(safeOffset.y / toDist, -1, 1))
+
+    camAnim = {
+      startTime: performance.now(),
+      duration: 400,
+      fromLocal: inspectPivotLocal.clone(),
+      toLocal: clampedLocal,
+      fromTheta,
+      toTheta,
+      fromPhi,
+      toPhi,
+      fromDist,
+      toDist,
+    }
+  }
+
+  function applyPartCamera(
+    ship: ShipClass,
+    partId: PartId | null,
+    animate = false,
+  ) {
+    if (!inspectRoot) {
+      deferredFocus = { ship, partId }
+      return
+    }
+    inspectRoot.updateMatrixWorld(true)
+    const { frame, ox, oy } = applyInspectViewOffset(false)
+    const overview = computeOverviewPose(ship, frame, ox, oy)
+    configureOrbitForInspect({ ship, part: partId }, overview.dist * 1.8)
+    lastFramedW = frame.width
+    lastFramedH = frame.height
+    lastFramedPart = partId
+    userMovedInspectCam = false
+    if (!partId) {
+      startInspectTransition(
+        overview.pivotLocal,
+        overview.offsetWorld,
+        animate,
+        ship,
+      )
+      return
+    }
+    const partPose = computePartPose(ship, partId, frame, ox, oy)
+    if (!partPose) {
+      startInspectTransition(
+        overview.pivotLocal,
+        overview.offsetWorld,
+        animate,
+        ship,
+      )
+      return
+    }
+    startInspectTransition(
+      partPose.pivotLocal,
+      partPose.offsetWorld,
+      animate,
+      ship,
+    )
+  }
+
+  function exitInspectCamera() {
+    wasInspecting = false
+    prevInspectShip = null
+    justEnteredInspect = false
+    hasInspectPivot = false
+    userMovedInspectCam = false
+    camAnim = null
+    deferredFocus = null
+    lastFramedW = 0
+    lastFramedH = 0
+    lastFramedPart = null
+    clearInspectViewOffset()
+    configureOrbitForInspect(null)
+  }
+
+  function resize() {
+    const w = Math.max(1, innerWidth)
+    const h = Math.max(1, innerHeight)
+    camera.aspect = w / h
     renderer.setPixelRatio(Math.min(1.6, devicePixelRatio))
-    renderer.setSize(innerWidth, innerHeight)
+    renderer.setSize(w, h)
+    if (initialized && lastInspect) {
+      applyInspectViewOffset(true)
+      if (!userMovedInspectCam && inspectRoot) {
+        applyPartCamera(lastInspect.ship, lastInspect.part, false)
+      } else {
+        syncOrbit()
+      }
+      return
+    }
+    if (viewOffsetApplied) {
+      camera.clearViewOffset()
+      viewOffsetApplied = false
+      lastViewOffsetKey = ''
+    }
+    camera.updateProjectionMatrix()
     if (initialized) reset(wide, lastWorld?.mode)
   }
   window.addEventListener('resize', resize)
@@ -69,7 +510,12 @@ export function view(
   document.addEventListener('webkitfullscreenchange', resize)
   resize()
   function reset(overhead = false, mode?: Mode) {
+    lastInspect = null
+    exitInspectCamera()
     wide = overhead
+    if (!wide && lastPlayer) {
+      orbit.target.set(lastPlayer.x, 1.65, lastPlayer.z)
+    }
     const r = Math.max(1, 1.62 / camera.aspect)
     const activeMode = mode ?? lastWorld?.mode ?? 'training'
     if (wide) {
@@ -106,10 +552,14 @@ export function view(
         : 1
       const camSc = 0.56 + 0.44 * lenRatio
       camera.position
-        .set(-16 * r * camSc, 8.85 * r * (0.62 + 0.38 * lenRatio), 29 * r * camSc)
+        .set(
+          -16 * r * camSc,
+          8.85 * r * (0.62 + 0.38 * lenRatio),
+          29 * r * camSc,
+        )
         .add(orbit.target)
     }
-    orbit.update()
+    syncOrbit()
   }
   reset()
   initialized = true
@@ -207,7 +657,10 @@ export function view(
     depthWrite: false,
     fog: false,
   })
-  const hzFill = new T.Mesh(new T.CircleGeometry(HARBOR_ZONE.r - 0.65, 64), hzFillMat)
+  const hzFill = new T.Mesh(
+    new T.CircleGeometry(HARBOR_ZONE.r - 0.65, 64),
+    hzFillMat,
+  )
   hzFill.rotation.x = -Math.PI / 2
   harborZoneGroup.add(hzFill, hzRing)
   for (let i = 0; i < 4; i++) {
@@ -301,35 +754,138 @@ export function view(
   const ray = new T.Raycaster(),
     mouse = new T.Vector2(),
     plane = new T.Plane(new T.Vector3(0, 1, 0), 0)
+  const activePointers = new Set<number>()
   let down = [0, 0],
     drag = false,
+    downButton = 0,
     active = 0
-  let lastInspect: InspectState | null = null
-  let inspectRoot: T.Object3D | null = null
-  let inspectYaw = 0
-  let shakeAmt = 0
-  let lastDrawTime = -1
-  let reduceMotion = false
-  const savedCam = new T.Vector3()
-  const tmpV = new T.Vector3()
 
-  canvas.onpointerdown = (e) => {
-    down = [e.clientX, e.clientY]
-    drag = !e.isPrimary
+  function isObjectVisible(obj: T.Object3D | null): boolean {
+    let cur: T.Object3D | null = obj
+    while (cur) {
+      if (!cur.visible) return false
+      cur = cur.parent
+    }
+    return true
   }
-  canvas.onpointerup = (e) => {
-    if (drag || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return
+
+  function isVisibleMeshHit(hit: T.Intersection): boolean {
+    if (!(hit.object instanceof T.Mesh)) return false
+    if (!isObjectVisible(hit.object)) return false
+    const mat = hit.object.material
+    if (Array.isArray(mat)) {
+      return mat.some((m) => m.visible && (!m.transparent || m.opacity > 0.02))
+    }
+    return mat.visible && (!mat.transparent || mat.opacity > 0.02)
+  }
+
+  function focusInspectPoint(hitPointWorld: T.Vector3) {
+    if (!lastInspect || !inspectRoot) return
+    inspectRoot.updateMatrixWorld(true)
+    const targetLocal = hitPointWorld
+      .clone()
+      .applyMatrix4(tmpMat.copy(inspectRoot.matrixWorld).invert())
+    const curOffset = camera.position.clone().sub(orbit.target)
+    const curDist = Math.max(INSPECT_MIN_DIST, curOffset.length())
+    const dir =
+      curOffset.lengthSq() > 1e-6
+        ? curOffset.normalize()
+        : new T.Vector3(0, 0.35, 1).normalize()
+    const maxTapDist = Math.max(
+      4.5,
+      HULL_PROFILES[lastInspect.ship].halfLength * 0.68,
+    )
+    const nextDist =
+      curDist <= 1.2
+        ? Math.max(INSPECT_MIN_DIST, curDist * 0.78)
+        : T.MathUtils.clamp(
+            Math.min(curDist * 0.62, maxTapDist),
+            INSPECT_MIN_DIST,
+            curDist,
+          )
+    userMovedInspectCam = true
+    startInspectTransition(
+      targetLocal,
+      dir.multiplyScalar(nextDist),
+      !reduceMotion,
+      lastInspect.ship,
+    )
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (lastInspect) camAnim = null
+    if (activePointers.size > 0 || !e.isPrimary) {
+      drag = true
+    } else {
+      down = [e.clientX, e.clientY]
+      downButton = e.button
+      drag = e.pointerType === 'mouse' && e.button !== 0
+    }
+    activePointers.add(e.pointerId)
+  })
+  canvas.addEventListener('pointermove', (e) => {
+    if (activePointers.size === 0) return
+    if (
+      activePointers.size > 1 ||
+      Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6
+    ) {
+      drag = true
+    }
+  })
+  const clearPointer = (e: PointerEvent) => {
+    activePointers.delete(e.pointerId)
+  }
+  canvas.addEventListener('pointercancel', clearPointer)
+  window.addEventListener('pointerup', clearPointer)
+  window.addEventListener('pointercancel', clearPointer)
+  window.addEventListener('blur', () => {
+    activePointers.clear()
+    drag = false
+  })
+  canvas.addEventListener(
+    'wheel',
+    () => {
+      if (lastInspect) {
+        camAnim = null
+        userMovedInspectCam = true
+      }
+    },
+    { passive: true },
+  )
+  canvas.addEventListener('pointerup', (e) => {
+    const tracked = activePointers.has(e.pointerId)
+    activePointers.delete(e.pointerId)
+    if (!tracked) return
+    const wasMultiOrDrag =
+      drag ||
+      activePointers.size > 0 ||
+      !e.isPrimary ||
+      (e.pointerType === 'mouse' && (e.button !== 0 || downButton !== 0)) ||
+      Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6
+    if (wasMultiOrDrag) return
+    const rect = canvas.getBoundingClientRect()
+    const rw = rect.width || innerWidth || 1
+    const rh = rect.height || innerHeight || 1
     mouse.set(
-      (e.clientX / innerWidth) * 2 - 1,
-      1 - (e.clientY / innerHeight) * 2,
+      ((e.clientX - rect.left) / rw) * 2 - 1,
+      1 - ((e.clientY - rect.top) / rh) * 2,
     )
     ray.setFromCamera(mouse, camera)
     if (lastInspect) {
-      for (const pin of pins) {
-        if (pin.g.visible && ray.intersectObject(pin.g, true).length) {
-          act('part', pin.g.userData.partId)
-          return
+      if (!arePinsHidden()) {
+        for (const pin of pins) {
+          if (pin.g.visible && ray.intersectObject(pin.g, true).length) {
+            act('part', pin.g.userData.partId)
+            return
+          }
         }
+      }
+      if (inspectRoot && isObjectVisible(inspectRoot)) {
+        inspectRoot.updateMatrixWorld(true)
+        const hit = ray
+          .intersectObject(inspectRoot, true)
+          .find(isVisibleMeshHit)
+        if (hit) focusInspectPoint(hit.point)
       }
       return
     }
@@ -362,42 +918,7 @@ export function view(
       const lim = lastWorld?.mode === 'duel' ? 228 : 210
       act('sail', [clamp(hit.x, lim), clamp(hit.z, lim)])
     }
-  }
-
-  function applyPartCamera(ship: ShipClass, partId: PartId | null) {
-    if (!inspectRoot) return
-    inspectRoot.updateMatrixWorld(true)
-    const lenRatio = HULL_PROFILES[ship].halfLength / 16
-    const frameSc = 0.44 + 0.56 * lenRatio
-    if (!partId) {
-      const center = tmpV
-        .set(0, 1.05 + 0.6 * lenRatio, 0)
-        .applyMatrix4(inspectRoot.matrixWorld)
-      orbit.target.copy(center)
-      const r = Math.max(1, 1.62 / camera.aspect)
-      camera.position
-        .set(
-          -16 * r * frameSc,
-          8.85 * r * (0.52 + 0.48 * lenRatio),
-          29 * r * frameSc,
-        )
-        .add(orbit.target)
-      orbit.update()
-      return
-    }
-    const part = SHIP_PARTS[ship].find((p) => p.id === partId)
-    if (!part) return
-    const targetPos = new T.Vector3(...part.pos).applyMatrix4(
-      inspectRoot.matrixWorld,
-    )
-    const offset = new T.Vector3(...part.cam).applyAxisAngle(
-      new T.Vector3(0, 1, 0),
-      -inspectYaw,
-    )
-    orbit.target.copy(targetPos)
-    camera.position.copy(targetPos).add(offset)
-    orbit.update()
-  }
+  })
 
   function draw(
     w: World,
@@ -447,7 +968,8 @@ export function view(
       }
 
       if (p.hp <= 0) {
-        const sunkY = seaHeight(p.x, p.z, t, weather, w.mode) * 0.25 * waveDamp - 0.65
+        const sunkY =
+          seaHeight(p.x, p.z, t, weather, w.mode) * 0.25 * waveDamp - 0.65
         root.position.set(p.x, sunkY, p.z)
         root.rotation.set(0.22, -p.yaw, -0.05, 'YXZ')
         root.updateMatrixWorld(true)
@@ -493,7 +1015,8 @@ export function view(
       )
 
       const heave = clamp(
-        (hC * 0.44 + (hBow + hStern) * 0.16 + (hStbd + hPort) * 0.12) * waveDamp,
+        (hC * 0.44 + (hBow + hStern) * 0.16 + (hStbd + hPort) * 0.12) *
+          waveDamp,
         2.8,
       )
       boatHeaves.set(p.slot, heave)
@@ -598,15 +1121,121 @@ export function view(
         preview.root.visible = true
         const py = seaHeight(b.x, b.z, t, weather, w.mode) * 0.14
         preview.root.position.set(b.x, py, b.z)
-        preview.root.rotation.set(0.008 * Math.cos(t), -b.yaw, 0.004 * Math.sin(t), 'YXZ')
+        preview.root.rotation.set(
+          0.008 * Math.cos(t),
+          -b.yaw,
+          0.004 * Math.sin(t),
+          'YXZ',
+        )
         preview.root.updateMatrixWorld(true)
         inspectRoot = preview.root
         inspectYaw = b.yaw
       }
     }
 
-    // Update 3D part hotspot pins.
+    // Update camera before pins & effects so billboards, water, and raycasts align this frame.
     if (inspect && inspectRoot) {
+      inspectRoot.updateMatrixWorld(true)
+      const { frame } = applyInspectViewOffset(false)
+      const entering = !wasInspecting || prevInspectShip !== inspect.ship
+      justEnteredInspect = entering
+      if (entering) {
+        wasInspecting = true
+        prevInspectShip = inspect.ship
+        userMovedInspectCam = false
+        camAnim = null
+        hasInspectPivot = false
+        const targetPart =
+          deferredFocus?.ship === inspect.ship
+            ? deferredFocus.partId
+            : inspect.part
+        deferredFocus = null
+        applyPartCamera(inspect.ship, targetPart, false)
+      } else if (deferredFocus && deferredFocus.ship === inspect.ship) {
+        const targetPart = deferredFocus.partId
+        deferredFocus = null
+        applyPartCamera(inspect.ship, targetPart, !reduceMotion)
+      } else if (
+        !userMovedInspectCam &&
+        !camAnim &&
+        inspect.part === lastFramedPart &&
+        (Math.abs(frame.width - lastFramedW) > 6 ||
+          Math.abs(frame.height - lastFramedH) > 6)
+      ) {
+        applyPartCamera(inspect.ship, inspect.part, false)
+      } else if (camAnim) {
+        const u =
+          camAnim.duration <= 0
+            ? 1
+            : Math.min(
+                1,
+                (performance.now() - camAnim.startTime) / camAnim.duration,
+              )
+        const ease = 1 - Math.pow(1 - u, 3)
+        inspectPivotLocal.lerpVectors(camAnim.fromLocal, camAnim.toLocal, ease)
+        clampInspectPivotLocal(inspectPivotLocal, inspect.ship)
+        const targetWorld = tmpV
+          .copy(inspectPivotLocal)
+          .applyMatrix4(inspectRoot.matrixWorld)
+        const theta = T.MathUtils.lerp(camAnim.fromTheta, camAnim.toTheta, ease)
+        const phi = T.MathUtils.lerp(camAnim.fromPhi, camAnim.toPhi, ease)
+        const dist = T.MathUtils.lerp(camAnim.fromDist, camAnim.toDist, ease)
+        const sinPhi = Math.sin(phi)
+        tmpV2.set(
+          dist * sinPhi * Math.sin(theta),
+          dist * Math.cos(phi),
+          dist * sinPhi * Math.cos(theta),
+        )
+        ensureOffsetAboveWater(targetWorld, tmpV2)
+        orbit.target.copy(targetWorld)
+        camera.position.copy(targetWorld).add(tmpV2)
+        syncOrbit()
+        lastInspectTargetWorld.copy(orbit.target)
+        lastInspectInvMatrix.copy(inspectRoot.matrixWorld).invert()
+        hasInspectPivot = true
+        if (u >= 1) camAnim = null
+      } else {
+        configureOrbitForInspect(inspect)
+        if (
+          hasInspectPivot &&
+          orbit.target.distanceToSquared(lastInspectTargetWorld) > 1e-10
+        ) {
+          inspectPivotLocal
+            .copy(orbit.target)
+            .applyMatrix4(lastInspectInvMatrix)
+          clampInspectPivotLocal(inspectPivotLocal, inspect.ship)
+        }
+        const targetWorld = tmpV
+          .copy(inspectPivotLocal)
+          .applyMatrix4(inspectRoot.matrixWorld)
+        tmpV2.copy(targetWorld).sub(orbit.target)
+        camera.position.add(tmpV2)
+        orbit.target.copy(targetWorld)
+        if (camera.position.y < 0.25) camera.position.y = 0.25
+        syncOrbit()
+        lastInspectTargetWorld.copy(orbit.target)
+        lastInspectInvMatrix.copy(inspectRoot.matrixWorld).invert()
+        hasInspectPivot = true
+      }
+    } else {
+      if (wasInspecting || viewOffsetApplied) exitInspectCamera()
+      let center: T.Vector3
+      if (wide) {
+        center = new T.Vector3(0, 0, 0)
+      } else {
+        const camHeave = reduceFx
+          ? 0
+          : (boatHeaves.get(inspectBoat.slot) ?? 0) * 0.32
+        center = new T.Vector3(inspectBoat.x, 1.65 + camHeave, inspectBoat.z)
+      }
+      camera.position.add(center.clone().sub(orbit.target))
+      orbit.target.copy(center)
+      syncOrbit()
+    }
+
+    // Update 3D part hotspot pins.
+    const pinsHidden = arePinsHidden()
+    if (inspect && inspectRoot && !pinsHidden) {
       inspectRoot.updateMatrixWorld(true)
       const parts = SHIP_PARTS[inspect.ship]
       const pulse = 1 + 0.14 * Math.sin(performance.now() * 0.006)
@@ -731,7 +1360,10 @@ export function view(
     } else {
       aim.visible = !inspect && !!foe && foe.hp > 0
       if (foe) {
-        const foeSc = Math.max(2.15, (HULL_PROFILES[foe.ship].halfLength / 16) * 4.4)
+        const foeSc = Math.max(
+          2.15,
+          (HULL_PROFILES[foe.ship].halfLength / 16) * 4.4,
+        )
         const ay = Math.max(
           0.52,
           ringSeaMax(foe.x, foe.z, foeSc * 3.8, 8) + 0.58,
@@ -740,23 +1372,6 @@ export function view(
         aim.scale.setScalar(foeSc + 0.14 * Math.sin(t * 3))
       }
     }
-
-    let center: T.Vector3
-    if (wide && !inspect) {
-      center = new T.Vector3(0, 0, 0)
-    } else if (inspect && inspect.part && inspectRoot) {
-      const part = SHIP_PARTS[inspect.ship].find((p) => p.id === inspect.part)
-      center = part
-        ? new T.Vector3(...part.pos).applyMatrix4(inspectRoot.matrixWorld)
-        : new T.Vector3(inspectBoat.x, 1.65, inspectBoat.z)
-    } else {
-      const camHeave =
-        inspect || reduceFx ? 0 : (boatHeaves.get(inspectBoat.slot) ?? 0) * 0.32
-      center = new T.Vector3(inspectBoat.x, 1.65 + camHeave, inspectBoat.z)
-    }
-    camera.position.add(center.clone().sub(orbit.target))
-    orbit.target.copy(center)
-    orbit.update()
 
     const other =
       foe ?? w.boats.find((o) => o.slot !== b.slot && o.hp > 0) ?? null
@@ -807,7 +1422,7 @@ export function view(
       shakeAmt = Math.min(0.85, Math.max(shakeAmt, scaled))
     },
     focusPart: (ship: ShipClass, partId: PartId | null) => {
-      applyPartCamera(ship, partId)
+      applyPartCamera(ship, partId, !justEnteredInspect && !reduceMotion)
     },
   }
 }

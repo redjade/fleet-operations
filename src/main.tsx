@@ -36,6 +36,7 @@ import {
   CloudLightning,
   Maximize2,
   Minimize2,
+  Eye,
 } from 'lucide-react'
 import {
   start,
@@ -76,6 +77,8 @@ import { SHIP_PARTS, SHIP_SPECS, type PartId } from './ship'
 import type { Weather } from './sea'
 import { createAudio } from './audio'
 import './style.css'
+import './battle.css'
+import './book.css'
 
 const Chart = lazy(() => import('./Chart'))
 const Carrier = lazy(() => import('./Carrier'))
@@ -116,14 +119,37 @@ let w = solo(),
   panel = '',
   bookShip: ShipClass = 'iowa',
   bookTab: BookTab = 'overview',
+  bookInfoOpen = false,
+  bookPins = true,
+  bookFocusTick = 0,
   pendingFocus = false,
   pendingReset = false,
   prevWaiting = false,
   wide = false,
-  audioMenu = false,
+  moreMenu = false,
   shipMenu = false,
+  hudHidden = false,
   isFullscreen = false,
   fsTipUntil = 0
+
+const HINT_DURATION_MS = 6000
+const HINT_FADE_MS = 500
+let hintStartAt = performance.now()
+let hintDismissAt: number | null = null
+let uiTick: (() => void) | null = null
+const bumpUi = () => {
+  uiTick?.()
+}
+const resetHint = () => {
+  hintStartAt = performance.now()
+  hintDismissAt = null
+}
+const dismissHint = () => {
+  if (hintDismissAt === null) {
+    hintDismissAt = performance.now()
+    bumpUi()
+  }
+}
 
 const REDUCE_FX_KEY = 'fleet_reduce_fx'
 let reduceFx = (() => {
@@ -287,11 +313,67 @@ function SmokeIcon() {
   )
 }
 
+function MoreIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="5" cy="12" r="1.5" fill="currentColor" />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+      <circle cx="19" cy="12" r="1.5" fill="currentColor" />
+    </svg>
+  )
+}
+
+function EyeOffIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M10.7 5.1A10.9 10.9 0 0 1 12 5c7 0 10 7 10 7a13.2 13.2 0 0 1-1.7 2.7" />
+      <path d="M6.6 6.6A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.4-1.6" />
+      <path d="M14.1 14.1a3 3 0 0 1-4.2-4.2" />
+      <path d="M2 2l20 20" />
+    </svg>
+  )
+}
+
+function PinIcon({ off = false }: { off?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 21s-6-5.2-6-10.2a6 6 0 1 1 12 0C18 15.8 12 21 12 21Z" />
+      <circle cx="12" cy="10.8" r="2.2" />
+      {off && <path d="M4 4l16 16" />}
+    </svg>
+  )
+}
+
 const syncFullscreen = () => {
   const doc = document as Document & {
     webkitFullscreenElement?: Element | null
   }
   isFullscreen = !!(doc.fullscreenElement ?? doc.webkitFullscreenElement)
+  bumpUi()
 }
 document.addEventListener('fullscreenchange', syncFullscreen)
 document.addEventListener('webkitfullscreenchange', syncFullscreen)
@@ -344,6 +426,12 @@ function blurCrewInput(scope?: Node | null) {
     el.blur()
 }
 
+function requestBookFocus() {
+  bookFocusTick++
+  if (uiTick) bumpUi()
+  else pendingFocus = true
+}
+
 function close() {
   if (panel === 'crew') {
     blurCrewInput()
@@ -352,16 +440,20 @@ function close() {
   }
   if (panel === 'museum') {
     panel = 'book'
-    pendingFocus = true
+    requestBookFocus()
     return
   }
   if (panel === 'book') {
     bookTab = 'overview'
+    bookInfoOpen = false
     pendingFocus = false
     world.reset(wide)
   }
   panel = ''
   error = ''
+  moreMenu = false
+  shipMenu = false
+  bumpUi()
 }
 
 function currentInspect(): InspectState | null {
@@ -391,6 +483,7 @@ function act(k: string, v?: unknown) {
       : Number(v)
     if (typeof next === 'number') target = next
     sendAim(next)
+    dismissHint()
     return
   }
   if (k === 'reduceFx') {
@@ -450,15 +543,27 @@ function act(k: string, v?: unknown) {
     }
     return
   }
-  if (k === 'audioMenu') {
+  if (k === 'moreMenu' || k === 'audioMenu') {
     sfx.unlock()
     shipMenu = false
-    audioMenu = !audioMenu
+    moreMenu = !moreMenu
+    if (moreMenu) dismissHint()
+    bumpUi()
+    return
+  }
+  if (k === 'hudView') {
+    moreMenu = false
+    shipMenu = false
+    hudHidden = !hudHidden
+    dismissHint()
+    bumpUi()
     return
   }
   if (k === 'shipMenu') {
-    audioMenu = false
+    moreMenu = false
     shipMenu = !shipMenu
+    if (shipMenu) dismissHint()
+    bumpUi()
     return
   }
   if (k === 'mute') {
@@ -474,46 +579,73 @@ function act(k: string, v?: unknown) {
     return
   }
   if (k === 'fullscreen') {
+    moreMenu = false
     void toggleFullscreen()
+    bumpUi()
     return
   }
   if (k === 'map') {
-    audioMenu = false
+    moreMenu = false
     shipMenu = false
     wide = !wide
+    dismissHint()
+    bumpUi()
     return
   }
   if ((k === 'carrier' || k === 'museum') && !room) {
-    audioMenu = false
+    moreMenu = false
     shipMenu = false
+    hudHidden = false
     wide = false
     panel = k
+    bumpUi()
     return
   }
   if (k === 'pause') {
     if (!room) stopped = !stopped
+    bumpUi()
     return
   }
   if (k === 'reset') {
     wide = false
     pendingReset = true
+    dismissHint()
+    return
+  }
+  if (k === 'bookInfo') {
+    bookInfoOpen = typeof v === 'boolean' ? v : !bookInfoOpen
+    bumpUi()
+    return
+  }
+  if (k === 'bookPins') {
+    bookPins = typeof v === 'boolean' ? v : !bookPins
+    bumpUi()
     return
   }
   if (k === 'bookShip') {
     bookShip = isShipClass(v) ? v : 'iowa'
-    if (bookTab !== 'compare') bookTab = 'overview'
-    pendingFocus = true
+    bookTab = 'overview'
+    requestBookFocus()
     return
   }
   if (k === 'part') {
     const id = v as BookTab
     bookTab = id
-    if (id !== 'compare') pendingFocus = true
+    if (id === 'compare') {
+      bookInfoOpen = true
+      bumpUi()
+    } else if (id === 'overview') {
+      requestBookFocus()
+    } else {
+      bookInfoOpen = true
+      requestBookFocus()
+    }
     return
   }
   if (k === 'book' || k === 'help' || k === 'crew') {
-    audioMenu = false
+    moreMenu = false
     shipMenu = false
+    hudHidden = false
     if (panel === k) close()
     else {
       if (panel) close()
@@ -522,9 +654,14 @@ function act(k: string, v?: unknown) {
         wide = false
         bookShip = me()?.ship ?? ship
         bookTab = 'overview'
-        pendingFocus = true
+        bookInfoOpen = false
+        bookPins = true
+        requestBookFocus()
+      } else {
+        bumpUi()
       }
     }
+    bumpUi()
     return
   }
   if (k === 'ship') {
@@ -545,12 +682,15 @@ function act(k: string, v?: unknown) {
     }
     w.weather = weather
     stopped = false
-    audioMenu = false
+    moreMenu = false
     shipMenu = false
+    hudHidden = false
     resetFeedback()
+    resetHint()
     close()
     wide = false
     pendingReset = true
+    bumpUi()
     return
   }
   if (k === 'mode') {
@@ -567,15 +707,22 @@ function act(k: string, v?: unknown) {
     }
     w.weather = prevWeather
     stopped = false
-    audioMenu = false
+    moreMenu = false
     shipMenu = false
+    hudHidden = false
     resetFeedback()
+    resetHint()
     close()
     wide = false
     pendingReset = true
+    bumpUi()
     return
   }
   if (k === 'again') {
+    hudHidden = false
+    moreMenu = false
+    shipMenu = false
+    resetHint()
     if (room) room.send(k)
     else {
       const prevWeather = w.weather ?? 'clear'
@@ -594,10 +741,12 @@ function act(k: string, v?: unknown) {
       wide = false
       pendingReset = true
     }
+    bumpUi()
     return
   }
   if ((!room && stopped) || panel || (room && w.mode === 'duel' && w.waiting))
     return
+  dismissHint()
   if (k === 'scout') {
     const selfBoat = me()
     if (!selfBoat || !SHIP_STATS[selfBoat.ship].hasScout) return
@@ -684,9 +833,12 @@ async function join(
         slot = 0
         ship = 'iowa'
         w = solo('iowa')
+        hudHidden = false
         resetFeedback()
+        resetHint()
         panel = 'crew'
         error = '연결이 끊겼어요.'
+        bumpUi()
       }
     })
     stopped = false
@@ -710,7 +862,9 @@ function leaveRoom() {
   w = solo('iowa')
   slot = 0
   stopped = false
+  hudHidden = false
   resetFeedback()
+  resetHint()
   close()
   world.reset((wide = false))
 }
@@ -1048,6 +1202,7 @@ function frame(now: number) {
   }
   if (prevWaiting && !w.waiting && w.mode === 'duel') {
     pendingReset = true
+    resetHint()
   }
   prevWaiting = w.waiting
   if (w.mode === 'training') {
@@ -1075,6 +1230,8 @@ function frame(now: number) {
   const myOutcome = w.waiting ? 'playing' : outcomeFor(w, playerTeam)
   if (prevOutcome === 'playing' && myOutcome !== 'playing') {
     sfx.outcome(myOutcome)
+    moreMenu = false
+    shipMenu = false
   }
   prevOutcome = myOutcome
 
@@ -1109,16 +1266,47 @@ function frame(now: number) {
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
-addEventListener('pointerdown', () => sfx.unlock(), { passive: true })
+addEventListener(
+  'pointerdown',
+  (e) => {
+    sfx.unlock()
+    const el = e.target instanceof Element ? e.target : null
+    if (moreMenu && !el?.closest('.more-wrap')) {
+      moreMenu = false
+      bumpUi()
+    }
+    if (shipMenu && !el?.closest('.ship-wrap')) {
+      shipMenu = false
+      bumpUi()
+    }
+    if (el === canvas && !panel && !stopped && !w.waiting) {
+      dismissHint()
+    }
+  },
+  { passive: true },
+)
 addEventListener('keydown', (e) => {
   sfx.unlock()
+  if (
+    e.key === 'Escape' &&
+    moreMenu &&
+    e.target instanceof Element &&
+    e.target.closest('.more-pop')
+  ) {
+    moreMenu = false
+    if (e.target instanceof HTMLElement) e.target.blur()
+    bumpUi()
+    return
+  }
   if (e.target instanceof HTMLInputElement || e.repeat) return
   if (e.key === 'Escape') {
     if (wide) wide = false
     else if (shipMenu) shipMenu = false
-    else if (audioMenu) audioMenu = false
+    else if (moreMenu) moreMenu = false
     else if (panel) close()
+    else if (hudHidden) hudHidden = false
     else act('pause')
+    bumpUi()
     return
   }
   if (panel) return
@@ -1238,11 +1426,38 @@ function CrewForm({ defaultShip }: { defaultShip: ShipClass }) {
 
 function App() {
   const [, refresh] = useState(0)
+  const appliedBookFocus = useRef(0)
   useEffect(() => {
+    uiTick = () => refresh((n) => n + 1)
     const id = setInterval(() => refresh((n) => n + 1), 100)
-    return () => clearInterval(id)
+    return () => {
+      uiTick = null
+      clearInterval(id)
+    }
   }, [])
+  useLayoutEffect(() => {
+    if (panel === 'book' && appliedBookFocus.current !== bookFocusTick) {
+      appliedBookFocus.current = bookFocusTick
+      pendingFocus = true
+    }
+  }, [panel, bookShip, bookTab, bookInfoOpen, bookFocusTick])
   const b = me()
+  const isDuelState = w.mode === 'duel'
+  const lobbyState = !!room && isDuelState && w.waiting
+  const outcomeState = b && !lobbyState ? outcomeFor(w, b.team) : 'playing'
+  const photoModeOn =
+    !!b &&
+    hudHidden &&
+    !panel &&
+    !wide &&
+    !lobbyState &&
+    outcomeState === 'playing'
+  useEffect(() => {
+    document.body.classList.toggle('photo-mode', photoModeOn)
+    return () => {
+      document.body.classList.remove('photo-mode')
+    }
+  }, [photoModeOn])
   if (!b) return null
   const mySpec = SHIP_SPECS[b.ship]
   const weather: Weather = w.weather ?? 'clear'
@@ -1252,6 +1467,15 @@ function App() {
   const isHost = !room || w.hostSlot === b.slot
   const myOutcome = lobbyOpen ? 'playing' : outcomeFor(w, b.team)
   const overlayOpen = !!panel || lobbyOpen
+  const photoView = hudHidden && !overlayOpen && myOutcome === 'playing'
+  const weatherLabel =
+    weather === 'clear'
+      ? '맑음'
+      : weather === 'fog'
+        ? '안개'
+        : weather === 'storm'
+          ? '폭풍우'
+          : '태풍'
   const crewFormOpen =
     myOutcome === 'playing' && !lobbyOpen && panel === 'crew' && !room
   const team0 = w.boats.filter((o) => o.team === 0)
@@ -1342,6 +1566,7 @@ function App() {
     myOutcome === 'playing' &&
     !overlayOpen &&
     !stopped &&
+    b.hp > 0 &&
     w.shots.some(
       (s) => !s.resolved && s.team !== b.team && s.caliber === 'main',
     )
@@ -1403,6 +1628,53 @@ function App() {
           : '예약 시간이 지나 취소했어요'
     : null
 
+  const now = performance.now()
+  const activeAlert: {
+    text: string
+    tone: string
+    danger?: boolean
+  } | null = torpThreatText
+    ? { text: torpThreatText, tone: 'torp-warn', danger: true }
+    : incoming
+      ? { text: '적 포탄 접근! 선회로 회피', tone: 'warn', danger: true }
+      : photoView
+        ? null
+        : now < fsTipUntil
+          ? {
+              text: "브라우저 '공유 → 홈 화면에 추가'로 전체화면을 쓸 수 있어요",
+              tone: 'miss',
+            }
+          : stopped
+            ? null
+            : room && isDuel && b.hp <= 0 && myOutcome === 'playing'
+              ? { text: '전투 불능 · 아군 관전 중', tone: 'miss' }
+              : notice
+                ? { text: notice.text, tone: notice.tone }
+                : cancelMsg
+                  ? { text: cancelMsg, tone: 'glance' }
+                  : harborMsg
+                    ? { text: harborMsg.text, tone: harborMsg.tone }
+                    : null
+
+  const hintBaseEligible =
+    !overlayOpen &&
+    !photoView &&
+    !stopped &&
+    !activeAlert &&
+    !b.goal &&
+    b.speed === 0 &&
+    !w.shots.length &&
+    (isDuel ? w.time < 6 : hit === 0 && b.flight === 0)
+  const hintEndAt =
+    hintDismissAt !== null
+      ? Math.min(hintStartAt + HINT_DURATION_MS, hintDismissAt + HINT_FADE_MS)
+      : hintStartAt + HINT_DURATION_MS
+  const hintVisible = hintBaseEligible && now < hintEndAt
+  const hintFading =
+    hintVisible &&
+    (hintDismissAt !== null ||
+      now >= hintStartAt + HINT_DURATION_MS - HINT_FADE_MS)
+
   const activeSpec = SHIP_SPECS[bookShip]
   const activePart =
     bookTab !== 'overview' && bookTab !== 'compare'
@@ -1437,188 +1709,303 @@ function App() {
 
   return (
     <>
-      <header>
-        <div className="brand">
-          <div className="crest">
-            <Anchor size={27} />
+      {!photoView && (
+        <header>
+          <div className="brand">
+            <div className="crest">
+              <Anchor size={27} />
+            </div>
+            <div>
+              함대 대작전<small>FLEET OPERATIONS</small>
+            </div>
           </div>
-          <div>
-            함대 대작전<small>FLEET OPERATIONS</small>
-          </div>
-        </div>
-        <div className="tools">
-          {!room && !panel && myOutcome === 'playing' && (
-            <button
-              className="flight-entry"
-              title="항공모함 출격 훈련 (와스프 · 다이호)"
-              onClick={() => act('carrier')}
-            >
-              <Plane />
-              항모
-            </button>
-          )}
-          {!room && (
-            <div className="ship-wrap">
+          <div className="tools">
+            {!room && !panel && myOutcome === 'playing' && (
               <button
-                className={shipMenu ? 'active' : ''}
-                title="함선 선택 (4척)"
-                aria-expanded={shipMenu}
-                onClick={() => act('shipMenu')}
+                type="button"
+                className="flight-entry"
+                title="항공모함 출격 훈련 (와스프 · 다이호)"
+                onClick={() => act('carrier')}
               >
-                <Ship />
-                <span className="btn-label">{mySpec.name} ▾</span>
+                <Plane />
+                항모
               </button>
-              {shipMenu && (
-                <div className="ship-pop" role="menu" aria-label="함선 선택">
-                  <div className="ship-group">
-                    <small>A팀</small>
-                    {(['iowa', 'tiger'] as const).map((id) => (
-                      <button
-                        key={id}
-                        type="button"
-                        className={ship === id ? 'active' : ''}
-                        onClick={() => act('ship', id)}
-                      >
-                        <span>{SHIP_MENU_LABEL[id]}</span>
-                        <em>
-                          {id === 'tiger'
-                            ? '전후 경순양함'
-                            : SHIP_SPECS[id].role}
-                        </em>
-                      </button>
-                    ))}
+            )}
+            {!room && (
+              <div className="ship-wrap">
+                <button
+                  type="button"
+                  className={shipMenu ? 'active' : ''}
+                  title="함선 선택 (4척)"
+                  aria-expanded={shipMenu}
+                  aria-haspopup="menu"
+                  onClick={() => act('shipMenu')}
+                >
+                  <Ship />
+                  <span className="btn-label">{mySpec.name} ▾</span>
+                </button>
+                {shipMenu && (
+                  <div className="ship-pop" role="menu" aria-label="함선 선택">
+                    <div className="ship-group">
+                      <small>A팀</small>
+                      {(['iowa', 'tiger'] as const).map((id) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={ship === id ? 'active' : ''}
+                          onClick={() => act('ship', id)}
+                        >
+                          <span>{SHIP_MENU_LABEL[id]}</span>
+                          <em>
+                            {id === 'tiger'
+                              ? '전후 경순양함'
+                              : SHIP_SPECS[id].role}
+                          </em>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="ship-group">
+                      <small>B팀</small>
+                      {(['bismarck', 'asashio'] as const).map((id) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={ship === id ? 'active' : ''}
+                          onClick={() => act('ship', id)}
+                        >
+                          <span>{SHIP_MENU_LABEL[id]}</span>
+                          <em>{SHIP_SPECS[id].role}</em>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="ship-group">
-                    <small>B팀</small>
-                    {(['bismarck', 'asashio'] as const).map((id) => (
-                      <button
-                        key={id}
-                        type="button"
-                        className={ship === id ? 'active' : ''}
-                        onClick={() => act('ship', id)}
-                      >
-                        <span>{SHIP_MENU_LABEL[id]}</span>
-                        <em>{SHIP_SPECS[id].role}</em>
-                      </button>
-                    ))}
+                )}
+              </div>
+            )}
+            {!room &&
+              (isDuel ? (
+                <>
+                  <button
+                    type="button"
+                    title="난이도 변경"
+                    onClick={() =>
+                      act('mode', w.difficulty === 'easy' ? 'normal' : 'easy')
+                    }
+                  >
+                    {w.difficulty === 'easy' ? '초급' : '중급'}
+                  </button>
+                  <button
+                    type="button"
+                    title="사격 훈련으로"
+                    onClick={() => act('mode', 'training')}
+                  >
+                    <Target />
+                    <span className="btn-label">훈련</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  title="해전 시작"
+                  onClick={() => act('mode', 'easy')}
+                >
+                  <Swords />
+                  <span className="btn-label">해전</span>
+                </button>
+              ))}
+            {endpoint && (
+              <button
+                type="button"
+                className="crew-btn"
+                onClick={() => act('crew')}
+              >
+                <Users />
+                {room ? room.roomId : '함께하기'}
+              </button>
+            )}
+            {!overlayOpen && myOutcome === 'playing' && (
+              <button
+                type="button"
+                className="view-btn"
+                title="화면만 보기"
+                aria-label="보기 · 화면만 보기"
+                aria-pressed={false}
+                onClick={() => act('hudView')}
+              >
+                <Eye />
+              </button>
+            )}
+            <div className="more-wrap">
+              <button
+                type="button"
+                className={moreMenu ? 'active more-btn' : 'more-btn'}
+                title="더보기"
+                aria-label="더보기"
+                aria-expanded={moreMenu}
+                aria-haspopup="dialog"
+                aria-controls="more-popover"
+                onClick={() => act('moreMenu')}
+              >
+                <MoreIcon />
+                <span className="btn-label">더보기</span>
+              </button>
+              {moreMenu && (
+                <div
+                  id="more-popover"
+                  className="more-pop"
+                  role="dialog"
+                  aria-label="더보기 메뉴"
+                >
+                  <div className="more-grid">
+                    <button
+                      type="button"
+                      title="시간대 변경"
+                      onClick={() => {
+                        act('time')
+                        bumpUi()
+                      }}
+                    >
+                      {dusk ? <Sunset /> : <Sun />}
+                      <span className="more-item-text">
+                        <span>시간</span>
+                        <small>{dusk ? '노을' : '낮'}</small>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      title={`날씨 변경 (${weatherLabel})`}
+                      onClick={() => {
+                        act('weather')
+                        bumpUi()
+                      }}
+                    >
+                      {weather === 'clear' ? (
+                        <CloudSun />
+                      ) : weather === 'fog' ? (
+                        <CloudFog />
+                      ) : weather === 'storm' ? (
+                        <CloudRain />
+                      ) : (
+                        <CloudLightning />
+                      )}
+                      <span className="more-item-text">
+                        <span>날씨</span>
+                        <small>{weatherLabel}</small>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      title={isFullscreen ? '전체화면 종료' : '전체화면'}
+                      onClick={() => act('fullscreen')}
+                    >
+                      {isFullscreen ? <Minimize2 /> : <Maximize2 />}
+                      <span className="more-item-text">
+                        <span>{isFullscreen ? '창 모드' : '전체화면'}</span>
+                        <small>{isFullscreen ? '켜짐' : '꺼짐'}</small>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      title="조작법"
+                      onClick={() => act('help')}
+                    >
+                      <HelpCircle />
+                      <span className="more-item-text">
+                        <span>조작법</span>
+                        <small>안내서</small>
+                      </span>
+                    </button>
                   </div>
+                  <div className="more-audio">
+                    <button
+                      type="button"
+                      className="mini-btn"
+                      title={muted ? '소리 켜기' : '소리 끄기'}
+                      onClick={() => {
+                        act('mute')
+                        bumpUi()
+                      }}
+                    >
+                      {muted || volume <= 0.01 ? (
+                        <VolumeX size={16} />
+                      ) : (
+                        <Volume2 size={16} />
+                      )}
+                      {muted ? '켜기' : '음소거'}
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={muted ? 0 : Math.round(volume * 100)}
+                      aria-label="음량"
+                      onInput={(e) => {
+                        act('volume', Number(e.currentTarget.value) / 100)
+                        bumpUi()
+                      }}
+                      onChange={(e) => {
+                        act('volume', Number(e.currentTarget.value) / 100)
+                        bumpUi()
+                      }}
+                    />
+                    <span>{muted ? 0 : Math.round(volume * 100)}%</span>
+                  </div>
+                  <label className="reduce-fx-toggle">
+                    <input
+                      type="checkbox"
+                      checked={reduceFx}
+                      onChange={() => {
+                        act('reduceFx')
+                        bumpUi()
+                      }}
+                    />
+                    흔들림·섬광 줄이기
+                  </label>
                 </div>
               )}
             </div>
-          )}
-          {!room &&
-            (isDuel ? (
-              <>
-                <button
-                  title="난이도 변경"
-                  onClick={() =>
-                    act('mode', w.difficulty === 'easy' ? 'normal' : 'easy')
-                  }
-                >
-                  {w.difficulty === 'easy' ? '초급' : '중급'}
-                </button>
-                <button
-                  title="사격 훈련으로"
-                  onClick={() => act('mode', 'training')}
-                >
-                  <Target />
-                  <span className="btn-label">훈련</span>
-                </button>
-              </>
-            ) : (
-              <button title="해전 시작" onClick={() => act('mode', 'easy')}>
-                <Swords />
-                <span className="btn-label">해전</span>
+            {!room && (
+              <button
+                type="button"
+                title={stopped ? '계속하기' : '일시정지'}
+                aria-label={stopped ? '계속하기' : '일시정지'}
+                onClick={() => act('pause')}
+              >
+                {stopped ? <Play /> : <Pause />}
               </button>
-            ))}
-          {endpoint && (
-            <button onClick={() => act('crew')}>
-              <Users />
-              {room ? room.roomId : '함께하기'}
-            </button>
-          )}
-          <button title="시간대 변경" onClick={() => act('time')}>
-            {dusk ? <Sunset /> : <Sun />}
-          </button>
-          <button
-            title={`날씨 변경 (${weather === 'clear' ? '맑음' : weather === 'fog' ? '안개' : weather === 'storm' ? '폭풍우' : '태풍'})`}
-            onClick={() => act('weather')}
-          >
-            {weather === 'clear' ? (
-              <CloudSun />
-            ) : weather === 'fog' ? (
-              <CloudFog />
-            ) : weather === 'storm' ? (
-              <CloudRain />
-            ) : (
-              <CloudLightning />
-            )}
-          </button>
-          <div className="audio-wrap">
-            <button title="소리 설정" onClick={() => act('audioMenu')}>
-              {muted || volume <= 0.01 ? <VolumeX /> : <Volume2 />}
-            </button>
-            {audioMenu && (
-              <div className="audio-pop">
-                <div className="audio-row">
-                  <button
-                    className="mini-btn"
-                    title={muted ? '소리 켜기' : '소리 끄기'}
-                    onClick={() => act('mute')}
-                  >
-                    {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
-                    {muted ? '켜기' : '음소거'}
-                  </button>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={5}
-                    value={muted ? 0 : Math.round(volume * 100)}
-                    aria-label="음량"
-                    onInput={(e) =>
-                      act('volume', Number(e.currentTarget.value) / 100)
-                    }
-                    onChange={(e) =>
-                      act('volume', Number(e.currentTarget.value) / 100)
-                    }
-                  />
-                  <span>{muted ? 0 : Math.round(volume * 100)}%</span>
-                </div>
-                <label className="reduce-fx-toggle">
-                  <input
-                    type="checkbox"
-                    checked={reduceFx}
-                    onChange={() => {
-                      act('reduceFx')
-                      refresh((n) => n + 1)
-                    }}
-                  />
-                  흔들림·섬광 줄이기
-                </label>
-              </div>
             )}
           </div>
-          <button
-            title={isFullscreen ? '전체화면 종료' : '전체화면'}
-            onClick={() => act('fullscreen')}
-          >
-            {isFullscreen ? <Minimize2 /> : <Maximize2 />}
-          </button>
-          <button title="조작법" onClick={() => act('help')}>
-            <HelpCircle />
-          </button>
-          {!room && (
+        </header>
+      )}
+      {photoView && (
+        <div className="photo-bar">
+          {!room && stopped && (
             <button
-              title={stopped ? '계속하기' : '일시정지'}
+              type="button"
+              className="photo-pill photo-resume"
+              title="계속하기"
+              aria-label="계속하기"
               onClick={() => act('pause')}
             >
-              {stopped ? <Play /> : <Pause />}
+              <Play size={15} />
+              <span>계속</span>
             </button>
           )}
+          <button
+            type="button"
+            className="photo-pill photo-restore"
+            title="조작 화면 복원"
+            aria-label="보기 복원 · 조작 화면 표시"
+            aria-pressed={true}
+            onClick={() => act('hudView')}
+          >
+            <EyeOffIcon />
+            <span>보기 복원</span>
+          </button>
         </div>
-      </header>
-      {!overlayOpen && (
+      )}
+      {!overlayOpen && !photoView && (
         <div className="objective">
           {isDuel ? (
             <>
@@ -1746,62 +2133,31 @@ function App() {
           )}
         </div>
       )}
-      {!overlayOpen &&
-        (torpThreatText ||
-          incoming ||
-          notice ||
-          cancelMsg ||
-          harborMsg ||
-          (room && isDuel && b.hp <= 0 && myOutcome === 'playing') ||
-          performance.now() < fsTipUntil) && (
-          <div className="alerts">
-            {torpThreatText && (
-              <div className="alert torp-warn" role="alert">
-                <AlertTriangle size={18} />
-                {torpThreatText}
-              </div>
+      {!overlayOpen && activeAlert && (
+        <div className={photoView ? 'alerts photo-alerts' : 'alerts'}>
+          <div
+            className={'alert ' + activeAlert.tone}
+            role={activeAlert.danger ? 'alert' : 'status'}
+          >
+            {activeAlert.danger && (
+              <AlertTriangle
+                size={activeAlert.tone === 'torp-warn' ? 18 : 17}
+              />
             )}
-            {room && isDuel && b.hp <= 0 && myOutcome === 'playing' && (
-              <div className="alert miss">전투 불능 · 아군 관전 중</div>
-            )}
-            {incoming && (
-              <div className="alert warn">
-                <AlertTriangle size={17} />적 포탄 접근! 선회로 회피
-              </div>
-            )}
-            {harborMsg && (
-              <div className={'alert ' + harborMsg.tone}>{harborMsg.text}</div>
-            )}
-            {cancelMsg && <div className="alert glance">{cancelMsg}</div>}
-            {notice && (
-              <div className={'alert ' + notice.tone}>{notice.text}</div>
-            )}
-            {performance.now() < fsTipUntil && (
-              <div className="alert miss">
-                브라우저 &apos;공유 → 홈 화면에 추가&apos;로 전체화면을 쓸 수
-                있어요
-              </div>
-            )}
+            {activeAlert.text}
           </div>
-        )}
-      {!overlayOpen &&
-        !stopped &&
-        !b.goal &&
-        b.speed === 0 &&
-        !w.shots.length &&
-        (isDuel
-          ? w.time < 5 && (
-              <div className="hint">
-                {isNormal
-                  ? '사정권 안으로 접근하고 측면을 돌려 일제 사격하세요'
-                  : '적 포탄의 붉은 원을 보고 선회해 피하세요'}
-              </div>
-            )
-          : hit === 0 &&
-            b.flight === 0 && (
-              <div className="hint">바다를 눌러 이동 · 드래그로 둘러보기</div>
-            ))}
-      {!overlayOpen && (
+        </div>
+      )}
+      {hintVisible && (
+        <div className={hintFading ? 'hint hint-fading' : 'hint'}>
+          {isDuel
+            ? isNormal
+              ? '사정권 안에서 측면을 돌려 일제 사격하세요'
+              : '붉은 원을 보고 선회해 포탄을 피하세요'
+            : '바다를 눌러 이동 · 드래그로 둘러보기'}
+        </div>
+      )}
+      {!overlayOpen && !photoView && (
         <footer>
           <section className="info">
             <small>
@@ -2171,185 +2527,326 @@ function App() {
         </footer>
       )}
       {panel === 'book' && (
-        <aside className="book">
-          <small>
-            함선 대백과 &nbsp; / &nbsp;{' '}
-            {bookTab === 'compare'
-              ? '제원 비교'
-              : `${activeSpec.en} (${activeSpec.year})`}
-          </small>
-          <button className="close" onClick={close} title="닫기">
-            <X />
-          </button>
-          <div className="book-switch">
-            {PLAYABLE_SHIPS.map((id) => (
+        <div
+          className="book-shell"
+          data-pins={bookPins ? 'on' : 'off'}
+          data-info={bookInfoOpen ? 'open' : 'closed'}
+          role="region"
+          aria-label="함선 대백과"
+        >
+          <div
+            className="book-topbar"
+            role="toolbar"
+            aria-label="함선 대백과 도구"
+          >
+            <div className="book-title">
+              <span className="book-kicker">함선 대백과</span>
+              <span className="book-ship-name">
+                {SHIP_MENU_LABEL[bookShip]}
+                {activePart
+                  ? ` · ${activePart.label}`
+                  : bookTab === 'compare'
+                    ? ' · 비교'
+                    : ''}
+              </span>
+            </div>
+            <div className="book-actions">
               <button
-                key={id}
+                type="button"
                 className={
-                  bookTab !== 'compare' && bookShip === id ? 'active' : ''
+                  'book-btn book-info-btn' + (bookInfoOpen ? ' active' : '')
                 }
-                onClick={() => act('bookShip', id)}
+                aria-expanded={bookInfoOpen}
+                aria-controls="book-info-panel"
+                aria-label="함선 설명"
+                title={bookInfoOpen ? '설명 접기' : '설명 열기'}
+                onClick={() => act('bookInfo')}
               >
-                {SHIP_MENU_LABEL[id]}
+                <BookOpen />
+                <span>설명</span>
               </button>
-            ))}
-            <button
-              className={bookTab === 'compare' ? 'active' : ''}
-              onClick={() => act('part', 'compare')}
-            >
-              함선 비교
-            </button>
+              {!room && (
+                <button
+                  type="button"
+                  className="book-btn tour-entry"
+                  aria-label="3D 전시실 열기"
+                  title="3D 전시실 · 4척 비교와 단면"
+                  onClick={() => act('museum')}
+                >
+                  <Ship />
+                  <span>3D 전시실</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="book-btn book-reset-btn"
+                aria-label="전경 초기화"
+                title="전경으로 초기화"
+                onClick={() => act('part', 'overview')}
+              >
+                <RotateCcw />
+                <span className="book-btn-label">전경</span>
+              </button>
+              <button
+                type="button"
+                className={
+                  'book-btn book-pins-btn' + (bookPins ? ' active' : '')
+                }
+                aria-pressed={bookPins}
+                aria-label={bookPins ? '부위 핀 숨기기' : '부위 핀 보이기'}
+                title={bookPins ? '부위 핀 숨기기' : '부위 핀 보이기'}
+                onClick={() => act('bookPins')}
+              >
+                <PinIcon off={!bookPins} />
+                <span className="book-btn-label">핀</span>
+              </button>
+              <button
+                type="button"
+                className="book-btn book-close-btn"
+                aria-label="함선 대백과 닫기"
+                title="함선 대백과 닫기"
+                onClick={close}
+              >
+                <X />
+              </button>
+            </div>
           </div>
-          {!room && (
-            <button className="tour-entry" onClick={() => act('museum')}>
-              <Ship /> 3D 전시실 · 4척 비교와 단면
-            </button>
-          )}
-          {bookTab === 'compare' ? (
-            <div className="compare">
-              {(
-                [
-                  [
-                    '전장',
-                    280,
-                    (id: ShipClass) => SHIP_SPECS[id].lengthM,
-                    (id: ShipClass) => `${SHIP_SPECS[id].lengthM}m`,
-                  ],
-                  [
-                    '속력',
-                    38,
-                    (id: ShipClass) => SHIP_SPECS[id].speedKn,
-                    (id: ShipClass) => `${SHIP_SPECS[id].speedKn}kn`,
-                  ],
-                  [
-                    '주포 포탑',
-                    4,
-                    (id: ShipClass) => SHIP_STATS[id].turrets.length,
-                    (id: ShipClass) => `${SHIP_STATS[id].turrets.length}기`,
-                  ],
-                  [
-                    '게임 사거리',
-                    32,
-                    (id: ShipClass) => SHIP_SPECS[id].gameRangeKm,
-                    (id: ShipClass) => `${SHIP_SPECS[id].gameRangeKm}km`,
-                  ],
-                ] as const
-              ).map(([label, maxVal, getter, fmtVal]) => (
-                <div key={label} className="cmp-block">
-                  <span className="cmp-title">{label}</span>
-                  <div className="cmp-grid">
-                    {PLAYABLE_SHIPS.map((id) => {
-                      const val = getter(id)
-                      const isTeamA = SHIP_STATS[id].team === 0
-                      return (
-                        <div key={id} className="cmp-item">
-                          <i className="cmp-bar">
-                            <u
-                              className={isTeamA ? 'hp-ally' : 'hp-enemy'}
-                              style={{ width: (val / maxVal) * 100 + '%' }}
-                            />
-                          </i>
-                          <small>
-                            {SHIP_MENU_LABEL[id]} {fmtVal(id)}
-                          </small>
-                        </div>
-                      )
-                    })}
+
+          <div className="book-stage">
+            {bookInfoOpen && (
+              <aside
+                id="book-info-panel"
+                className="book book-drawer"
+                aria-label="함선 상세 설명"
+              >
+                <div className="book-drawer-head">
+                  <small>
+                    함선 대백과 ·{' '}
+                    {bookTab === 'compare'
+                      ? '제원 비교'
+                      : `${activeSpec.en} (${activeSpec.year})`}
+                  </small>
+                  <div className="book-drawer-head-actions">
+                    {(activePart || bookTab === 'compare') && (
+                      <button
+                        type="button"
+                        className="book-mini-btn"
+                        aria-label="전경 전체 보기"
+                        title="전경으로 돌아가고 설명 접기"
+                        onClick={() => {
+                          act('bookInfo', false)
+                          act('part', 'overview')
+                        }}
+                      >
+                        전체 보기
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="book-mini-btn"
+                      aria-label="패널 접기"
+                      title="설명 접기"
+                      onClick={() => act('bookInfo', false)}
+                    >
+                      접기
+                    </button>
                   </div>
                 </div>
-              ))}
-              <div className="book-badges">
-                <span className="era-badge era-postwar">
-                  HMS 타이거: 전후 취역 (1959) · 2차대전 실전 미참가
-                </span>
-                <span className="era-badge era-dd">
-                  아사시오: 3발 부채꼴 어뢰 (21km) · 연막 전개 가능
-                </span>
-              </div>
-              <p className="cmp-note">
-                실제 제원은 각 함선 기준 연도 기록이며, 게임 사거리·재장전은
-                짧은 해전 템포에 맞춰 조정한 수치예요.
-              </p>
-              <div className="book-sources">
-                {PLAYABLE_SHIPS.flatMap((id) => SHIP_SPECS[id].sources).map(
-                  (src) => (
-                    <a
-                      key={src.url}
-                      href={src.url}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {src.label}
-                    </a>
-                  ),
-                )}
-              </div>
-            </div>
-          ) : (
-            <>
-              <h2>
-                {activePart
-                  ? activePart.title
-                  : `${SHIP_MENU_LABEL[bookShip]} (${activeSpec.year})`}
-              </h2>
-              <div className="book-badges">
-                {bookShip === 'tiger' && (
-                  <span className="era-badge era-postwar">
-                    전후 취역 (1959) · 2차대전 실전 미참가
-                  </span>
-                )}
-                {bookShip === 'asashio' && (
-                  <span className="era-badge era-dd">
-                    구축함 특기 · 3발 부채꼴 어뢰 (21km) · 연막 전개
-                  </span>
-                )}
-                <div className="spec-chip">
-                  {activePart
-                    ? activePart.spec
-                    : `전장 ${activeSpec.lengthM}m · 전폭 ${activeSpec.beamM}m · 만재 ${activeSpec.displacementT.toLocaleString()}t · ${activeSpec.speedKn}kn`}
-                </div>
-              </div>
-              <p>
-                {activePart
-                  ? activePart.desc
-                  : `${activeSpec.mainGuns}. ${activeSpec.armorNote}. 배 위의 노란 점을 눌러 부위를 직접 선택해 보세요!`}
-              </p>
-              <div className="tabs part-tabs">
-                <button
-                  className={bookTab === 'overview' ? 'active' : ''}
-                  onClick={() => act('part', 'overview')}
+
+                <div
+                  className="book-switch"
+                  role="group"
+                  aria-label="함선 전환 및 비교"
                 >
-                  전경
-                </button>
-                {SHIP_PARTS[bookShip].map((part) => (
-                  <button
-                    key={part.id}
-                    className={bookTab === part.id ? 'active' : ''}
-                    onClick={() => act('part', part.id)}
-                  >
-                    {part.label}
-                  </button>
-                ))}
-              </div>
-              {bookTab === 'overview' && (
-                <div className="book-sources">
-                  {activeSpec.sources.map((src) => (
-                    <a
-                      key={src.url}
-                      href={src.url}
-                      target="_blank"
-                      rel="noreferrer"
+                  {PLAYABLE_SHIPS.map((id) => (
+                    <button
+                      type="button"
+                      key={id}
+                      aria-pressed={bookTab !== 'compare' && bookShip === id}
+                      className={
+                        bookTab !== 'compare' && bookShip === id ? 'active' : ''
+                      }
+                      onClick={() => act('bookShip', id)}
                     >
-                      {src.label}
-                    </a>
+                      {SHIP_MENU_LABEL[id]}
+                    </button>
                   ))}
+                  <button
+                    type="button"
+                    aria-pressed={bookTab === 'compare'}
+                    className={bookTab === 'compare' ? 'active' : ''}
+                    onClick={() => act('part', 'compare')}
+                  >
+                    함선 비교
+                  </button>
                 </div>
-              )}
-            </>
-          )}
-        </aside>
+
+                {bookTab === 'compare' ? (
+                  <div className="compare">
+                    {(
+                      [
+                        [
+                          '전장',
+                          280,
+                          (id: ShipClass) => SHIP_SPECS[id].lengthM,
+                          (id: ShipClass) => `${SHIP_SPECS[id].lengthM}m`,
+                        ],
+                        [
+                          '속력',
+                          38,
+                          (id: ShipClass) => SHIP_SPECS[id].speedKn,
+                          (id: ShipClass) => `${SHIP_SPECS[id].speedKn}kn`,
+                        ],
+                        [
+                          '주포 포탑',
+                          4,
+                          (id: ShipClass) => SHIP_STATS[id].turrets.length,
+                          (id: ShipClass) =>
+                            `${SHIP_STATS[id].turrets.length}기`,
+                        ],
+                        [
+                          '게임 사거리',
+                          32,
+                          (id: ShipClass) => SHIP_SPECS[id].gameRangeKm,
+                          (id: ShipClass) => `${SHIP_SPECS[id].gameRangeKm}km`,
+                        ],
+                      ] as const
+                    ).map(([label, maxVal, getter, fmtVal]) => (
+                      <div key={label} className="cmp-block">
+                        <span className="cmp-title">{label}</span>
+                        <div className="cmp-grid">
+                          {PLAYABLE_SHIPS.map((id) => {
+                            const val = getter(id)
+                            const isTeamA = SHIP_STATS[id].team === 0
+                            return (
+                              <div key={id} className="cmp-item">
+                                <i className="cmp-bar">
+                                  <u
+                                    className={isTeamA ? 'hp-ally' : 'hp-enemy'}
+                                    style={{
+                                      width: (val / maxVal) * 100 + '%',
+                                    }}
+                                  />
+                                </i>
+                                <small>
+                                  {SHIP_MENU_LABEL[id]} {fmtVal(id)}
+                                </small>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                    <div className="book-badges">
+                      <span className="era-badge era-postwar">
+                        HMS 타이거: 전후 취역 (1959) · 2차대전 실전 미참가
+                      </span>
+                      <span className="era-badge era-dd">
+                        아사시오: 3발 부채꼴 어뢰 (21km) · 연막 전개 가능
+                      </span>
+                    </div>
+                    <p className="cmp-note">
+                      실제 제원은 각 함선 기준 연도 기록이며, 게임
+                      사거리·재장전은 짧은 해전 템포에 맞춰 조정한 수치예요.
+                    </p>
+                    <div className="book-sources">
+                      {PLAYABLE_SHIPS.flatMap(
+                        (id) => SHIP_SPECS[id].sources,
+                      ).map((src) => (
+                        <a
+                          key={src.url}
+                          href={src.url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {src.label}
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <h2>
+                      {activePart
+                        ? activePart.title
+                        : `${SHIP_MENU_LABEL[bookShip]} (${activeSpec.year})`}
+                    </h2>
+                    <div className="book-badges">
+                      {bookShip === 'tiger' && (
+                        <span className="era-badge era-postwar">
+                          전후 취역 (1959) · 2차대전 실전 미참가
+                        </span>
+                      )}
+                      {bookShip === 'asashio' && (
+                        <span className="era-badge era-dd">
+                          구축함 특기 · 3발 부채꼴 어뢰 (21km) · 연막 전개
+                        </span>
+                      )}
+                      <div className="spec-chip">
+                        {activePart
+                          ? activePart.spec
+                          : `전장 ${activeSpec.lengthM}m · 전폭 ${activeSpec.beamM}m · 만재 ${activeSpec.displacementT.toLocaleString()}t · ${activeSpec.speedKn}kn`}
+                      </div>
+                    </div>
+                    <p>
+                      {activePart
+                        ? activePart.desc
+                        : `${activeSpec.mainGuns}. ${activeSpec.armorNote}. 배 위의 부위 핀을 누르면 해당 부위가 중앙으로 확대돼요.`}
+                    </p>
+                    <div
+                      className="tabs part-tabs"
+                      role="tablist"
+                      aria-label="함선 부위 선택"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={bookTab === 'overview'}
+                        className={bookTab === 'overview' ? 'active' : ''}
+                        onClick={() => act('part', 'overview')}
+                      >
+                        전경
+                      </button>
+                      {SHIP_PARTS[bookShip].map((part) => (
+                        <button
+                          type="button"
+                          role="tab"
+                          key={part.id}
+                          aria-selected={bookTab === part.id}
+                          className={bookTab === part.id ? 'active' : ''}
+                          onClick={() => act('part', part.id)}
+                        >
+                          {part.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="book-sources">
+                      {activeSpec.sources.map((src) => (
+                        <a
+                          key={src.url}
+                          href={src.url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {src.label}
+                        </a>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </aside>
+            )}
+            <div className="book-frame" aria-hidden="true" />
+          </div>
+
+          <p className="book-hint">
+            {bookPins
+              ? '배를 누르면 가까이 · 동그라미를 누르면 설명'
+              : '배를 누르면 가까이 · 핀을 켜면 부위 표시'}
+          </p>
+        </div>
       )}
-      {stopped && !overlayOpen && myOutcome === 'playing' && (
+      {stopped && !overlayOpen && !photoView && myOutcome === 'playing' && (
         <button className="resume" onClick={() => act('pause')}>
           <Play />
           관찰 중 · 계속하기
@@ -2712,10 +3209,10 @@ function App() {
                       동안에도 바다에서는 시간이 흘러요.
                     </p>
                     <p>
-                      오른쪽 위 버튼으로 <b>함선</b>(아이오와·HMS
-                      타이거·비스마르크·아사시오), <b>날씨</b>
-                      (맑음·안개·폭풍우·태풍), <b>소리/음량</b>, <b>전체화면</b>
-                      을 바꿀 수 있어요.
+                      오른쪽 위 <b>함선</b> 버튼과 <b>더보기</b> 메뉴에서{' '}
+                      <b>날씨</b>(맑음·안개·폭풍우·태풍), <b>시간</b>,{' '}
+                      <b>소리/음량</b>, <b>전체화면</b>을 바꿀 수 있고, 눈
+                      아이콘으로 <b>화면만 보기</b>를 전환할 수 있어요.
                     </p>
                     <p>
                       파도가 높은 <b>폭풍우·태풍</b>에서는 속력이 줄고 바람에
