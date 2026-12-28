@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import {
   CloudFog,
   CloudLightning,
@@ -8,6 +8,7 @@ import {
   Eye,
   LogOut,
   Map as MapIcon,
+  Menu,
   Navigation,
   Pause,
   Play,
@@ -19,6 +20,13 @@ import {
   Telescope,
   X,
 } from 'lucide-react'
+import {
+  FamilyMenu,
+  mateName,
+  withObject,
+  withSubject,
+  type FamilyInfo,
+} from './FamilyUI'
 import RescueChart from './RescueChart'
 import { PauseCard, SpeedDial, TURNS, turnIndex, type Helm } from './RescueUI'
 import { ScopePanel, ScopeSight } from './ScopeView'
@@ -120,6 +128,171 @@ function noteFor(
   }
 }
 
+// Every family update brings a new voyage object. This one lasts a whole round,
+// so the search log built on it does too.
+function useVoyage(r: Rescue, family?: FamilyInfo): Rescue {
+  const ref = useRef<{ key: string; r: Rescue } | null>(null)
+  if (!family) return r
+  const key = `${family.code}:${family.round}`
+  let kept = ref.current
+  if (!kept || kept.key !== key) kept = ref.current = { key, r: { ...r } }
+  kept.r.world = r.world
+  return kept.r
+}
+
+const NEWS_TIME = 6
+
+// What just happened on the shared voyage: a find, or a place the other picked.
+function useNews(time: number, family?: FamilyInfo) {
+  const ref = useRef<{
+    key: string
+    finds: number
+    course: string
+    foundAt: number
+    pickedAt: number
+  } | null>(null)
+  if (!family) return { found: false, picked: false }
+  const key = `${family.code}:${family.round}`
+  const finds = family.discoveries.length
+  const course = `${family.leader}:${family.target}`
+  let log = ref.current
+  if (!log || log.key !== key)
+    log = ref.current = {
+      key,
+      finds,
+      course,
+      foundAt: -Infinity,
+      pickedAt: -Infinity,
+    }
+  if (finds > log.finds) log.foundAt = time
+  if (course !== log.course) {
+    const theirs = family.leader !== null && family.leader !== family.self
+    log.pickedAt = theirs && family.target ? time : -Infinity
+  }
+  log.finds = finds
+  log.course = course
+  return {
+    found: time - log.foundAt < NEWS_TIME,
+    picked: time - log.pickedAt < NEWS_TIME,
+  }
+}
+
+const missing = (free: Free) =>
+  SUBJECTS.find((id) => !free.scope.found.includes(id))
+
+// The family news worth a line on the chart as well as over the sea.
+function familyCue(
+  r: Rescue,
+  free: Free,
+  family: FamilyInfo,
+  stopped: boolean,
+  news: { found: boolean; picked: boolean },
+): Note | null {
+  const { self, target, home, discoveries } = family
+  const mate = mateName(family)
+  const left = missing(free)
+  const find = news.found && discoveries[discoveries.length - 1]
+  if (find) {
+    const what = withObject(SPOTS[find.subject].name)
+    return {
+      art: <SpotIcon id={find.subject} />,
+      title:
+        find.by === self
+          ? `${what} 찾았어요!`
+          : `${withSubject(mate)} ${what} 찾았어요!`,
+      sub: left
+        ? `이제 ${withObject(SPOTS[left].name)} 함께 찾아봐요`
+        : '항구를 누르면 함께 돌아가요',
+    }
+  }
+  if (!left) {
+    const returning = target === 'home' && free.destination === 'home'
+    if (target === 'home' && home[self])
+      return {
+        art: <SpotIcon id="home" />,
+        title: '항구에 먼저 왔어요',
+        sub: `${withObject(mate)} 기다려요`,
+      }
+    if (!returning)
+      return {
+        art: <SpotIcon id="home" />,
+        title: target === 'home' ? '항구에서 만나요' : '둘 다 찾았어요!',
+        sub: '항구를 누르면 함께 돌아가요',
+      }
+    if (!stopped && home[self === 0 ? 1 : 0])
+      return {
+        art: <SpotIcon id="home" />,
+        title: '함께 항구로 가는 중',
+        sub: `${withSubject(mate)} 먼저 도착했어요`,
+      }
+  }
+  if (news.picked && target && target === free.destination)
+    return {
+      art: <SpotIcon id={target} />,
+      title: `함께 ${toward(SPOTS[target].name)} 가요`,
+      sub: `${withSubject(mate)} 골랐어요`,
+    }
+  if (!target && !r.goal && !stopped && free.seen.every((id) => id === 'home'))
+    return {
+      art: <Compass />,
+      title: '어디로 갈까요?',
+      sub: '해도에서 고르면 두 배가 함께 가요',
+    }
+  return null
+}
+
+function familyNote(
+  r: Rescue,
+  free: Free,
+  family: FamilyInfo,
+  stopped: boolean,
+): Note | null {
+  const { destination, nearby } = free
+  const { target } = family
+  const usual = noteFor(r, free, stopped, false)
+  if (destination && destination !== nearby)
+    return usual && !stopped && destination === target
+      ? { ...usual, title: `함께 ${usual.title}` }
+      : usual
+  const mate = r.world.boats[1]
+  if (target && destination !== target && nearby !== target && mate?.goal) {
+    const name = SPOTS[target].name
+    return {
+      art: <SpotIcon id={target} />,
+      title: r.goal ? '내 배만 따로 가요' : `가족은 ${toward(name)} 가요`,
+      sub: `해도에서 ${withObject(name)} 누르면 함께 가요`,
+    }
+  }
+  const left = missing(free)
+  if (!left || (nearby && nearby !== 'light' && nearby !== 'fishing'))
+    return usual
+  if (nearby && !free.scope.found.includes(nearby))
+    return {
+      art: <SpotIcon id={nearby} />,
+      title: `${SPOTS[nearby].name} 근처예요`,
+      sub: '망원경을 눌러 찾아봐요',
+    }
+  if (stopped || r.goal) return usual
+  return {
+    art: <SpotIcon id={left} />,
+    title: `이제 ${withObject(SPOTS[left].name)} 찾아봐요`,
+    sub: '해도에서 고르면 두 배가 함께 가요',
+  }
+}
+
+function MateLine({ r, family }: { r: Rescue; family: FamilyInfo }) {
+  const [own, mate] = r.world.boats
+  if (!mate) return null
+  const km = (Math.hypot(mate.x - own.x, mate.z - own.z) * 0.1).toFixed(1)
+  return (
+    <span className="free-mate-line">
+      <i className="fam-dot" />
+      {mateName(family)}
+      <em>{km} km</em>
+    </span>
+  )
+}
+
 function SkySheet({ free, act }: { free: Free; act: Act }) {
   return (
     <section
@@ -161,9 +334,23 @@ function SkySheet({ free, act }: { free: Free; act: Act }) {
   )
 }
 
-function SpotList({ free, act }: { free: Free; act: Act }) {
+function SpotList({
+  free,
+  family,
+  homeward,
+  act,
+}: {
+  free: Free
+  family?: FamilyInfo
+  homeward: boolean
+  act: Act
+}) {
   return (
-    <div className="free-spots" role="group" aria-label="가 볼 곳">
+    <div
+      className="free-spots"
+      role="group"
+      aria-label={family ? '함께 갈 곳' : '가 볼 곳'}
+    >
       {SPOT_IDS.map((id) => {
         const seen = id !== 'home' && free.seen.includes(id)
         return (
@@ -172,6 +359,8 @@ function SpotList({ free, act }: { free: Free; act: Act }) {
             key={id}
             data-spot={id}
             data-seen={seen || undefined}
+            data-shared={family?.target === id || undefined}
+            data-ready={(homeward && id === 'home') || undefined}
             aria-pressed={free.destination === id}
             aria-label={SPOTS[id].name + (seen ? ' · 가 봤어요' : '')}
             onClick={() => act('visit', id)}
@@ -219,10 +408,13 @@ export default function FreeSailUI({
   muted,
   volume,
   reduceFx,
+  family,
   act,
 }: {
   r: Rescue
   free: Free
+  // Present on a family voyage: boats[0] is ours and boats[1] is the other ship.
+  family?: FamilyInfo
   helm: Helm
   paused: boolean
   chart: boolean
@@ -236,7 +428,8 @@ export default function FreeSailUI({
 }) {
   const calm = reduceFx || undefined
   const { scope } = free
-  const { tracks, reporting } = useSearch(r, scope)
+  const { tracks, reporting } = useSearch(useVoyage(r, family), scope)
+  const news = useNews(r.world.time, family)
   const scoping = scope.open && !chart && !paused
   if (hidden && !scoping)
     return (
@@ -255,18 +448,31 @@ export default function FreeSailUI({
       </div>
     )
 
-  const b = r.world.boats[0]
+  const [b, mate] = r.world.boats
   const spec = SHIP_SPECS[b.ship]
   const knots = Math.round(
     (b.speed / (SHIP_STATS[b.ship].topSpeed || 1)) * spec.speedKn,
   )
-  const stopped = helm === 'stop'
+  // The other captain can set our ship going again, so ask the ship itself.
+  const stopped = family ? r.nav.halted !== null : helm === 'stop'
   const search = searchNote(b.ship, scope, reporting, chart)
   const AidIcon = aidFor(b.ship)?.Icon
+  const cue = family ? familyCue(r, free, family, stopped, news) : null
   const note: Note | null =
-    search && AidIcon
-      ? { art: <AidIcon />, ...search }
-      : noteFor(r, free, stopped, fresh)
+    cue && news.found
+      ? cue
+      : search && AidIcon
+        ? { art: <AidIcon />, ...search }
+        : family
+          ? (cue ?? familyNote(r, free, family, stopped))
+          : noteFor(r, free, stopped, fresh)
+  const say = cue && news.found ? cue : (search ?? cue)
+  // Everything is found and our ship has not been sent home yet.
+  const homeward =
+    !!family &&
+    !missing(free) &&
+    free.destination !== 'home' &&
+    !(family.target === 'home' && family.home[family.self])
   const SkyIcon =
     free.weather === 'clear'
       ? free.dusk
@@ -300,6 +506,7 @@ export default function FreeSailUI({
               <Navigation />
               {knots} kn
             </span>
+            {family && <MateLine r={r} family={family} />}
           </div>
         )}
         <div className="rsq-top-tools">
@@ -337,11 +544,29 @@ export default function FreeSailUI({
           <button
             type="button"
             className="rsq-pill free-pause-btn"
-            aria-label={paused ? '계속하기' : '쉬기와 나가기'}
+            aria-label={
+              family
+                ? paused
+                  ? '내 메뉴 닫기'
+                  : '내 메뉴 열기'
+                : paused
+                  ? '계속하기'
+                  : '쉬기와 나가기'
+            }
             onClick={() => act('pause')}
           >
-            {paused ? <Play /> : <Pause />}
-            {paused ? '계속' : '쉬기'}
+            {family ? (
+              paused ? (
+                <X />
+              ) : (
+                <Menu />
+              )
+            ) : paused ? (
+              <Play />
+            ) : (
+              <Pause />
+            )}
+            {family ? (paused ? '닫기' : '메뉴') : paused ? '계속' : '쉬기'}
           </button>
         </div>
         {sky && <SkySheet free={free} act={act} />}
@@ -352,23 +577,47 @@ export default function FreeSailUI({
           <RescueChart
             r={r}
             search={{ tracks, reporting }}
+            mate={
+              family && mate
+                ? {
+                    x: mate.x,
+                    z: mate.z,
+                    yaw: mate.yaw,
+                    name: mateName(family),
+                    target: family.target,
+                  }
+                : undefined
+            }
             onSail={(p) => act('sail', p)}
             onVisit={(id) => act('visit', id)}
           />
-          {search && !paused && (
+          {say && !paused && (
             <div className="free-chart-say">
-              <b role="status">{search.title}</b>
-              <span>{search.sub}</span>
+              <b role="status">{say.title}</b>
+              <span>{say.sub}</span>
             </div>
           )}
         </div>
       )}
 
       {scoping ? (
-        <ScopePanel r={r} free={free} search={search} act={act} />
+        <ScopePanel
+          r={r}
+          free={free}
+          search={news.found || news.picked || homeward ? say : search}
+          act={act}
+        />
       ) : (
         <div className="rsq-bottom">
-          {paused ? (
+          {paused && family ? (
+            <FamilyMenu
+              chart={chart}
+              muted={muted}
+              volume={volume}
+              reduceFx={reduceFx}
+              act={act}
+            />
+          ) : paused ? (
             <PauseCard
               chart={chart}
               muted={muted}
@@ -394,7 +643,12 @@ export default function FreeSailUI({
           ) : (
             <>
               {chart ? (
-                <SpotList free={free} act={act} />
+                <SpotList
+                  free={free}
+                  family={family}
+                  homeward={homeward}
+                  act={act}
+                />
               ) : (
                 <div className="free-deck">
                   <div className="free-say">
@@ -434,6 +688,7 @@ export default function FreeSailUI({
                   <button
                     type="button"
                     className="rsq-stop free-home"
+                    data-ready={homeward || undefined}
                     aria-pressed={free.destination === 'home'}
                     onClick={() => act('visit', 'home')}
                   >

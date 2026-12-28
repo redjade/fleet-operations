@@ -118,6 +118,8 @@ import RescueUI, {
   type Helm,
 } from './RescueUI'
 import FreeSailUI from './FreeSailUI'
+import { FamilyUI } from './FamilyUI'
+import { createFamily, type FamilyUpdate } from './family'
 import './style.css'
 import './battle.css'
 import './book.css'
@@ -808,8 +810,135 @@ const isWeather = (v: unknown): v is Weather =>
 const isSpot = (v: unknown): v is SpotId =>
   typeof v === 'string' && Object.hasOwn(SPOTS, v)
 
+// A family voyage borrows the free sail screen, but its server sails the ships.
+// It never touches `room` or `w`, which belong to battles and solo play.
+type Room = import('@colyseus/sdk').Room
+let family: { room: Room; session: ReturnType<typeof createFamily> } | null =
+  null
+
+function beginFamily(r: Room) {
+  clearRescue()
+  moreMenu = shipMenu = hudHidden = wide = false
+  panel = 'rescue'
+  family = {
+    room: r,
+    session: createFamily((k, v) =>
+      r.send('order', v === undefined ? { k } : { k, v }),
+    ),
+  }
+}
+
+function endFamily() {
+  family = null
+  clearRescue()
+  panel = ''
+}
+
+function updateFamily(
+  { session }: NonNullable<typeof family>,
+  update: FamilyUpdate,
+) {
+  const before = session.info()?.phase
+  const wasOpen = !!rescue?.free?.scope.open
+  const fresh = session.receive(update, performance.now())
+  const r = session.voyage()
+  if (fresh || !r) clearRescue()
+  if (fresh) {
+    world.clearFx()
+    pendingReset = true
+  }
+  rescue = r
+  if (r) {
+    const { halted } = r.nav
+    rescueHelm = halted ? 'stop' : r.free?.destination ? 'auto' : 'manual'
+    if (halted || r.goal || r.free?.destination) freeFresh = false
+  }
+  const { phase } = update.info
+  if (phase !== 'playing') {
+    if (rescueChart) pendingReset = true
+    rescuePaused = rescueChart = freeSky = freeHidden = false
+  }
+  if (phase === 'done' && before === 'playing') blowHorn('ship')
+  if (fresh || phase !== before || wasOpen !== !!r?.free?.scope.open) bumpUi()
+}
+
+function familyAct(
+  { room: r, session }: NonNullable<typeof family>,
+  k: string,
+  v: unknown,
+) {
+  if (k === 'leave') {
+    endFamily()
+    void r.leave()
+    return
+  }
+  const phase = session.info()?.phase
+  if (k === 'again') {
+    if (phase === 'done') session.order(k)
+    return
+  }
+  const free = rescue?.free
+  if (phase !== 'playing' || !free) return
+  const leaveChart = () => {
+    // The 3D view was not drawn meanwhile, so bring the camera back to the ship.
+    if (rescueChart) pendingReset = true
+    rescueChart = false
+  }
+  if (k === 'pause' || k === 'map' || k === 'hudView') {
+    session.order('close')
+    freeSky = false
+    if (k === 'hudView') freeHidden = !freeHidden
+    else {
+      freeHidden = false
+      if (k === 'pause') rescuePaused = !rescuePaused
+      else if (rescueChart) leaveChart()
+      else rescueChart = true
+    }
+  } else if (k === 'reset') {
+    pendingReset = true
+  } else if (k === 'sky' || (k === 'sail' && freeSky)) {
+    // A sea tap beside the open sheet only closes it and keeps the course.
+    freeSky = !freeSky
+  } else if (k === 'weather') {
+    if (isWeather(v)) session.order(k, v)
+  } else if (k === 'time') {
+    session.order(k, v === true)
+  } else if (rescuePaused) {
+    // Only this player's menu is open; the voyage itself goes on.
+    return
+  } else if (k === 'scope' || k === 'focus') {
+    if (k === 'scope') session.order(free.scope.open ? 'close' : 'open')
+    else if (v === 'fishing' || v === 'light') session.order(k, v)
+    else return
+    freeSky = freeHidden = false
+    leaveChart()
+  } else if (k === 'sail') {
+    // Nothing behind the eyepiece takes a course order.
+    if (free.scope.open || !Array.isArray(v)) return
+    session.order(k, [Number(v[0]), Number(v[1])])
+    freeFresh = false
+  } else if (k === 'visit') {
+    if (!isSpot(v)) return
+    session.order(k, v)
+    freeSky = freeFresh = false
+  } else if (k === 'speed') {
+    session.order(k, v === 'slow' || v === 'fast' ? v : 'cruise')
+  } else if (k === 'zoom') {
+    if (v === 2 || v === 4) session.order(k, v)
+  } else if (k === 'pan') {
+    session.order(k, v)
+  } else if (k === 'stop' || k === 'resume' || k === 'scan') {
+    session.order(k)
+  }
+}
+
 function rescueAct(k: string, v?: unknown) {
   horn.unlock()
+  if (family) {
+    familyAct(family, k, v)
+    if (k !== 'pan') bumpUi()
+    return
+  }
   const r = rescue
   if (k === 'leave') {
     clearRescue()
@@ -1009,11 +1138,12 @@ function rescueKey(e: KeyboardEvent) {
   }
 }
 
-function rescueFrame(dt: number) {
+function rescueFrame(dt: number, now: number) {
+  family?.session.advance(now, dt)
   const r = rescue
   const boat = r?.world.boats[0]
-  const running = !!r && !rescuePaused
-  if (r && running) {
+  const running = !!r && (!!family || !rescuePaused)
+  if (r && running && !family) {
     stepRescue(r, dt)
     rescueClock += dt
     if (rescueTip && rescueClock >= rescueTip.until) rescueTip = null
@@ -1426,7 +1556,15 @@ function act(k: string, v?: unknown) {
   } else command(w, me(), k, v)
 }
 
-type CreateMode = 'training' | 'pvp-easy' | 'pvp-normal'
+type CreateMode = 'training' | 'pvp-easy' | 'pvp-normal' | 'family'
+const CREATE_MODES: readonly (readonly [CreateMode, string])[] = [
+  ['training', '협동 훈련'],
+  ['pvp-easy', 'PvP 초급'],
+  ['pvp-normal', 'PvP 중급'],
+  ...(isLan ? ([['family', '가족 항해']] as const) : []),
+]
+const FIRST_REPLY_MS = 6000
+
 async function join(
   invite: string,
   code: string,
@@ -1444,7 +1582,10 @@ async function join(
       ? await sdk.joinById(code, { invite, ship: opts.ship })
       : await sdk.create('fleet', {
           invite,
-          mode: opts.createMode === 'training' ? 'training' : 'duel',
+          mode:
+            opts.createMode === 'training' || opts.createMode === 'family'
+              ? opts.createMode
+              : 'duel',
           difficulty: opts.createMode === 'pvp-normal' ? 'normal' : 'easy',
           ship: opts.ship,
         })
@@ -1452,15 +1593,42 @@ async function join(
       void r.leave()
       return
     }
-    room = r
-    previous = undefined
-    received = 0
-    resetFeedback()
+    // On a home network the first message tells which kind of room this is, so
+    // the form stays open until then.
+    let entered = false
+    let settle: (ok: boolean) => void = () => {}
+    const settled = new Promise<boolean>((resolve) => {
+      settle = resolve
+    })
+    const enter = (kind: 'battle' | 'family') => {
+      if (entered) return (kind === 'family' ? family?.room : room) === r
+      if (attempt !== joinAttempt || panel !== 'crew') {
+        settle(false)
+        return false
+      }
+      entered = true
+      if (kind === 'family') {
+        close()
+        beginFamily(r)
+      } else {
+        room = r
+        previous = undefined
+        received = 0
+        resetFeedback()
+        stopped = false
+        close()
+      }
+      settle(true)
+      return true
+    }
+    r.onMessage('family', (update: FamilyUpdate) => {
+      if (isLan && enter('family') && family) updateFamily(family, update)
+    })
     r.onMessage('slot', (s: number) => {
-      slot = s
+      if (enter('battle')) slot = s
     })
     r.onMessage('state', (state: World) => {
-      if (room !== r) return
+      if (!enter('battle')) return
       // A server that has not been updated yet sends no air operations.
       state.reconPlanes ??= []
       state.airstrikes ??= []
@@ -1470,9 +1638,14 @@ async function join(
       received = performance.now()
       w = state
     })
-    r.send('sync')
     r.onLeave(() => {
-      if (room === r) {
+      settle(false)
+      if (family?.room === r) {
+        endFamily()
+        panel = 'crew'
+        error = '연결이 끊겼어요.'
+        bumpUi()
+      } else if (room === r) {
         room = null
         slot = 0
         ship = 'iowa'
@@ -1485,14 +1658,29 @@ async function join(
         bumpUi()
       }
     })
-    stopped = false
-    close()
+    if (!isLan) enter('battle')
+    r.send('sync')
+    if (isLan) {
+      const timer = setTimeout(() => settle(false), FIRST_REPLY_MS)
+      const ok = await settled
+      clearTimeout(timer)
+      if (!ok) {
+        void r.leave()
+        throw new Error('no-reply')
+      }
+      // Family rooms end when someone drops out; nobody slips back in later.
+      if (family?.room === r) r.reconnection.maxRetries = 0
+    }
   } catch (err) {
+    const reason = err instanceof Error ? err.message : ''
     if (attempt === joinAttempt && panel === 'crew')
-      error =
-        err instanceof Error && err.message.includes('coop-full')
-          ? '협동전 자리가 가득 찼어요. 최대 4명까지 참가할 수 있어요.'
-          : '초대 암호와 방 번호를 확인해 주세요.'
+      error = reason.includes('coop-full')
+        ? '협동전 자리가 가득 찼어요. 최대 4명까지 참가할 수 있어요.'
+        : isLan && /full|locked/.test(reason)
+          ? '방이 가득 찼어요.'
+          : reason === 'no-reply'
+            ? '방에서 대답이 없어요. 다시 입장해 주세요.'
+            : '초대 암호와 방 번호를 확인해 주세요.'
   } finally {
     if (attempt === joinAttempt) busy = false
   }
@@ -1645,7 +1833,7 @@ function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000)
   last = now
   if (panel === 'rescue') {
-    rescueFrame(dt)
+    rescueFrame(dt, now)
     requestAnimationFrame(frame)
     return
   }
@@ -2152,14 +2340,8 @@ function CrewForm({ defaultShip }: { defaultShip: ShipClass }) {
       {!code.trim() && (
         <div className="join-opts">
           <small>방 만들기 모드</small>
-          <div className="join-row">
-            {(
-              [
-                ['training', '협동 훈련'],
-                ['pvp-easy', 'PvP 초급'],
-                ['pvp-normal', 'PvP 중급'],
-              ] as const
-            ).map(([id, label]) => (
+          <div className={isLan ? 'join-row is-lan' : 'join-row'}>
+            {CREATE_MODES.map(([id, label]) => (
               <button
                 type="button"
                 key={id}
@@ -2173,7 +2355,11 @@ function CrewForm({ defaultShip }: { defaultShip: ShipClass }) {
         </div>
       )}
       <div className="join-opts">
-        <small>출항 함선 (A팀 / B팀)</small>
+        <small>
+          {createMode === 'family' && !code.trim()
+            ? '출항 함선'
+            : '출항 함선 (A팀 / B팀)'}
+        </small>
         <div className="join-grid">
           {PLAYABLE_SHIPS.map((id) => (
             <button
@@ -2507,9 +2693,13 @@ function App() {
       ? SHIP_PARTS[bookShip].find((p) => p.id === bookTab)
       : undefined
 
+  const familyInfo = family?.session.info() ?? undefined
+  if (familyInfo && (familyInfo.phase !== 'playing' || !rescue?.free))
+    return <FamilyUI info={familyInfo} act={act} />
   if (panel === 'rescue' && rescue?.free)
     return (
       <FreeSailUI
+        family={familyInfo}
         r={rescue}
         free={rescue.free}
         helm={rescueHelm}

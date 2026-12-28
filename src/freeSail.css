@@ -40,6 +40,272 @@
   opacity: 0.8;
 }
 
+/* Family voyage: the other ship is green everywhere, and so is a shared course. */
+.fam-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #2fb59a;
+}
+.free-ship .free-mate-line {
+  gap: 5px;
+  font-size: 12px;
+  color: #a5e8d6;
+}
+.free-mate-line em {
+  font-style: normal;
+  color: #cfe0e8;
+}
+.free .free-spots button[data-shared] {
+  border-color: #2fb59a;
+  box-shadow: inset 0 0 0 1px #2fb59a;
+}
+.free .free-spots button[data-ready],
+.free .free-home[data-ready] {
+  border: 2px solid var(--lamp);
+}
+@media (max-width: 480px) {
+  .free-mate-line em {
+    display: none;
+  }
+}
+@media (max-width: 600px), (max-height: 520px) {
+  .rsq-map .free-mate text {
+    font-size: 21px;
+    stroke-width: 5px;
+  }
+}
+
+/* Family voyage: waiting for the other ship, and the shared logbook */
+.fam-shade {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  overflow-y: auto;
+  padding: max(12px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) var(--edge);
+  background: radial-gradient(circle at 50% 30%, #2b6f86, #0b2a3d 75%);
+  pointer-events: auto;
+}
+.fam-card {
+  width: min(440px, 100%);
+  margin: auto;
+  overflow: hidden;
+  border-radius: 22px;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 20px 60px #00101c88;
+}
+.fam-art {
+  display: block;
+  width: 100%;
+  height: clamp(96px, 22dvh, 170px);
+}
+.fam-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px 20px;
+}
+.fam-page small {
+  color: #a3472b;
+  font-size: 13px;
+  letter-spacing: 0;
+}
+.fam-page h2 {
+  margin: 2px 0 0;
+  font-size: 26px;
+  line-height: 1.25;
+  outline: none;
+}
+.fam-page p {
+  margin: 4px 0 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: #3d5a69;
+}
+.fam-code {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border: 2px dashed #c9a45c;
+  border-radius: 16px;
+  background: #fffaf0;
+  font-size: 15px;
+  font-weight: 700;
+}
+.fam-code strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 34px;
+  line-height: 1.2;
+  letter-spacing: 0.1em;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+.fam-steps,
+.fam-crew,
+.fam-log {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.fam-steps {
+  counter-reset: step;
+}
+.fam-steps li {
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  gap: 10px;
+  counter-increment: step;
+}
+.fam-steps li::before {
+  content: counter(step);
+  height: 24px;
+  border-radius: 50%;
+  color: #fff;
+  background: #12776f;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 24px;
+  text-align: center;
+}
+.fam-crew {
+  grid-template-columns: 1fr 1fr;
+}
+.fam-crew li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 12px;
+  border-radius: 14px;
+  background: #17384c14;
+  font-size: 13px;
+}
+.fam-crew li[data-mate] {
+  background: #2fb59a2e;
+}
+.fam-crew li:not([data-mate]) .fam-dot {
+  background: #17384c;
+}
+.fam-crew b {
+  display: block;
+  font-size: 16px;
+}
+.fam-log li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 9px;
+}
+.fam-log svg {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: #a3472b;
+}
+.fam-log span {
+  color: #3d5a69;
+}
+.rsq .fam-leave {
+  gap: 6px;
+  border: 0;
+  color: var(--ink);
+  background: #0b253614;
+}
+.rsq .fam-leave:hover:enabled {
+  background: #0b253626;
+}
+.fam-card button:focus-visible {
+  outline-color: #12776f;
+}
+.fam[data-phase='waiting'] .fam-ray {
+  animation: rsq-breathe 6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fam[data-phase='waiting'] .fam-ray {
+    animation: none;
+  }
+}
+@media (max-width: 380px) {
+  .fam-page {
+    gap: 10px;
+    padding: 12px 16px 14px;
+  }
+  .fam-page h2 {
+    font-size: 23px;
+  }
+  .fam-steps,
+  .fam-log {
+    gap: 6px;
+    font-size: 14px;
+  }
+}
+/* Phone, sideways: the picture moves beside the page. */
+@media (max-height: 520px) and (min-width: 541px) {
+  .fam-card {
+    display: grid;
+    grid-template-columns: 2fr 3fr;
+    width: min(760px, 100%);
+  }
+  .fam-art {
+    height: 100%;
+    min-height: 0;
+  }
+  /* This frame is taller than wide and crops the 480-unit picture to about its
+     middle 105 units (188 to 292), so everything worth seeing moves in there. */
+  .fam-sun {
+    transform: translate(-42px, 0);
+  }
+  .fam-light {
+    transform: translate(-77px, 0);
+  }
+  .fam-boat-own {
+    transform: translate(189px, 121px) scale(0.56);
+  }
+  .fam-boat-mate {
+    transform: translate(243px, 113px) scale(0.5);
+  }
+  .fam-page {
+    gap: 9px;
+    padding: 12px 18px;
+  }
+  .fam-page h2 {
+    font-size: 22px;
+  }
+  .fam-steps,
+  .fam-log {
+    gap: 4px;
+    font-size: 14px;
+  }
+}
+
+/* Four ways to open a room at home, where three fit elsewhere */
+.join-row.is-lan {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.join-row.is-lan button {
+  min-height: 44px;
+  white-space: nowrap;
+}
+@media (max-height: 520px) and (min-width: 541px) {
+  .join-row.is-lan {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .join-row.is-lan button {
+    padding: 6px 4px;
+  }
+}
+
 /* Time and weather */
 .free .free-sky {
   position: absolute;
@@ -114,6 +380,8 @@
 .free-note span {
   display: block;
   line-height: 1.4;
+  /* A line that must wrap never leaves one short word alone. */
+  text-wrap: balance;
 }
 .free-note b {
   font-size: 16px;
@@ -238,6 +506,25 @@
   }
   .free-ship b {
     font-size: 12px;
+  }
+  .free-ship .free-mate-line {
+    gap: 3px;
+    font-size: 11px;
+  }
+  .free-mate-line .fam-dot {
+    width: 7px;
+    height: 7px;
+  }
+  /* "함께 어선으로 가는 중" fits on one line beside the telescope. */
+  .free .free-note {
+    gap: 8px;
+    padding-right: 11px;
+  }
+  .free-note b {
+    font-size: 14px;
+  }
+  .free-note span {
+    font-size: 13px;
   }
 }
 /* Small charts are drawn at well under full size, so the names grow. */

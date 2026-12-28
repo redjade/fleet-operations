@@ -1228,6 +1228,17 @@ input {
   font-size: 18px;
   font-variant-numeric: tabular-nums;
 }
+.crew-shade .crew-form .join-grid button,
+.crew-shade > .modal > .close {
+  min-width: 44px;
+  min-height: 44px;
+}
+/* Tucked into the corner so the 44px target clears the first input. */
+.crew-shade > .modal > .close {
+  top: 4px;
+  right: 4px;
+  justify-content: center;
+}
 a {
   color: #bdddf4;
 }

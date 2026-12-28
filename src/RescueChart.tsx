@@ -315,7 +315,115 @@ function RouteLine({ pts, route, faint }: { pts: Point[]; route: Route; faint?: 
 
 const deg = (rad: number) => (rad * 180) / Math.PI
 
-function Landmarks({ destination }: { destination: SpotId | null }) {
+// The other ship of a family voyage, and the place both were asked to visit.
+type Mate = Point & { yaw: number; name: string; target: SpotId | null }
+
+// Left, top, right, bottom on the chart.
+type Box = readonly [number, number, number, number]
+type Scope = NonNullable<Rescue['free']>['scope']
+
+const around = ({ x, z }: Point, half: number): Box => [
+  x - half,
+  z - half,
+  x + half,
+  z + half,
+]
+const overlap = (a: Box, b: Box) =>
+  a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+
+// Names are measured at the phone size, the largest they are drawn, with a
+// little room for the outline. Hangul is one em wide.
+const NAME_SIZE = 21
+const nameWidth = (name: string) =>
+  [...name].reduce((w, c) => w + (c === ' ' ? 0.35 : 1), 0) * NAME_SIZE + 6
+const nameBox = (x: number, baseline: number, width: number): Box => [
+  x,
+  baseline - 20,
+  x + width,
+  baseline + 7,
+]
+
+const COMPASS: Box = [148, -220, 204, -144]
+
+// Everything on the free-sail chart that the other ship's name must not cover.
+function takenBoxes(own: Point, scope: Scope, flag: Point | null): Box[] {
+  const boxes = [COMPASS, around(own, 22)]
+  if (flag) boxes.push([flag.x - 11, flag.z - 25, flag.x + 17, flag.z + 11])
+  for (const id of SPOT_IDS) {
+    const spot = SPOTS[id]
+    const width = nameWidth(spot.name)
+    const contact = scope.contacts.some((c) => c === id)
+    boxes.push(
+      // The icon with its ring and found badge, or the wider signal arcs.
+      around(spot, contact ? 37 : 27),
+      id === 'home'
+        ? nameBox(spot.x + 29, spot.z + 5, width)
+        : nameBox(spot.x - width / 2, spot.z + 44, width),
+    )
+    // The distance printed beside a signal that has not been seen yet.
+    if (contact && !scope.found.some((f) => f === id))
+      boxes.push(nameBox(spot.x - 47, spot.z + (id === 'light' ? -30 : 66), 94))
+  }
+  return boxes
+}
+
+const NAME_SPOTS = [
+  { x: 23, y: 5, anchor: 'start', shift: 0 },
+  { x: -23, y: 5, anchor: 'end', shift: 1 },
+  { x: 0, y: -28, anchor: 'middle', shift: 0.5 },
+  { x: 0, y: 41, anchor: 'middle', shift: 0.5 },
+] as const
+
+function MateMark({ mate, taken }: { mate: Mate; taken: Box[] }) {
+  // The first clear side gets the name. With none, the green ship is enough:
+  // the name is always in the box at the top of the screen.
+  const width = nameWidth(mate.name)
+  const label = NAME_SPOTS.find(({ x, y, shift }) => {
+    const box = nameBox(mate.x + x - width * shift, mate.z + y, width)
+    return (
+      box[0] > -LIMIT &&
+      box[1] > -LIMIT &&
+      box[2] < LIMIT &&
+      box[3] < LIMIT &&
+      !taken.some((other) => overlap(box, other))
+    )
+  })
+  return (
+    <g
+      className="free-mate"
+      transform={`translate(${mate.x} ${mate.z})`}
+      pointerEvents="none"
+    >
+      <circle r={20} fill="#2fb59a" fillOpacity={0.25} />
+      <path
+        d="M 19 0 C 12 -6 3 -6.5 -13 -5 L -15 0 L -13 5 C 3 6.5 12 6 19 0 Z"
+        transform={`rotate(${deg(mate.yaw).toFixed(1)})`}
+        fill="#1f8f7a"
+        stroke="#fffaf0"
+        strokeWidth={2.4}
+        strokeLinejoin="round"
+      />
+      {label && (
+        <text
+          x={label.x}
+          y={label.y}
+          className="rsq-map-label"
+          style={{ textAnchor: label.anchor, fill: '#0d5c4d' }}
+        >
+          {mate.name}
+        </text>
+      )}
+    </g>
+  )
+}
+
+function Landmarks({
+  destination,
+  shared,
+}: {
+  destination: SpotId | null
+  shared?: SpotId | null
+}) {
   return (
     <>
       {SPOT_IDS.map((id) => {
@@ -335,6 +443,15 @@ function Landmarks({ destination }: { destination: SpotId | null }) {
                 fill="none"
                 stroke="#a3472b"
                 strokeWidth={4}
+              />
+            )}
+            {!going && shared === id && (
+              <circle
+                r={23}
+                fill="none"
+                stroke="#1f8f7a"
+                strokeWidth={3.5}
+                strokeDasharray="7 5"
               />
             )}
             <circle
@@ -374,6 +491,7 @@ export default function RescueChart({
   manual = false,
   journal = false,
   search,
+  mate,
   onSail,
   onVisit,
   onAnswer,
@@ -385,6 +503,7 @@ export default function RescueChart({
   journal?: boolean
   // Free sail only: where the floatplanes flew, and a search just finished.
   search?: { tracks: Point[][]; reporting: boolean }
+  mate?: Mate
   onSail?: (p: [number, number]) => void
   onVisit?: (id: SpotId) => void
   onAnswer?: () => void
@@ -638,7 +757,9 @@ export default function RescueChart({
       {free && free.scope.scan >= 0 && boat.ship === 'washington' && (
         <RadarSweep at={boat} scan={free.scope.scan} />
       )}
-      {free && <Landmarks destination={free.destination} />}
+      {free && (
+        <Landmarks destination={free.destination} shared={mate?.target} />
+      )}
       {free && (
         <SearchMarks
           at={boat}
@@ -715,6 +836,9 @@ export default function RescueChart({
         </g>
       )}
 
+      {mate && free && (
+        <MateMark mate={mate} taken={takenBoxes(boat, free.scope, flag)} />
+      )}
       {!journal && (
         <path
           pointerEvents="none"
