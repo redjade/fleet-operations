@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { archipelago, oceanSpan } from './islands'
 import { HULL_PROFILES } from './ship'
+import { createSeaQuality } from './seaQuality'
 import { FULL_SPEED, type Boat, type Mode, type Weather } from './sim'
 
 export type { Weather }
@@ -461,6 +462,69 @@ export function sea(
     side: T.DoubleSide,
   })
   const blank = new T.Color()
+  const quality = createSeaQuality()
+  const reflCamPos = new T.Vector3()
+  const reflCamDir = new T.Vector3()
+  const curCamDir = new T.Vector3()
+  let hasReflection = false
+  let reflSkipped = 0
+  let reflProj0 = 0
+  let reflProj5 = 0
+  let reflProj8 = 0
+  let reflProj9 = 0
+  let reflBoatX = 0
+  let reflBoatZ = 0
+  let reflBoatYaw = 0
+  let reflOtherSlot = -1
+  let reflOtherX = 0
+  let reflOtherZ = 0
+  let reflMode: Mode | null = null
+
+  function shouldReflect(
+    camera: T.Camera,
+    boat: Boat,
+    otherBoat: Boat | null,
+    mode: Mode,
+    interval: 1 | 2 | 3,
+  ): boolean {
+    if (interval <= 1 || !hasReflection || reflMode !== mode) return true
+    if (reflSkipped + 1 >= interval) return true
+    camera.getWorldDirection(curCamDir)
+    const pe = camera.projectionMatrix.elements
+    const yawDiff = Math.abs(
+      Math.atan2(
+        Math.sin(boat.yaw - reflBoatYaw),
+        Math.cos(boat.yaw - reflBoatYaw),
+      ),
+    )
+    if (
+      camera.position.distanceToSquared(reflCamPos) > 0.0225 ||
+      curCamDir.dot(reflCamDir) < 0.99995 ||
+      Math.abs(pe[0] - reflProj0) > 1e-4 ||
+      Math.abs(pe[5] - reflProj5) > 1e-4 ||
+      Math.abs(pe[8] - reflProj8) > 1e-4 ||
+      Math.abs(pe[9] - reflProj9) > 1e-4 ||
+      Math.hypot(boat.x - reflBoatX, boat.z - reflBoatZ) > 0.25 ||
+      yawDiff > 0.03
+    ) {
+      return true
+    }
+    if (otherBoat && otherBoat.hp > 0) {
+      const dx = otherBoat.x - camera.position.x
+      const dz = otherBoat.z - camera.position.z
+      if (
+        dx * dx + dz * dz < 19600 &&
+        (otherBoat.slot !== reflOtherSlot ||
+          Math.hypot(otherBoat.x - reflOtherX, otherBoat.z - reflOtherZ) > 0.35)
+      ) {
+        return true
+      }
+    } else if (reflOtherSlot !== -1) {
+      return true
+    }
+    return false
+  }
+
   function reflect(camera: T.Camera) {
     mirror.position.copy(camera.position)
     mirror.position.y *= -1
@@ -955,7 +1019,19 @@ ${buildGerstnerCalls()}
     dusk: boolean,
     weather: Weather,
     cam: T.Camera,
+    inspect = false,
   ) => {
+    const curRatio = renderer.getPixelRatio()
+    const q = quality.update({
+      now: performance.now(),
+      simTime: t,
+      inspect,
+      currentRatio: curRatio,
+    })
+    if (Math.abs(q.pixelRatio - curRatio) > 1e-4) {
+      renderer.setPixelRatio(q.pixelRatio)
+    }
+
     const isFog = weather === 'fog' ? 1 : 0
     const isTyphoon = weather === 'typhoon' ? 1 : 0
     const isStorm = weather === 'storm' || isTyphoon ? 1 : 0
@@ -991,7 +1067,35 @@ ${buildGerstnerCalls()}
     uniforms.flash.value = terrain.flash.value = flashVal
     uniforms.fogAmt.value = terrain.weatherFog.value = isFog
 
-    if (cam.position.y < 140) reflect(cam)
+    if (cam.position.y < 140) {
+      if (shouldReflect(cam, b, other, mode, q.reflectionInterval)) {
+        reflect(cam)
+        reflCamPos.copy(cam.position)
+        cam.getWorldDirection(reflCamDir)
+        const pe = cam.projectionMatrix.elements
+        reflProj0 = pe[0]
+        reflProj5 = pe[5]
+        reflProj8 = pe[8]
+        reflProj9 = pe[9]
+        reflBoatX = b.x
+        reflBoatZ = b.z
+        reflBoatYaw = b.yaw
+        if (other && other.hp > 0) {
+          reflOtherSlot = other.slot
+          reflOtherX = other.x
+          reflOtherZ = other.z
+        } else {
+          reflOtherSlot = -1
+        }
+        reflMode = mode
+        hasReflection = true
+        reflSkipped = 0
+      } else {
+        reflSkipped += 1
+      }
+    } else {
+      hasReflection = false
+    }
     sky.position.copy(cam.position)
     light.target.position.set(b.x, 1, b.z)
     light.position.set(b.x + 32, dusk ? 14 : 31, b.z - 22)

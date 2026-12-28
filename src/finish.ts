@@ -800,7 +800,7 @@ export function navalFinish(kind: ShipClass = 'iowa') {
     diffuseColor.rgb*=texture2D(deck,vFinish.xy).rgb;
    }else if(vFinish.z>.5){
     vec2 uvHull=vFinish.xy;
-    if(flipNumeral>.5&&vPart.z<0.){
+    if(flipNumeral>.5&&vPart.z<0.&&!gl_FrontFacing){
       float x=uvHull.x*4096.;
       if(x>bowNumeral.x&&x<bowNumeral.y)uvHull.x=(bowNumeral.x+bowNumeral.y-x)/4096.;
       if(x>sternNumeral.x&&x<sternNumeral.y)uvHull.x=(sternNumeral.x+sternNumeral.y-x)/4096.;

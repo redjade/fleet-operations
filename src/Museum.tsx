@@ -2056,9 +2056,24 @@ function disposeObjectGeometries(root: T.Object3D) {
 interface CarrierComparisonRig {
   group: T.Group
   models: Record<CarrierId, CarrierModel>
+  closedHangarInternals: T.Object3D[]
+  hangarShown: boolean
   plaques: T.Group
   ownedMaterials: Set<T.Material>
   ownedTextures: Set<T.Texture>
+}
+
+function isClosedHangarMaterial(mat: T.Material | T.Material[]): boolean {
+  if (Array.isArray(mat)) {
+    return mat.length > 0 && mat.every(isClosedHangarMaterial)
+  }
+  const key = mat.customProgramCacheKey?.()
+  return (
+    key === 'naval-carrier-hangar-wall' ||
+    key === 'naval-carrier-warm-lamp' ||
+    key === 'naval-carrier-taiho-hangar-floor' ||
+    key === 'naval-carrier-shinano-hangar-floor'
+  )
 }
 
 // One carrier at true scale, stern on the 0m line, dressed with planes and 1.65m crew
@@ -2066,6 +2081,7 @@ function addCarrierToRig(
   id: CarrierId,
   group: T.Group,
   plaques: T.Group,
+  closedHangarInternals: T.Object3D[],
   ownedMaterials: Set<T.Material>,
   ownedTextures: Set<T.Texture>,
 ): CarrierModel {
@@ -2113,13 +2129,38 @@ function addCarrierToRig(
     human.position.set(x, y, z)
     human.rotation.y = yaw
     parent.add(human)
+    return human
   }
   const [humanX, humanZ] = SCALE_HUMAN_XZ[id]
   addHuman(model.roof, humanX, deck.deckY, humanZ, 0.55)
   // Hangar crew, so the cutaway keeps its human scale
-  addHuman(model.root, -0.4, deck.hangarY, -0.55, 0.4)
+  const hangarHuman = addHuman(model.root, -0.4, deck.hangarY, -0.55, 0.4)
   if (id === 'wasp') {
     addHuman(model.roof, -0.62, deck.deckY, -1.52, -2.3, false)
+  }
+
+  // Enclosed armored hangars (Taiho & Shinano) are fully sealed when closed;
+  // Wasp has open roller shutters so its hangar stays visible.
+  if (deck.elevatorMode === 'centerline') {
+    closedHangarInternals.push(hangarHuman)
+    for (const child of model.root.children) {
+      if (
+        child.name.startsWith('warplane_') ||
+        (child instanceof T.Mesh && isClosedHangarMaterial(child.material))
+      ) {
+        closedHangarInternals.push(child)
+      }
+    }
+    for (const child of model.roof.children) {
+      if (child instanceof T.Mesh && isClosedHangarMaterial(child.material)) {
+        closedHangarInternals.push(child)
+      }
+    }
+    for (const child of model.side.children) {
+      if (child instanceof T.Mesh && isClosedHangarMaterial(child.material)) {
+        closedHangarInternals.push(child)
+      }
+    }
   }
 
   // Name plaque beyond the bow, upright for the port (-Z) hero camera
@@ -2146,10 +2187,18 @@ function buildCarrierComparisonRig(): CarrierComparisonRig {
   const group = new T.Group()
   const ownedMaterials = new Set<T.Material>()
   const ownedTextures = new Set<T.Texture>()
+  const closedHangarInternals: T.Object3D[] = []
   const plaques = new T.Group()
   group.add(plaques)
   const add = (id: CarrierId) =>
-    addCarrierToRig(id, group, plaques, ownedMaterials, ownedTextures)
+    addCarrierToRig(
+      id,
+      group,
+      plaques,
+      closedHangarInternals,
+      ownedMaterials,
+      ownedTextures,
+    )
   const models: Record<CarrierId, CarrierModel> = {
     shinano: add('shinano'),
     wasp: add('wasp'),
@@ -2223,10 +2272,19 @@ function buildCarrierComparisonRig(): CarrierComparisonRig {
   rulerHuman.position.set(13.6, 0.08, CARRIER_RULER_Z)
   group.add(rulerHuman)
 
-  return { group, models, plaques, ownedMaterials, ownedTextures }
+  return {
+    group,
+    models,
+    closedHangarInternals,
+    hangarShown: true,
+    plaques,
+    ownedMaterials,
+    ownedTextures,
+  }
 }
 
 function disposeCarrierComparisonRig(rig: CarrierComparisonRig) {
+  rig.closedHangarInternals.length = 0
   disposeObjectGeometries(rig.group)
   for (const mat of rig.ownedMaterials) {
     if (!isSharedCarrierMaterial(mat)) {
@@ -3273,6 +3331,8 @@ export default function Museum({
     renderer.setSize(window.innerWidth, window.innerHeight)
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = T.PCFShadowMap
+    renderer.shadowMap.autoUpdate = false
+    renderer.shadowMap.needsUpdate = true
     renderer.toneMapping = T.ACESFilmicToneMapping
     renderer.toneMappingExposure = 1.12
     renderer.localClippingEnabled = true
@@ -3921,6 +3981,13 @@ export default function Museum({
     let rafId = 0
     let lastTime = performance.now()
     let elapsed = 0
+    let shadowReady = false
+    let lastShadowKey = ''
+    let lastShadowLightX = Number.NaN
+    let lastShadowLightY = Number.NaN
+    let lastShadowLightZ = Number.NaN
+    let lastShadowClip = Number.NaN
+    let lastShadowLiftDepth = Number.NaN
 
     const animate = (now: number) => {
       rafId = requestAnimationFrame(animate)
@@ -3973,6 +4040,13 @@ export default function Museum({
             CARRIER_DECKS[id].hangarY,
             liftState.depth,
           )
+        }
+        const showClosedHangar = st.carrierCutaway || liftState.depth > 1e-4
+        if (showClosedHangar !== cRig.hangarShown) {
+          cRig.hangarShown = showClosedHangar
+          for (const obj of cRig.closedHangarInternals) {
+            obj.visible = showClosedHangar
+          }
         }
 
         // Keep the name plaques upright from either side of the carriers
@@ -4028,13 +4102,17 @@ export default function Museum({
         const targetClip = showCutaway
           ? T.MathUtils.lerp(2.45, 0.03, st.cutawayOpen / 100)
           : 50
-        clipPlane.constant = showCutaway
-          ? T.MathUtils.lerp(
-              clipPlane.constant,
-              targetClip,
-              Math.min(1, dt * 10),
-            )
-          : 50
+        if (showCutaway) {
+          const nextClip = T.MathUtils.lerp(
+            clipPlane.constant,
+            targetClip,
+            Math.min(1, dt * 10),
+          )
+          clipPlane.constant =
+            Math.abs(nextClip - targetClip) < 1e-4 ? targetClip : nextClip
+        } else {
+          clipPlane.constant = 50
+        }
       }
 
       // Mode-specific intentional cinematography lighting & sky palette
@@ -4295,6 +4373,33 @@ export default function Museum({
         orbit.target.x = T.MathUtils.clamp(orbit.target.x, -26, 26)
         orbit.target.y = T.MathUtils.clamp(orbit.target.y, -4.5, 10)
         orbit.target.z = T.MathUtils.clamp(orbit.target.z, -22, 22)
+      }
+
+      const liftDepth = isCarrier ? carrierLiftRef.current.depth : 0
+      const showClosedHangar = isCarrier
+        ? st.carrierCutaway || liftDepth > 1e-4
+        : false
+      const shadowKey = isCarrier
+        ? `c|${st.carrierCutaway ? 1 : 0}|${showClosedHangar ? 1 : 0}`
+        : `s|${st.mode}|${st.activeShip}|${st.underwaterEnv}`
+      const shadowDirty =
+        !shadowReady ||
+        shadowKey !== lastShadowKey ||
+        keyLight.position.x !== lastShadowLightX ||
+        keyLight.position.y !== lastShadowLightY ||
+        keyLight.position.z !== lastShadowLightZ ||
+        Math.abs(clipPlane.constant - lastShadowClip) > 1e-4 ||
+        (isCarrier && Math.abs(liftDepth - lastShadowLiftDepth) > 1e-5) ||
+        (!isCarrier && st.mode === 'underwater')
+      if (shadowDirty) {
+        renderer.shadowMap.needsUpdate = true
+        shadowReady = true
+        lastShadowKey = shadowKey
+        lastShadowLightX = keyLight.position.x
+        lastShadowLightY = keyLight.position.y
+        lastShadowLightZ = keyLight.position.z
+        lastShadowClip = clipPlane.constant
+        lastShadowLiftDepth = liftDepth
       }
 
       previousExhibit = st.exhibit

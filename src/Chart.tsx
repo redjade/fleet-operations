@@ -1676,10 +1676,17 @@ export default function Chart({
           </div>
           <div className="navchart-titleblock">
             <span className="navchart-title">
-              항해 해도 ·{' '}
-              {isDuel
-                ? `해전 작전 구역 (${w.difficulty === 'normal' ? '중급' : '초급'})`
-                : '표적 부표 훈련 수역'}
+              <span className="navchart-title-full">
+                항해 해도 ·{' '}
+                {isDuel
+                  ? `해전 작전 구역 (${w.difficulty === 'normal' ? '중급' : '초급'})`
+                  : '표적 부표 훈련 수역'}
+              </span>
+              <span className="navchart-title-compact">
+                {isDuel
+                  ? `해전 해도 · ${w.difficulty === 'normal' ? '중급' : '초급'}`
+                  : '훈련 해도'}
+              </span>
             </span>
             <span className="navchart-sub">
               가상 수심 · 게임 전용 · 바다 탭으로 항로 지정, 드래그로 이동

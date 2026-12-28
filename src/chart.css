@@ -145,6 +145,10 @@
   text-overflow: ellipsis;
 }
 
+.navchart-title-compact {
+  display: none;
+}
+
 .navchart-sub {
   font-size: 11px;
   font-weight: 600;
@@ -1090,7 +1094,7 @@
   }
 }
 
-@media (max-height: 679px) and (min-width: 600px) {
+@media (max-height: 679px) and (min-width: 660px) {
   .navchart-topbar {
     flex-wrap: nowrap;
   }
@@ -1102,7 +1106,9 @@
     padding: 3px 8px;
     flex-shrink: 0;
   }
+}
 
+@media (max-height: 679px) and (min-width: 600px) {
   .navchart-hpbar {
     width: 36px;
   }
@@ -1304,6 +1310,16 @@
 
   .navchart .navchart-btn-txt {
     display: none;
+  }
+}
+
+@media (max-width: 480px), (max-width: 820px) and (max-height: 679px) {
+  .navchart-title-full {
+    display: none;
+  }
+
+  .navchart-title-compact {
+    display: inline;
   }
 }
 

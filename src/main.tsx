@@ -1883,6 +1883,7 @@ function App() {
         : weather === 'storm'
           ? '폭풍우'
           : '태풍'
+  const lobbyModalOpen = myOutcome === 'playing' && lobbyOpen && !!room
   const crewFormOpen =
     myOutcome === 'playing' && !lobbyOpen && panel === 'crew' && !room
   const team0 = w.boats.filter((o) => o.team === 0)
@@ -3502,8 +3503,16 @@ function App() {
         lobbyOpen ||
         panel === 'help' ||
         panel === 'crew') && (
-        <div className={crewFormOpen ? 'shade crew-shade' : 'shade'}>
-          <section className="modal">
+        <div
+          className={
+            crewFormOpen
+              ? 'shade crew-shade'
+              : lobbyModalOpen
+                ? 'shade lobby-shade'
+                : 'shade'
+          }
+        >
+          <section className={lobbyModalOpen ? 'modal lobby-modal' : 'modal'}>
             {myOutcome !== 'playing' ? (
               isDuel ? (
                 <>
@@ -3696,141 +3705,143 @@ function App() {
               )
             ) : lobbyOpen && room ? (
               <div className="lobby">
-                <small>PvP / AI 협동 대기실 · {humans.length} / 8</small>
-                <h2>방 번호 {room.roomId}</h2>
-                <div className="lobby-row">
-                  <span>난이도</span>
-                  {isHost ? (
-                    <div className="join-row">
-                      <button
-                        className={w.difficulty === 'easy' ? 'active' : ''}
-                        onClick={() => room?.send('difficulty', 'easy')}
-                      >
-                        초급
-                      </button>
-                      <button
-                        className={w.difficulty === 'normal' ? 'active' : ''}
-                        onClick={() => room?.send('difficulty', 'normal')}
-                      >
-                        중급
-                      </button>
+                <div className="lobby-body">
+                  <small>PvP / AI 협동 대기실 · {humans.length} / 8</small>
+                  <h2>방 번호 {room.roomId}</h2>
+                  <div className="lobby-row">
+                    <span>난이도</span>
+                    {isHost ? (
+                      <div className="join-row">
+                        <button
+                          className={w.difficulty === 'easy' ? 'active' : ''}
+                          onClick={() => room?.send('difficulty', 'easy')}
+                        >
+                          초급
+                        </button>
+                        <button
+                          className={w.difficulty === 'normal' ? 'active' : ''}
+                          onClick={() => room?.send('difficulty', 'normal')}
+                        >
+                          중급
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="spec-chip">
+                        {w.difficulty === 'easy' ? '초급' : '중급'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="lobby-row">
+                    <span>날씨</span>
+                    {isHost ? (
+                      <div className="join-row">
+                        {(
+                          [
+                            ['clear', '맑음'],
+                            ['fog', '안개'],
+                            ['storm', '폭풍'],
+                            ['typhoon', '태풍'],
+                          ] as const
+                        ).map(([id, label]) => (
+                          <button
+                            key={id}
+                            className={weather === id ? 'active' : ''}
+                            onClick={() => room?.send('weather', id)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="spec-chip">
+                        {weather === 'clear'
+                          ? '맑음'
+                          : weather === 'fog'
+                            ? '안개'
+                            : weather === 'storm'
+                              ? '폭풍우'
+                              : '태풍'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="lobby-teams">
+                    {([0, 1] as const).map((t) => {
+                      const list = t === 0 ? humanTeam0 : humanTeam1
+                      return (
+                        <div key={t} className="team-col">
+                          <b>
+                            {t === 0 ? 'A팀' : 'B팀'} ({list.length}/
+                            {TEAM_CAP[t]})
+                          </b>
+                          {list.map((o) => (
+                            <div key={o.slot} className="team-member">
+                              {SHIP_SPECS[o.ship].name}
+                              {o.slot === b.slot ? ' (나)' : ''}
+                              {o.slot === w.hostSlot ? ' (방장)' : ''}
+                            </div>
+                          ))}
+                          {list.length === 0 &&
+                            (humans.length > 0 ? (
+                              <div className="team-ai">
+                                AI 함대 {aiCount}척 자동 편성
+                              </div>
+                            ) : (
+                              <div className="team-empty">비어 있음</div>
+                            ))}
+                        </div>
+                      )
+                    })}
+                  </div>
+                  {isPveReady && (
+                    <div className="pve-banner">
+                      AI 협동전 · {humanTeam0.length > 0 ? 'A팀' : 'B팀'}(
+                      {humans.length}) vs{' '}
+                      {humanTeam0.length > 0 ? 'B팀' : 'A팀'} AI({aiCount})
                     </div>
-                  ) : (
-                    <span className="spec-chip">
-                      {w.difficulty === 'easy' ? '초급' : '중급'}
-                    </span>
                   )}
-                </div>
-                <div className="lobby-row">
-                  <span>날씨</span>
-                  {isHost ? (
-                    <div className="join-row">
-                      {(
-                        [
-                          ['clear', '맑음'],
-                          ['fog', '안개'],
-                          ['storm', '폭풍'],
-                          ['typhoon', '태풍'],
-                        ] as const
-                      ).map(([id, label]) => (
+                  <div className="join-opts">
+                    <small>내 함선 (A팀 / B팀)</small>
+                    <div className="join-grid">
+                      {PLAYABLE_SHIPS.map((id) => (
                         <button
                           key={id}
-                          className={weather === id ? 'active' : ''}
-                          onClick={() => room?.send('weather', id)}
+                          className={b.ship === id ? 'active' : ''}
+                          onClick={() => room?.send('ship', id)}
                         >
-                          {label}
+                          {SHIP_MENU_LABEL[id]}
                         </button>
                       ))}
                     </div>
-                  ) : (
-                    <span className="spec-chip">
-                      {weather === 'clear'
-                        ? '맑음'
-                        : weather === 'fog'
-                          ? '안개'
-                          : weather === 'storm'
-                            ? '폭풍우'
-                            : '태풍'}
-                    </span>
+                  </div>
+                  <div className="join-opts">
+                    <small>내 팀</small>
+                    <div className="join-row">
+                      <button
+                        className={b.team === 0 ? 'active' : ''}
+                        disabled={
+                          b.team !== 0 && humanTeam0.length >= TEAM_CAP[0]
+                        }
+                        onClick={() => room?.send('team', 0)}
+                      >
+                        A팀
+                      </button>
+                      <button
+                        className={b.team === 1 ? 'active' : ''}
+                        disabled={
+                          b.team !== 1 && humanTeam1.length >= TEAM_CAP[1]
+                        }
+                        onClick={() => room?.send('team', 1)}
+                      >
+                        B팀
+                      </button>
+                    </div>
+                  </div>
+                  {!isHost && (
+                    <p className="cmp-note">
+                      방장이 전투를 시작할 때까지 기다려 주세요.
+                    </p>
                   )}
                 </div>
-                <div className="lobby-teams">
-                  {([0, 1] as const).map((t) => {
-                    const list = t === 0 ? humanTeam0 : humanTeam1
-                    return (
-                      <div key={t} className="team-col">
-                        <b>
-                          {t === 0 ? 'A팀' : 'B팀'} ({list.length}/{TEAM_CAP[t]}
-                          )
-                        </b>
-                        {list.map((o) => (
-                          <div key={o.slot} className="team-member">
-                            {SHIP_SPECS[o.ship].name}
-                            {o.slot === b.slot ? ' (나)' : ''}
-                            {o.slot === w.hostSlot ? ' (방장)' : ''}
-                          </div>
-                        ))}
-                        {list.length === 0 &&
-                          (humans.length > 0 ? (
-                            <div className="team-ai">
-                              AI 함대 {aiCount}척 자동 편성
-                            </div>
-                          ) : (
-                            <div className="team-empty">비어 있음</div>
-                          ))}
-                      </div>
-                    )
-                  })}
-                </div>
-                {isPveReady && (
-                  <div className="pve-banner">
-                    AI 협동전 · {humanTeam0.length > 0 ? 'A팀' : 'B팀'}(
-                    {humans.length}) vs {humanTeam0.length > 0 ? 'B팀' : 'A팀'}{' '}
-                    AI({aiCount})
-                  </div>
-                )}
-                <div className="join-opts">
-                  <small>내 함선 (A팀 / B팀)</small>
-                  <div className="join-grid">
-                    {PLAYABLE_SHIPS.map((id) => (
-                      <button
-                        key={id}
-                        className={b.ship === id ? 'active' : ''}
-                        onClick={() => room?.send('ship', id)}
-                      >
-                        {SHIP_MENU_LABEL[id]}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="join-opts">
-                  <small>내 팀</small>
-                  <div className="join-row">
-                    <button
-                      className={b.team === 0 ? 'active' : ''}
-                      disabled={
-                        b.team !== 0 && humanTeam0.length >= TEAM_CAP[0]
-                      }
-                      onClick={() => room?.send('team', 0)}
-                    >
-                      A팀
-                    </button>
-                    <button
-                      className={b.team === 1 ? 'active' : ''}
-                      disabled={
-                        b.team !== 1 && humanTeam1.length >= TEAM_CAP[1]
-                      }
-                      onClick={() => room?.send('team', 1)}
-                    >
-                      B팀
-                    </button>
-                  </div>
-                </div>
-                {!isHost && (
-                  <p className="cmp-note">
-                    방장이 전투를 시작할 때까지 기다려 주세요.
-                  </p>
-                )}
                 <div className="modal-actions">
                   {isHost && (
                     <button

@@ -8,6 +8,7 @@ import {
   type ShipModel,
   type PartId,
 } from './ship'
+import { updateShipDetail } from './shipDetail'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { sea, seaHeight, seaState, type Weather } from './sea'
 import { createRadarFx, createTacticalFx, effects } from './effects'
@@ -1199,20 +1200,118 @@ export function view(
   const lifeboats = createLifeboats(scene)
   let lastAirTime = -1
   let lastAirMode: Mode | null = null
+  const SHIP_POOL_MAX = 3
+  const PREVIEW_CACHE_MAX = 2
   const scoutTemplate = aircraft()
   const ships: (ShipEntry | null)[] = Array(8).fill(null)
+  const inactiveShips: ShipEntry[] = []
+  const liveSlots = new Set<number>()
+  const previewCache = new Map<ShipClass, ShipModel>()
+  let activePreview: ShipModel | null = null
 
-  // Dedicated read-only preview ship when inspecting the other ship in Training.
-  const previewModels: Partial<Record<ShipClass, ShipModel>> = {}
-  function getPreview(kind: ShipClass): ShipModel {
-    let m = previewModels[kind]
-    if (!m) {
-      m = createShip(kind, 0)
-      m.root.traverse((c) => c.layers.enable(1))
-      m.root.visible = false
-      scene.add(m.root)
-      previewModels[kind] = m
+  const isSharedMaterial = (mat: T.Material) =>
+    !!mat.userData?.shared ||
+    (Object.prototype.hasOwnProperty.call(mat, 'customProgramCacheKey') &&
+      mat.customProgramCacheKey().startsWith('naval-'))
+
+  function disposeShipModel(model: ShipModel) {
+    model.root.removeFromParent()
+    const geos = new Set<T.BufferGeometry>()
+    const mats = new Set<T.Material>()
+    const texs = new Set<T.Texture>()
+    model.root.traverse((obj) => {
+      if ('geometry' in obj && obj.geometry instanceof T.BufferGeometry) {
+        if (obj.geometry !== scoutTemplate.geometry) geos.add(obj.geometry)
+      }
+      if ('material' in obj && obj.material) {
+        const list = Array.isArray(obj.material)
+          ? obj.material
+          : [obj.material]
+        for (const m of list) {
+          if (m instanceof T.Material && !isSharedMaterial(m)) mats.add(m)
+        }
+      }
+    })
+    for (const geo of geos) geo.dispose()
+    for (const mat of mats) {
+      for (const val of Object.values(mat)) {
+        if (val instanceof T.Texture) texs.add(val)
+      }
+      mat.dispose()
     }
+    for (const tex of texs) tex.dispose()
+  }
+
+  function resetShipEntry(entry: ShipEntry) {
+    const { root, turrets } = entry.model
+    root.visible = false
+    root.position.set(0, 0, 0)
+    root.rotation.set(0, 0, 0, 'YXZ')
+    root.scale.set(1, 1, 1)
+    for (const rig of turrets) {
+      rig.obj.rotation.y = rig.restYaw
+      rig.guns.rotation.z = TURRET_REST_ELEV
+      for (const bObj of rig.barrelObjs) bObj.position.x = 0
+    }
+    entry.plane.visible = false
+    entry.plane.position.set(0, 0, 0)
+    entry.plane.rotation.set(0, 0, 0, 'XYZ')
+    entry.plane.scale.set(1, 1, 1)
+  }
+
+  function parkShip(entry: ShipEntry) {
+    entry.model.root.removeFromParent()
+    entry.plane.removeFromParent()
+    entry.model.root.visible = false
+    entry.plane.visible = false
+    inactiveShips.push(entry)
+  }
+
+  function trimShipPool() {
+    while (inactiveShips.length > SHIP_POOL_MAX) {
+      const evicted = inactiveShips.shift()!
+      evicted.plane.removeFromParent()
+      disposeShipModel(evicted.model)
+    }
+  }
+
+  function acquireShip(kind: ShipClass, tint: number): ShipEntry {
+    for (let i = inactiveShips.length - 1; i >= 0; i--) {
+      const pooled = inactiveShips[i]
+      if (pooled.kind === kind && pooled.tint === tint) {
+        inactiveShips.splice(i, 1)
+        resetShipEntry(pooled)
+        scene.add(pooled.model.root, pooled.plane)
+        return pooled
+      }
+    }
+    const model = createShip(kind, tint)
+    model.root.traverse((child) => child.layers.enable(1))
+    const plane = scoutTemplate.clone()
+    plane.visible = false
+    scene.add(model.root, plane)
+    return { kind, tint, model, plane }
+  }
+
+  // Dedicated read-only preview ship when inspecting a ship not currently live.
+  function getPreview(kind: ShipClass): ShipModel {
+    let m = previewCache.get(kind)
+    if (m) {
+      previewCache.delete(kind)
+      previewCache.set(kind, m)
+      return m
+    }
+    while (previewCache.size >= PREVIEW_CACHE_MAX) {
+      const oldestKey = previewCache.keys().next().value!
+      const oldest = previewCache.get(oldestKey)!
+      previewCache.delete(oldestKey)
+      if (activePreview === oldest) activePreview = null
+      disposeShipModel(oldest)
+    }
+    m = createShip(kind, 0)
+    m.root.traverse((c) => c.layers.enable(1))
+    m.root.visible = false
+    previewCache.set(kind, m)
     return m
   }
 
@@ -1220,14 +1319,8 @@ export function view(
     const existing = ships[slot]
     if (existing && existing.kind === kind && existing.tint === tint)
       return existing
-    if (existing) {
-      scene.remove(existing.model.root, existing.plane)
-    }
-    const model = createShip(kind, tint)
-    model.root.traverse((child) => child.layers.enable(1))
-    const plane = scoutTemplate.clone()
-    scene.add(model.root, plane)
-    const entry: ShipEntry = { kind, tint, model, plane }
+    const entry = acquireShip(kind, tint)
+    if (existing) parkShip(existing)
     ships[slot] = entry
     return entry
   }
@@ -1569,11 +1662,17 @@ export function view(
     active = b.slot
     const t = w.time
     const waveDamp = inspect ? 0.14 : reduceFx ? 0.25 : 1.0
-    for (const s of ships) {
-      if (s) s.model.root.visible = s.plane.visible = false
-    }
-    for (const m of Object.values(previewModels)) {
-      if (m) m.root.visible = false
+    liveSlots.clear()
+    for (const p of w.boats) liveSlots.add(p.slot)
+    for (let i = 0; i < ships.length; i++) {
+      const entry = ships[i]
+      if (!entry) continue
+      if (!liveSlots.has(i)) {
+        ships[i] = null
+        parkShip(entry)
+      } else {
+        entry.model.root.visible = entry.plane.visible = false
+      }
     }
 
     const mark = w.mode === 'training' ? w.targets[target] : undefined
@@ -1739,11 +1838,13 @@ export function view(
         }
       }
     }
+    trimShipPool()
 
     // Read-only ship inspection target (never mutates world state).
     let inspectBoat: Boat = b
     inspectRoot = ships[b.slot]?.model.root ?? null
     inspectYaw = b.yaw
+    let nextPreview: ShipModel | null = null
     if (inspect) {
       const liveMatch = w.boats.find((o) => o.ship === inspect.ship)
       if (liveMatch) {
@@ -1757,6 +1858,7 @@ export function view(
           ownEntry.plane.visible = false
         }
         const preview = getPreview(inspect.ship)
+        if (!preview.root.parent) scene.add(preview.root)
         preview.root.visible = true
         const py = seaHeight(b.x, b.z, t, weather, w.mode) * 0.14
         preview.root.position.set(b.x, py, b.z)
@@ -1769,8 +1871,14 @@ export function view(
         preview.root.updateMatrixWorld(true)
         inspectRoot = preview.root
         inspectYaw = b.yaw
+        nextPreview = preview
       }
     }
+    if (activePreview && activePreview !== nextPreview) {
+      activePreview.root.removeFromParent()
+      activePreview.root.visible = false
+    }
+    activePreview = nextPreview
 
     // Update camera before pins & effects so billboards, water, and raycasts align this frame.
     if (inspect && inspectRoot) {
@@ -1870,6 +1978,14 @@ export function view(
       camera.position.add(center.clone().sub(orbit.target))
       orbit.target.copy(center)
       syncOrbit()
+    }
+
+    camera.updateMatrixWorld()
+    for (const p of w.boats) {
+      const root = ships[p.slot]?.model.root
+      if (root) {
+        updateShipDetail(root, camera, !!inspect || p.slot === b.slot)
+      }
     }
 
     // Update 3D part hotspot pins.
@@ -2015,7 +2131,16 @@ export function view(
 
     const other =
       foe ?? w.boats.find((o) => o.slot !== b.slot && o.hp > 0) ?? null
-    const flash = water(t, b, other, w.mode, dusk, weather, camera)
+    const flash = water(
+      t,
+      b,
+      other,
+      w.mode,
+      dusk,
+      weather,
+      camera,
+      Boolean(inspect),
+    )
     destroyerFx.update(
       w,
       b,
