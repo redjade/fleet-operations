@@ -1,5 +1,5 @@
 /**
- * Original 1944 armored-deck aircraft carrier (Taiho-inspired) and folding-wing
+ * Original 1944 armored-deck aircraft carriers (Taiho- & Shinano-inspired), USS Wasp and folding-wing
  * single-prop naval aircraft models (torpedo bomber & dive bomber).
  * MIT License.
  */
@@ -14,7 +14,7 @@ export interface TaihoModel {
   side: T.Group
 }
 
-export type CarrierId = 'taiho' | 'wasp'
+export type CarrierId = 'taiho' | 'wasp' | 'shinano'
 export type CarrierModel = TaihoModel
 export type WarplaneFaction = 'ijn' | 'usn'
 
@@ -97,6 +97,26 @@ export const CARRIER_DECKS: Record<CarrierId, CarrierDeckConfig> = {
     halfB: 1.88,
     beamWater: 1.68,
   },
+  shinano: {
+    id: 'shinano',
+    elevatorMode: 'centerline',
+    deckY: 2.3,
+    hangarY: 1.25,
+    liftX: -6.1,
+    liftZ: 0,
+    hangarWaitX: -2.8,
+    hangarWaitZ: 0,
+    takeoffStartX: -3.2,
+    bowLiftoffX: 15.35,
+    landTouchX: -12.4,
+    park0X: 8.0,
+    park0Z: -0.42,
+    park1X: 2.1,
+    park1Z: 0,
+    halfL: 15.74,
+    halfB: 2.3,
+    beamWater: 2.15,
+  },
 }
 
 export const CARRIER_SPECS: Record<CarrierId, CarrierSpec> = {
@@ -153,6 +173,34 @@ export const CARRIER_SPECS: Record<CarrierId, CarrierSpec> = {
       {
         label: 'USS Wasp (CV-18) — Wikipedia',
         url: 'https://en.wikipedia.org/wiki/USS_Wasp_(CV-18)',
+      },
+    ],
+  },
+  shinano: {
+    id: 'shinano',
+    team: 'B',
+    name: '시나노',
+    code: '1944',
+    era: '1944년 취역 (야마토 선체 지원 항모)',
+    lengthM: 266.0,
+    beamM: 36.3,
+    flightDeckM: '약 256m × 40m (강철 장갑 갑판)',
+    deckType: '단층 격납고 · 75mm 장갑 비행갑판',
+    elevatorType: '갑판 중앙(센터라인) 승강기',
+    summary:
+      '세계에서 가장 큰 전함 야마토의 자매함으로 짓다가 항공모함으로 바꿔 완성한 배예요. 전함의 넓고 묵직한 선체 위에 두꺼운 장갑 비행갑판을 얹고, 다른 항공모함에 비행기를 보태 주는 지원 역할을 맡으려 했어요.',
+    compareNote:
+      '다이호보다 배 폭이 약 9m나 더 넓어요! 야마토의 뚱뚱하고 튼튼한 몸통을 그대로 물려받아, 앞장서 싸우기보다 친구 배들을 도와주는 든든한 지원 항모예요.',
+    historicalNote:
+      '실제 시나노는 다른 항모에 보낼 예비 함재기까지 싣는 지원 항모로 계획됐지만, 1944년 11월 취역한 지 열흘 만에 미국 잠수함 아처피시의 어뢰에 침몰해 실전에서 비행기를 운용하지 못했어요. 게임 속 "주변 아군 재장전 +35%" 지원 효과와 빠른 정비, 출격 훈련은 이 계획된 역할에서 떠올린 상상 규칙이에요. 뱃머리는 닫힌 모양으로, 승강기는 2기 중 뒤쪽 1기만 움직이도록 단순화했어요.',
+    sources: [
+      {
+        label: 'Japanese Aircraft Carrier Shinano — Wikipedia',
+        url: 'https://en.wikipedia.org/wiki/Japanese_aircraft_carrier_Shinano',
+      },
+      {
+        label: 'US Navy DANFS (USS Archerfish SS-311)',
+        url: 'https://www.history.navy.mil/research/histories/ship-histories/danfs/a/archerfish-ss-311.html',
       },
     ],
   },
@@ -4204,6 +4252,79 @@ function buildUVSlab(
   return g
 }
 
+/**
+ * Closes an open-topped hull section with a solid deck that follows the hull plan.
+ * Hull plating is single-sided, so without this the cutaway (flight deck hidden) looks
+ * straight through the far side and leaves its guns & anchors hanging in mid-air.
+ */
+function addHullDeckCap(
+  batch: MeshBatcher,
+  key: string,
+  xStations: number[],
+  yTop: number,
+  beamFn: (x: number, y: number) => number,
+  color: number,
+): void {
+  const steel = getAssets().steelVCMat
+  for (let i = 0; i < xStations.length - 1; i++) {
+    const x0 = xStations[i]
+    const x1 = xStations[i + 1]
+    const b0 = beamFn(x0, yTop) - 0.004
+    const b1 = beamFn(x1, yTop) - 0.004
+    batch.add(
+      key,
+      steel,
+      buildUVSlab(x0, x1, -b0, b0, yTop, 0.05, 0, 1, 0, 1, {
+        z0End: -b1,
+        z1End: b1,
+      }),
+      undefined,
+      { color },
+    )
+  }
+}
+
+/** Bower anchor & hawsepipe lying flush on the flared bow plating at (ax, ay). */
+function addBowerAnchor(
+  batch: MeshBatcher,
+  key: string,
+  ax: number,
+  ay: number,
+  sgn: 1 | -1,
+  scale: number,
+  beamFn: (x: number, y: number) => number,
+): void {
+  const steel = getAssets().steelVCMat
+  const e = 0.12
+  const flare = (beamFn(ax, ay + e) - beamFn(ax, ay - e)) / (2 * e)
+  const rake = (beamFn(ax + e, ay) - beamFn(ax - e, ay)) / (2 * e)
+  const base = mat4TRS(
+    ax,
+    ay,
+    sgn * beamFn(ax, ay),
+    sgn * Math.atan(flare),
+    -sgn * Math.atan(rake),
+    0,
+    scale,
+    scale,
+    scale,
+  )
+  batch.add(
+    key,
+    steel,
+    new T.TorusGeometry(0.075, 0.024, 6, 12),
+    base.clone().multiply(mat4TRS(0, 0.09, sgn * 0.01)),
+    { color: 0x252b32 },
+  )
+  batch.add(
+    key,
+    steel,
+    new T.BoxGeometry(0.11, 0.26, 0.07),
+    base.clone().multiply(mat4TRS(-0.02, -0.05, sgn * 0.02, 0, 0, 0.12)),
+    { color: 0x2a3038 },
+  )
+}
+
 // ---------------------------------------------------------------------------
 // Naval Armament Helpers (Twin 10cm/65 Type 98 Turrets & Triple 25mm AA Tubs)
 // ---------------------------------------------------------------------------
@@ -4755,7 +4876,8 @@ export function createTaiho(): TaihoModel {
   // 2. ENCLOSED HURRICANE BOW & AFT STERN UPPER HULL (y = 1.25..2.22, root)
   // =========================================================================
   const upperYLevels = [1.25, 1.58, 1.92, 2.22]
-  const bowXStations = [10.8, 11.8, 12.8, 13.8, 14.6, 15.15, 15.55, 15.8]
+  // Same stations as the lower hull so the seam at y = 1.25 has no see-through slits
+  const bowXStations = [10.8, 12.2, 13.4, 14.4, 15.1, 15.65, 15.8]
   const bowUpperG = buildLoftedHullSection(
     bowXStations,
     upperYLevels,
@@ -4763,32 +4885,19 @@ export function createTaiho(): TaihoModel {
     hullBeamAt,
     hullColorAt,
     false,
-    { fore: true },
+    { aft: true, fore: true },
   )
   rootBatch.add('hull', assets.hullSteelMat, bowUpperG)
+  // Solid bow deck just under the flight deck: carries the bow AA mounts in the cutaway
+  addHullDeckCap(rootBatch, 'steelVC', bowXStations, 2.19, hullBeamAt, 0x3b444d)
 
   // Heavy naval bower anchors & hawsepipes recessed into bow cheeks
-  for (const sgn of [-1, 1]) {
-    const ax = 13.6
-    const az = sgn * (hullBeamAt(ax, 1.65) + 0.04)
-    rootBatch.add(
-      'steelVC',
-      assets.steelVCMat,
-      new T.TorusGeometry(0.075, 0.024, 6, 10),
-      mat4TRS(ax, 1.68, az, 0, sgn * 0.25, 0),
-      { color: 0x252b32 },
-    )
-    rootBatch.add(
-      'steelVC',
-      assets.steelVCMat,
-      new T.BoxGeometry(0.11, 0.26, 0.07),
-      mat4TRS(ax - 0.02, 1.54, az + sgn * 0.02, 0, sgn * 0.25, 0.12),
-      { color: 0x2a3038 },
-    )
+  for (const sgn of [-1, 1] as const) {
+    addBowerAnchor(rootBatch, 'steelVC', 13.6, 1.59, sgn, 1, hullBeamAt)
   }
 
   // Aft stern upper enclosure (x = -16.0 to -12.4) & angled flight deck stern support pillars
-  const sternXStations = [-16.0, -15.2, -14.2, -13.2, -12.4]
+  const sternXStations = [-16.0, -15.4, -14.6, -13.6, -12.4]
   const sternUpperG = buildLoftedHullSection(
     sternXStations,
     [1.25, 1.56, 1.86],
@@ -4796,9 +4905,17 @@ export function createTaiho(): TaihoModel {
     hullBeamAt,
     hullColorAt,
     false,
-    { aft: true },
+    { aft: true, fore: true },
   )
   rootBatch.add('hull', assets.hullSteelMat, sternUpperG)
+  addHullDeckCap(
+    rootBatch,
+    'steelVC',
+    sternXStations,
+    1.855,
+    hullBeamAt,
+    0x3b444d,
+  )
   // Stern mooring deck roof & diagonal steel pillars supporting aft flight deck overhang
   rootBatch.add(
     'steelVC',
@@ -6875,6 +6992,1692 @@ export function createWasp(): CarrierModel {
   return { root, lift, roof, side }
 }
 
+// ---------------------------------------------------------------------------
+// Shinano (1944) — Yamato-Class Hull Completed as an Armored Support Carrier
+// Length: 266.0m -> 31.48 scene units (x in [-15.74, +15.74])
+// Hull beam 36.3m -> beamWater 2.15, ~40m flight deck -> halfB 2.30
+// ---------------------------------------------------------------------------
+
+const SHINANO_HALF_L = 15.74
+const SHINANO_DECK_AFT = -15.6
+const SHINANO_DECK_FORE = 15.74
+const SHINANO_DECK_TAPER = 11.8
+const SHINANO_DECK_TIP_HALF_B = 1.5
+const SHINANO_DECK_HALF_B = 2.3
+const SHINANO_HANGAR_AFT = -12.2
+const SHINANO_HANGAR_FORE = 10.6
+const SHINANO_HANGAR_HALF_B = 2.2
+const SHINANO_FLOOR_HALF_B = 2.13
+// Elevator well cutout (platform is 2.30 x 2.05, so there is a 0.01 gap all round)
+const SHINANO_WELL_HALF_X = 1.16
+const SHINANO_WELL_HALF_Z = 1.035
+
+// Upper and lower hull lofts share these stations so their seam stays watertight
+const SHINANO_STERN_STATIONS = [
+  -15.74, -15.3, -14.7, -14.3, -13.6, -12.9, -12.2,
+]
+const SHINANO_BOW_STATIONS = [
+  10.6, 11.2, 11.8, 12.6, 13.4, 14.0, 14.5, 15.0, 15.4, 15.74,
+]
+// Aft of here the keel is cut away to leave the main rudder hanging free
+const SHINANO_CUTUP_INDEX = 3
+
+interface ShinanoAssets {
+  flightDeckMat: T.MeshStandardMaterial
+  hangarFloorMat: T.MeshStandardMaterial
+}
+
+let cachedShinanoAssets: ShinanoAssets | null = null
+
+function buildShinanoFlightDeckTextures(): {
+  map: T.CanvasTexture | null
+  roughnessMap: T.CanvasTexture | null
+  bumpMap: T.CanvasTexture | null
+} {
+  const W = 2048
+  const H = 512
+  const albedo = createCanvas(W, H)
+  const rough = createCanvas(W, H)
+  const bump = createCanvas(W, H)
+  if (!albedo || !rough || !bump) {
+    return { map: null, roughnessMap: null, bumpMap: null }
+  }
+
+  const deck = CARRIER_DECKS.shinano
+  const rand = mulberry32(19441119)
+  const { ctx } = albedo
+  const rctx = rough.ctx
+  const bctx = bump.ctx
+
+  // Canvas y = 0 is port and y = H is starboard (same convention as Taiho & Wasp)
+  const spanX = SHINANO_DECK_FORE - SHINANO_DECK_AFT
+  const toU = (wx: number) => ((wx - SHINANO_DECK_AFT) / spanX) * W
+  const toV = (wz: number) =>
+    ((wz + SHINANO_DECK_HALF_B) / (SHINANO_DECK_HALF_B * 2)) * H
+
+  // Dark matte base: armor plate under a gritty, concrete-like shock-absorbing coat
+  ctx.fillStyle = '#34383b'
+  ctx.fillRect(0, 0, W, H)
+  rctx.fillStyle = '#d0d0d0'
+  rctx.fillRect(0, 0, W, H)
+  bctx.fillStyle = '#808080'
+  bctx.fillRect(0, 0, W, H)
+
+  // Large poured slabs — much bigger panels than Taiho's steel mosaic
+  const cols = 26
+  const rows = 8
+  const pw = W / cols
+  const ph = H / rows
+  for (let c = 0; c < cols; c++) {
+    for (let r = 0; r < rows; r++) {
+      const d = Math.floor((rand() - 0.5) * 13)
+      ctx.fillStyle = `rgb(${54 + d},${58 + d},${60 + d})`
+      ctx.fillRect(c * pw, r * ph, pw, ph)
+      const rv = 206 + Math.floor((rand() - 0.5) * 26)
+      rctx.fillStyle = `rgb(${rv},${rv},${rv})`
+      rctx.fillRect(c * pw, r * ph, pw, ph)
+    }
+  }
+
+  // Fine aggregate speckle & soft trowel mottling
+  for (let i = 0; i < 5200; i++) {
+    const light = rand() > 0.5
+    const a = 0.05 + rand() * 0.11
+    ctx.fillStyle = light ? `rgba(168,172,170,${a})` : `rgba(12,14,16,${a})`
+    ctx.fillRect(rand() * W, rand() * H, 1 + rand() * 2, 1 + rand() * 2)
+  }
+  for (let i = 0; i < 1500; i++) {
+    const v = rand() > 0.5 ? 160 : 92
+    bctx.fillStyle = `rgba(${v},${v},${v},0.4)`
+    bctx.fillRect(rand() * W, rand() * H, 1.5, 1.5)
+  }
+  for (let i = 0; i < 70; i++) {
+    const cx = rand() * W
+    const cy = rand() * H
+    const rad = 26 + rand() * 80
+    const light = rand() > 0.5
+    const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, rad)
+    g.addColorStop(0, light ? 'rgba(128,132,130,0.09)' : 'rgba(14,16,18,0.14)')
+    g.addColorStop(1, 'rgba(60,64,66,0)')
+    ctx.fillStyle = g
+    ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2)
+  }
+
+  // Slab seams & heavier armor joints
+  const seam = (x: number, y: number, w: number, h: number, a: number) => {
+    ctx.fillStyle = `rgba(16,18,20,${a})`
+    ctx.fillRect(x, y, w, h)
+    bctx.fillStyle = `rgba(48,48,48,${a})`
+    bctx.fillRect(x, y, w, h)
+  }
+  for (let c = 1; c < cols; c++) seam(c * pw - 0.8, 0, 1.6, H, 0.55)
+  for (let r = 1; r < rows; r++) seam(0, r * ph - 0.8, W, 1.6, 0.5)
+  for (const jx of [-12.9, -8.9, -3.4, 1.2, 5.2, 9.9, 12.6]) {
+    seam(toU(jx) - 2.5, 0, 5, H, 0.8)
+  }
+
+  // Tire scuffs through the landing zone & oil stains forward
+  for (let i = 0; i < 95; i++) {
+    ctx.fillStyle = `rgba(10,11,13,${0.12 + rand() * 0.2})`
+    ctx.fillRect(
+      toU(-14.5 + rand() * 8.8),
+      toV((rand() - 0.5) * 1.3),
+      30 + rand() * 130,
+      2 + rand() * 4,
+    )
+  }
+  for (let i = 0; i < 22; i++) {
+    const cx = toU(-3 + rand() * 14)
+    const cy = toV((rand() - 0.5) * 1.8)
+    const rad = 14 + rand() * 34
+    const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, rad)
+    g.addColorStop(0, 'rgba(15,14,12,0.3)')
+    g.addColorStop(1, 'rgba(15,14,12,0)')
+    ctx.fillStyle = g
+    ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2)
+  }
+
+  // --- Painted operational markings ---
+  const paintWhite = 'rgba(226,228,220,0.86)'
+  const paintRed = 'rgba(168,52,42,0.9)'
+  const paintWarn = 'rgba(222,176,58,0.9)'
+  const paintDark = 'rgba(24,26,28,0.92)'
+
+  // Solid inner runway edge lines plus the taper toward the bow
+  const edgeZ = 1.72
+  ctx.fillStyle = paintWhite
+  ctx.strokeStyle = paintWhite
+  ctx.lineWidth = 6
+  for (const sgn of [-1, 1]) {
+    ctx.fillRect(
+      toU(-14.6),
+      toV(sgn * edgeZ) - 3,
+      toU(SHINANO_DECK_TAPER) - toU(-14.6),
+      6,
+    )
+    ctx.beginPath()
+    ctx.moveTo(toU(SHINANO_DECK_TAPER), toV(sgn * edgeZ))
+    ctx.lineTo(toU(15.4), toV(sgn * 1.12))
+    ctx.stroke()
+  }
+
+  // Dashed centerline along z = 0
+  ctx.fillStyle = paintWhite
+  for (let wx = -14.3; wx < 15.1; wx += 1.3) {
+    const x1 = Math.min(wx + 0.78, 15.2)
+    ctx.fillRect(toU(wx), toV(0) - 4.5, toU(x1) - toU(wx), 9)
+  }
+
+  // Red & white landing stripes across the stern round-down
+  const stripes = 16
+  const sx0 = toU(-15.5)
+  const sx1 = toU(-14.72)
+  for (let i = 0; i < stripes; i++) {
+    const z0 = -2.08 + (4.16 * i) / stripes
+    const z1 = -2.08 + (4.16 * (i + 1)) / stripes
+    ctx.fillStyle = i % 2 === 0 ? paintRed : paintWhite
+    ctx.fillRect(sx0, toV(z0), sx1 - sx0, toV(z1) - toV(z0))
+  }
+
+  // Transverse spotting lines
+  ctx.fillStyle = 'rgba(216,218,210,0.42)'
+  for (const lx of [-13.3, -10.4, -8.1, -2.4, 3.4, 10.6, 13.4]) {
+    ctx.fillRect(toU(lx) - 2, toV(-1.62), 4, toV(1.62) - toV(-1.62))
+  }
+
+  // Elevator outlines: working aft lift & flush closed forward lift
+  const elevatorBorder = (cx: number, hx: number, hz: number, lid: boolean) => {
+    const x0 = toU(cx - hx)
+    const x1 = toU(cx + hx)
+    const y0 = toV(-hz)
+    const y1 = toV(hz)
+    if (lid) {
+      ctx.fillStyle = 'rgba(44,48,51,0.9)'
+      ctx.fillRect(x0, y0, x1 - x0, y1 - y0)
+      ctx.fillStyle = paintWhite
+      ctx.fillRect(x0, toV(0) - 4.5, x1 - x0, 9)
+      ctx.strokeStyle = paintDark
+      ctx.lineWidth = 3
+      ctx.strokeRect(x0, y0, x1 - x0, y1 - y0)
+    }
+    const bw = 9
+    ctx.strokeStyle = paintWarn
+    ctx.lineWidth = bw
+    ctx.strokeRect(x0 - 6, y0 - 6, x1 - x0 + 12, y1 - y0 + 12)
+    ctx.strokeStyle = paintDark
+    ctx.lineWidth = 5
+    for (let hxPx = x0 - 6; hxPx < x1 + 2; hxPx += 18) {
+      ctx.beginPath()
+      ctx.moveTo(hxPx, y0 - 10)
+      ctx.lineTo(hxPx + 8, y0 - 2)
+      ctx.moveTo(hxPx, y1 + 2)
+      ctx.lineTo(hxPx + 8, y1 + 10)
+      ctx.stroke()
+    }
+  }
+  elevatorBorder(deck.liftX, 1.15, 1.025, false)
+  elevatorBorder(7.7, 1.22, 1.14, true)
+
+  // Paint wear
+  for (let i = 0; i < 260; i++) {
+    ctx.fillStyle = `rgba(54,58,60,${0.12 + rand() * 0.26})`
+    ctx.fillRect(rand() * W, rand() * H, 3 + rand() * 14, 1.5 + rand() * 3)
+  }
+
+  const map = new T.CanvasTexture(albedo.canvas)
+  map.colorSpace = T.SRGBColorSpace
+  map.anisotropy = 8
+  const roughnessMap = new T.CanvasTexture(rough.canvas)
+  roughnessMap.anisotropy = 4
+  const bumpMap = new T.CanvasTexture(bump.canvas)
+  bumpMap.anisotropy = 4
+  return { map, roughnessMap, bumpMap }
+}
+
+function buildShinanoHangarFloorTexture(): T.CanvasTexture | null {
+  const W = 1024
+  const H = 256
+  const albedo = createCanvas(W, H)
+  if (!albedo) return null
+
+  const deck = CARRIER_DECKS.shinano
+  const rand = mulberry32(19441108)
+  const { ctx } = albedo
+  const spanX = SHINANO_HANGAR_FORE - SHINANO_HANGAR_AFT
+  const toU = (wx: number) => ((wx - SHINANO_HANGAR_AFT) / spanX) * W
+  const toV = (wz: number) =>
+    ((wz + SHINANO_FLOOR_HALF_B) / (SHINANO_FLOOR_HALF_B * 2)) * H
+
+  const cols = 30
+  const rows = 10
+  const pw = W / cols
+  const ph = H / rows
+  for (let c = 0; c < cols; c++) {
+    for (let r = 0; r < rows; r++) {
+      const d = Math.floor((rand() - 0.5) * 13)
+      ctx.fillStyle = `rgb(${72 + d},${76 + d},${79 + d})`
+      ctx.fillRect(c * pw, r * ph, pw + 1, ph + 1)
+    }
+  }
+  ctx.fillStyle = 'rgba(22,25,28,0.42)'
+  for (let c = 1; c < cols; c++) ctx.fillRect(c * pw, 0, 1, H)
+  for (let r = 1; r < rows; r++) ctx.fillRect(0, r * ph, W, 1)
+
+  // Oil stains
+  for (let i = 0; i < 30; i++) {
+    const cx = rand() * W
+    const cy = rand() * H
+    const rad = 9 + rand() * 22
+    const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, rad)
+    g.addColorStop(0, 'rgba(20,18,15,0.3)')
+    g.addColorStop(1, 'rgba(20,18,15,0)')
+    ctx.fillStyle = g
+    ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2)
+  }
+
+  // Transit aisle, dashed tow line & parking stalls
+  ctx.fillStyle = 'rgba(222,180,68,0.84)'
+  for (const lz of [-1.08, 1.08]) ctx.fillRect(0, toV(lz) - 2, W, 4)
+  for (let wx = -11.8; wx < 10.2; wx += 1.1) {
+    ctx.fillRect(toU(wx), toV(0) - 2.5, toU(wx + 0.55) - toU(wx), 5)
+  }
+  ctx.fillStyle = 'rgba(220,222,216,0.55)'
+  for (const bx of [-0.75, 1.55, 3.85, 6.15, 8.45]) {
+    ctx.fillRect(toU(bx) - 1.5, 3, 3, toV(-1.1) - 3)
+    ctx.fillRect(toU(bx) - 1.5, toV(1.1), 3, H - toV(1.1) - 3)
+  }
+
+  // Green maintenance bay forward of the lift, where the second plane is serviced
+  ctx.strokeStyle = 'rgba(96,196,150,0.8)'
+  ctx.lineWidth = 4
+  ctx.strokeRect(
+    toU(deck.hangarWaitX - 0.95),
+    toV(-0.86),
+    toU(deck.hangarWaitX + 0.95) - toU(deck.hangarWaitX - 0.95),
+    toV(0.86) - toV(-0.86),
+  )
+
+  // Hazard border around the elevator pit
+  ctx.strokeStyle = 'rgba(226,178,58,0.92)'
+  ctx.lineWidth = 6
+  ctx.strokeRect(
+    toU(deck.liftX - SHINANO_WELL_HALF_X) - 4,
+    toV(-SHINANO_WELL_HALF_Z) - 4,
+    toU(deck.liftX + SHINANO_WELL_HALF_X) -
+      toU(deck.liftX - SHINANO_WELL_HALF_X) +
+      8,
+    toV(SHINANO_WELL_HALF_Z) - toV(-SHINANO_WELL_HALF_Z) + 8,
+  )
+
+  const map = new T.CanvasTexture(albedo.canvas)
+  map.colorSpace = T.SRGBColorSpace
+  map.anisotropy = 8
+  return map
+}
+
+// Built on first use so players who never open Shinano pay nothing for these canvases.
+function getShinanoAssets(): ShinanoAssets {
+  if (cachedShinanoAssets) return cachedShinanoAssets
+  const deckTex = buildShinanoFlightDeckTextures()
+  cachedShinanoAssets = {
+    flightDeckMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        map: deckTex.map,
+        roughnessMap: deckTex.roughnessMap,
+        bumpMap: deckTex.bumpMap,
+        bumpScale: 0.014,
+        roughness: 0.94,
+        metalness: 0.1,
+      }),
+      'shinano-flight-deck',
+    ),
+    hangarFloorMat: tagSharedMaterial(
+      new T.MeshStandardMaterial({
+        color: 0xffffff,
+        map: buildShinanoHangarFloorTexture(),
+        roughness: 0.74,
+        metalness: 0.28,
+      }),
+      'shinano-hangar-floor',
+    ),
+  }
+  return cachedShinanoAssets
+}
+
+function shinanoWaterlineHalfBeam(x: number): number {
+  const u = Math.min(1, Math.abs(x) / SHINANO_HALF_L)
+  // Long full-width midbody, fine Yamato bow entry, broad heavy stern
+  return x >= 0
+    ? 1.98 * Math.pow(1 - Math.pow(u, 2.75), 0.82)
+    : 1.98 * Math.pow(1 - Math.pow(u, 2.9), 0.6)
+}
+
+function shinanoHangarHalfBeam(x: number): number {
+  if (x > SHINANO_HANGAR_FORE) {
+    const t = smoothstep(SHINANO_HANGAR_FORE, SHINANO_HALF_L, x)
+    return SHINANO_HANGAR_HALF_B * (1 - t) + 0.05 * t
+  }
+  if (x < SHINANO_HANGAR_AFT) {
+    const t = smoothstep(-SHINANO_HANGAR_AFT, SHINANO_HALF_L, -x)
+    return SHINANO_HANGAR_HALF_B * (1 - t) + 0.62 * t
+  }
+  return SHINANO_HANGAR_HALF_B
+}
+
+// Linear taper, so the hull top always sits just inside the straight-edged deck slab
+function shinanoDeckHalfBeam(x: number): number {
+  const t = Math.max(
+    0,
+    (x - SHINANO_DECK_TAPER) / (SHINANO_DECK_FORE - SHINANO_DECK_TAPER),
+  )
+  return (
+    SHINANO_DECK_HALF_B + (SHINANO_DECK_TIP_HALF_B - SHINANO_DECK_HALF_B) * t
+  )
+}
+
+function shinanoHullBeamAt(x: number, y: number): number {
+  const wl = shinanoWaterlineHalfBeam(x)
+  const hg = shinanoHangarHalfBeam(x)
+
+  // Yamato anti-torpedo bulge: swells under water and breaks the surface as a low shoulder
+  let bulge = 0
+  if (y > -0.72 && y < 0.22) {
+    const along = smoothstep(-12.6, -8.6, x) * (1 - smoothstep(7.4, 12, x))
+    bulge = 0.3 * along * Math.sin(((y + 0.72) / 0.94) * Math.PI)
+  }
+
+  if (y <= 0) {
+    const f = Math.max(0, Math.min(1, (y + 0.85) / 0.85))
+    let b = wl * (0.3 + 0.7 * Math.pow(f, 0.22))
+    // Stern tucks into a narrow skeg so the screws & rudders hang in clear water
+    if (x < -11) {
+      const tuck = smoothstep(11, 13.6, -x) * smoothstep(0.1, 0.46, -y)
+      b *= 1 - 0.9 * tuck
+    }
+    // Large Yamato bulbous forefoot
+    if (x > 13.6 && y < -0.1) {
+      b +=
+        0.24 *
+        Math.sin(Math.min(1, (x - 13.6) / 2.14) * Math.PI) *
+        smoothstep(0.1, 0.4, -y)
+    }
+    return Math.max(0.02, b + bulge)
+  }
+  if (y <= 1.25) {
+    const t = smoothstep(0, 1.25, y)
+    return wl * (1 - t) + hg * t + bulge
+  }
+  if (x >= SHINANO_HANGAR_AFT && x <= SHINANO_HANGAR_FORE) return hg
+  // Hurricane bow flare & stern gallery swelling out to meet the flight deck
+  const t = smoothstep(1.25, 2.22, y)
+  return hg * (1 - t) + (shinanoDeckHalfBeam(x) - 0.05) * t
+}
+
+function shinanoHullColorAt(x: number, y: number): T.Color {
+  if (y < -0.03) return new T.Color(0x5e2723)
+  if (y <= 0.15) return new T.Color(0x191d21)
+  // Heavier, slightly greener grey than Taiho
+  const shade = 0.95 + 0.05 * Math.sin(x * 0.31)
+  return new T.Color(0x485256).multiplyScalar(shade)
+}
+
+type ShinanoPut = (
+  g: T.BufferGeometry,
+  m: T.Matrix4,
+  color: number,
+  castShadow?: boolean,
+) => void
+
+function shinanoPutter(batch: MeshBatcher, base?: T.Matrix4): ShinanoPut {
+  const steel = getAssets().steelVCMat
+  return (g, m, color, castShadow = true) =>
+    batch.add('shinanoSteel', steel, g, base ? base.clone().multiply(m) : m, {
+      color,
+      castShadow,
+    })
+}
+
+/** Twin 12.7cm/40 Type 89 high-angle mount on a heavy bracketed sponson. */
+function addShinanoTwin127Mount(
+  batch: MeshBatcher,
+  x: number,
+  sgn: 1 | -1,
+): void {
+  const z = sgn * 2.64
+  const world = shinanoPutter(batch)
+  // Slab sponson tied back to the hull with diagonal gussets
+  world(
+    new T.BoxGeometry(0.96, 0.1, 0.62),
+    mat4TRS(x, 1.84, sgn * 2.46),
+    0x384144,
+  )
+  for (const gx of [-0.36, 0, 0.36]) {
+    const g = makeTubeBetween(
+      new T.Vector3(x + gx, 1.42, sgn * 2.18),
+      new T.Vector3(x + gx, 1.82, sgn * 2.74),
+      0.036,
+      0.036,
+      6,
+    )
+    world(g.geom, g.mat, 0x32393c)
+  }
+
+  const put = shinanoPutter(
+    batch,
+    mat4TRS(x, 1.89, z, 0, -sgn * Math.PI * 0.5, 0),
+  )
+  put(new T.CylinderGeometry(0.4, 0.36, 0.08, 14), mat4TRS(0, 0, 0), 0x3b4447)
+  put(
+    new T.CylinderGeometry(0.4, 0.4, 0.15, 14, 1, true),
+    mat4TRS(0, 0.1, 0),
+    0x48524f,
+  )
+  put(
+    new T.CylinderGeometry(0.17, 0.21, 0.16, 12),
+    mat4TRS(0, 0.1, 0),
+    0x353d40,
+  )
+  // Open-backed gun shield
+  put(
+    new T.BoxGeometry(0.06, 0.3, 0.46),
+    mat4TRS(0.15, 0.27, 0, 0, 0, 0.16),
+    0x4c5659,
+  )
+  for (const s of [-1, 1]) {
+    put(
+      new T.BoxGeometry(0.28, 0.27, 0.03),
+      mat4TRS(0, 0.26, s * 0.22),
+      0x465053,
+    )
+  }
+  for (const bz of [-0.085, 0.085]) {
+    put(
+      new T.BoxGeometry(0.26, 0.12, 0.1),
+      mat4TRS(0, 0.25, bz, 0, 0, 0.42),
+      0x343b3e,
+    )
+    put(
+      new T.CylinderGeometry(0.018, 0.028, 0.56, 8),
+      mat4TRS(0.33, 0.4, bz, 0, 0, -Math.PI * 0.36),
+      0x23282b,
+    )
+  }
+}
+
+/** 28-barrel 12cm anti-aircraft rocket launcher box. */
+function addShinanoRocketLauncher(
+  batch: MeshBatcher,
+  x: number,
+  sgn: 1 | -1,
+): void {
+  const put = shinanoPutter(
+    batch,
+    mat4TRS(x, 1.9, sgn * 2.5, 0, -sgn * Math.PI * 0.5, 0),
+  )
+  put(
+    new T.CylinderGeometry(0.21, 0.17, 0.08, 10),
+    mat4TRS(0, -0.02, 0),
+    0x3a4346,
+  )
+  put(
+    new T.CylinderGeometry(0.06, 0.08, 0.14, 8),
+    mat4TRS(0, 0.08, 0),
+    0x30373a,
+  )
+  const tilt = mat4TRS(0, 0.22, 0, 0, 0, 0.85)
+  put(new T.BoxGeometry(0.24, 0.15, 0.28), tilt, 0x4a5457)
+  for (const by of [-0.045, 0, 0.045]) {
+    for (const bz of [-0.1, -0.05, 0, 0.05, 0.1]) {
+      put(
+        new T.BoxGeometry(0.01, 0.028, 0.032),
+        tilt.clone().multiply(mat4TRS(0.123, by, bz)),
+        0x14171a,
+        false,
+      )
+    }
+  }
+}
+
+function buildShinanoIsland(roofBatch: MeshBatcher): void {
+  // Larger, heavier relative of Taiho's island: x in [+1.0, +7.7], inner face at z = +2.02
+  const assets = getAssets()
+  const put = shinanoPutter(roofBatch)
+  const cz = 2.5
+
+  // 1. Overhanging armored sponson with deep gusset brackets
+  put(new T.BoxGeometry(7.0, 0.3, 0.98), mat4TRS(4.35, 2.14, 2.66), 0x384144)
+  for (let gx = 1.1; gx <= 7.7; gx += 0.82) {
+    const strut = makeTubeBetween(
+      new T.Vector3(gx, 1.5, 2.2),
+      new T.Vector3(gx, 2.04, 3.06),
+      0.048,
+      0.048,
+      6,
+    )
+    put(strut.geom, strut.mat, 0x32393c)
+  }
+
+  // 2. Armored deckhouse with rounded ends
+  put(new T.BoxGeometry(5.7, 0.74, 0.94), mat4TRS(4.35, 2.66, cz), 0x465053)
+  put(
+    new T.CylinderGeometry(0.46, 0.48, 0.74, 14),
+    mat4TRS(7.18, 2.66, cz),
+    0x465053,
+  )
+  put(
+    new T.CylinderGeometry(0.44, 0.46, 0.74, 14),
+    mat4TRS(1.5, 2.66, cz),
+    0x465053,
+  )
+  put(new T.BoxGeometry(5.5, 0.06, 0.2), mat4TRS(4.35, 3.05, 2.08), 0x394245)
+  for (const dx of [2.3, 3.7, 5.1, 6.5]) {
+    put(new T.BoxGeometry(0.2, 0.42, 0.03), mat4TRS(dx, 2.54, 2.02), 0x2d3437)
+  }
+
+  // 3. Stepped bridge tower
+  put(new T.BoxGeometry(2.3, 0.62, 0.86), mat4TRS(5.95, 3.34, cz), 0x4b5558)
+  put(
+    new T.CylinderGeometry(0.42, 0.43, 0.62, 14),
+    mat4TRS(7.08, 3.34, cz),
+    0x4b5558,
+  )
+  put(new T.BoxGeometry(2.0, 0.12, 1.16), mat4TRS(6.05, 3.68, cz), 0x40494c)
+  put(new T.BoxGeometry(1.8, 0.54, 0.78), mat4TRS(6.05, 3.98, cz), 0x505a5d)
+  put(
+    new T.CylinderGeometry(0.38, 0.39, 0.54, 14),
+    mat4TRS(6.93, 3.98, cz),
+    0x505a5d,
+  )
+  for (const [g, m] of [
+    [new T.BoxGeometry(1.62, 0.19, 0.81), mat4TRS(6.02, 4.05, cz)],
+    [new T.CylinderGeometry(0.4, 0.4, 0.19, 14), mat4TRS(6.93, 4.05, cz)],
+  ] as const) {
+    roofBatch.add('shinanoGlass', assets.bridgeGlassMat, g, m)
+  }
+  put(new T.BoxGeometry(2.1, 0.09, 0.94), mat4TRS(6.12, 4.29, cz), 0x394245)
+  put(new T.BoxGeometry(1.4, 0.3, 0.7), mat4TRS(6.1, 4.47, cz), 0x485255)
+
+  // 4. Dual Type 94 high-angle directors: one fore, one aft of the funnel
+  const director = (x: number, y: number) => {
+    put(
+      new T.CylinderGeometry(0.27, 0.31, 0.24, 14),
+      mat4TRS(x, y, cz),
+      0x424b4e,
+    )
+    put(
+      new T.CylinderGeometry(0.22, 0.24, 0.26, 14),
+      mat4TRS(x, y + 0.24, cz),
+      0x525c5f,
+    )
+    put(
+      new T.SphereGeometry(0.22, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      mat4TRS(x, y + 0.37, cz),
+      0x525c5f,
+    )
+    put(
+      new T.CylinderGeometry(0.038, 0.038, 0.84, 8),
+      mat4TRS(x + 0.04, y + 0.3, cz, Math.PI / 2, 0, 0),
+      0x32393c,
+    )
+  }
+  director(6.35, 4.72)
+  put(new T.BoxGeometry(0.98, 0.42, 0.78), mat4TRS(1.62, 3.24, cz), 0x465053)
+  director(1.62, 3.55)
+
+  // 5. Massive raked armored funnel, canted ~27 degrees outboard and leaning aft
+  const funnel = shinanoPutter(
+    roofBatch,
+    mat4TRS(3.3, 2.86, 2.56, 0.47, 0, 0.1),
+  )
+  const oval = (rt: number, rb: number, h: number, y: number, color: number) =>
+    funnel(
+      new T.CylinderGeometry(rt, rb, h, 20),
+      mat4TRS(0, y, 0, 0, 0, 0, 1.62, 1, 0.8),
+      color,
+    )
+  oval(0.58, 0.7, 2.3, 1.05, 0x465053)
+  for (const fy of [0.5, 1.05, 1.6]) oval(0.645, 0.655, 0.08, fy, 0x363e41)
+  oval(0.6, 0.61, 0.34, 2.24, 0x17191b)
+  oval(0.5, 0.5, 0.06, 2.42, 0x0c0d0f)
+  for (const pz of [-0.22, 0, 0.22]) {
+    funnel(
+      new T.CylinderGeometry(0.034, 0.04, 2.1, 8),
+      mat4TRS(-1.08, 1.04, pz),
+      0x30373a,
+    )
+  }
+  // Armored uptake shoulder joining the funnel to the deckhouse
+  put(
+    new T.BoxGeometry(2.3, 0.4, 0.94),
+    mat4TRS(3.3, 3.12, 2.6, 0.2, 0, 0),
+    0x414b4e,
+  )
+
+  // 6. Searchlight platforms
+  for (const [sx, sy] of [
+    [4.62, 3.62],
+    [2.3, 3.5],
+  ]) {
+    put(
+      new T.CylinderGeometry(0.2, 0.14, 0.08, 10),
+      mat4TRS(sx, sy, 2.2),
+      0x394245,
+    )
+    put(
+      new T.CylinderGeometry(0.11, 0.11, 0.17, 12),
+      mat4TRS(sx, sy + 0.17, 2.2, 0, 0, Math.PI / 2),
+      0x2c3336,
+    )
+  }
+
+  // 7. Tripod lattice mast with yardarms and the ladder-shaped air-search aerial
+  const top = new T.Vector3(4.86, 6.0, 2.5)
+  const feet = [
+    new T.Vector3(5.2, 4.28, 2.5),
+    new T.Vector3(4.6, 3.05, 2.2),
+    new T.Vector3(4.6, 3.05, 2.84),
+  ]
+  const tube = (
+    a: T.Vector3,
+    b: T.Vector3,
+    r0: number,
+    r1: number,
+    c: number,
+  ) => {
+    const t = makeTubeBetween(a, b, r0, r1, 6)
+    put(t.geom, t.mat, c)
+  }
+  for (const f of feet) tube(f, top, 0.042, 0.018, 0x424b4e)
+  // Lattice bracing between the legs
+  const rungs = [0.42, 0.56, 0.7, 0.84]
+  rungs.forEach((k, i) => {
+    const p = feet.map((f) => f.clone().lerp(top, k))
+    for (let e = 0; e < 3; e++) {
+      tube(p[e], p[(e + 1) % 3], 0.012, 0.012, 0x4a5457)
+      if (i > 0) {
+        const prev = feet[(e + 1) % 3].clone().lerp(top, rungs[i - 1])
+        tube(p[e], prev, 0.009, 0.009, 0x4a5457)
+      }
+    }
+  })
+  put(
+    new T.CylinderGeometry(0.17, 0.14, 0.1, 10),
+    mat4TRS(4.86, 5.96, 2.5),
+    0x394245,
+  )
+  put(
+    new T.CylinderGeometry(0.012, 0.02, 1.05, 7),
+    mat4TRS(4.86, 6.5, 2.5),
+    0x465053,
+  )
+  for (const [y, len] of [
+    [5.62, 1.5],
+    [6.34, 0.86],
+  ]) {
+    put(
+      new T.CylinderGeometry(0.01, 0.012, len, 6),
+      mat4TRS(4.86, y, 2.5, Math.PI / 2, 0, 0),
+      0x424b4e,
+    )
+  }
+  // Type 13 ladder aerial on the mast
+  for (const lz of [-0.07, 0.07]) {
+    put(
+      new T.BoxGeometry(0.014, 0.7, 0.014),
+      mat4TRS(4.72, 6.42, 2.5 + lz),
+      0x626c6f,
+    )
+  }
+  for (let i = 0; i < 5; i++) {
+    put(
+      new T.BoxGeometry(0.014, 0.014, 0.34),
+      mat4TRS(4.7, 6.14 + i * 0.14, 2.5),
+      0x6e787b,
+    )
+  }
+  // Type 21 mattress aerial above the forward bridge
+  const rad = shinanoPutter(roofBatch, mat4TRS(5.52, 4.98, cz, 0, -0.3, 0))
+  rad(
+    new T.CylinderGeometry(0.04, 0.05, 0.42, 8),
+    mat4TRS(0, -0.24, 0),
+    0x363e41,
+  )
+  for (const ry of [-0.2, -0.1, 0, 0.1, 0.2]) {
+    rad(new T.BoxGeometry(0.018, 0.018, 0.76), mat4TRS(0.02, ry, 0), 0x687275)
+  }
+  for (const rz of [-0.37, -0.185, 0, 0.185, 0.37]) {
+    rad(new T.BoxGeometry(0.018, 0.42, 0.018), mat4TRS(0, 0, rz), 0x5c6669)
+  }
+}
+
+/** Support-deck stores & maintenance carts, kept clear of the central transit aisle. */
+function addShinanoServiceGear(batch: MeshBatcher): void {
+  const fy = CARRIER_DECKS.shinano.hangarY
+  const put = shinanoPutter(batch)
+  const wheels = (x: number, z: number, hx: number, hz: number, r: number) => {
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        put(
+          new T.CylinderGeometry(r, r, 0.035, 10),
+          mat4TRS(x + sx * hx, fy + r, z + sz * hz, Math.PI / 2, 0, 0),
+          0x17191b,
+        )
+      }
+    }
+  }
+
+  // Yellow towing tractors
+  for (const [tx, tz] of [
+    [-8.7, -1.62],
+    [9.55, 1.5],
+  ]) {
+    put(
+      new T.BoxGeometry(0.62, 0.18, 0.32),
+      mat4TRS(tx, fy + 0.16, tz),
+      0xc99630,
+    )
+    put(
+      new T.BoxGeometry(0.3, 0.13, 0.26),
+      mat4TRS(tx + 0.14, fy + 0.3, tz),
+      0xb78427,
+    )
+    put(
+      new T.BoxGeometry(0.1, 0.17, 0.22),
+      mat4TRS(tx - 0.2, fy + 0.32, tz),
+      0x35302a,
+    )
+    wheels(tx, tz, 0.2, 0.17, 0.08)
+  }
+
+  // Torpedo dollies
+  for (const [dx, dz] of [
+    [-10.6, -1.66],
+    [-3.3, -1.72],
+  ]) {
+    put(new T.BoxGeometry(0.8, 0.04, 0.24), mat4TRS(dx, fy + 0.1, dz), 0x454e50)
+    wheels(dx, dz, 0.28, 0.12, 0.048)
+    put(
+      new T.CylinderGeometry(0.052, 0.052, 0.62, 12),
+      mat4TRS(dx, fy + 0.18, dz, 0, 0, Math.PI / 2),
+      0x8a9498,
+    )
+    put(
+      new T.SphereGeometry(0.052, 10, 8),
+      mat4TRS(dx + 0.31, fy + 0.18, dz),
+      0x2c3235,
+    )
+  }
+
+  // Bomb carts (starboard side, visible in the cutaway foreground)
+  for (const bx of [-10.4, -3.4]) {
+    const bz = 1.7
+    put(new T.BoxGeometry(0.66, 0.04, 0.3), mat4TRS(bx, fy + 0.1, bz), 0x4a5355)
+    wheels(bx, bz, 0.23, 0.14, 0.046)
+    for (const oz of [-0.07, 0.07]) {
+      put(
+        new T.CylinderGeometry(0.05, 0.04, 0.38, 10),
+        mat4TRS(bx, fy + 0.17, bz + oz, 0, 0, Math.PI / 2),
+        0x3b443e,
+      )
+      put(
+        new T.ConeGeometry(0.05, 0.1, 10),
+        mat4TRS(bx + 0.24, fy + 0.17, bz + oz, 0, 0, -Math.PI / 2),
+        0xd8a834,
+      )
+    }
+  }
+
+  // Engine overhaul stands: a radial engine with its propeller hub on a trestle
+  for (const [ex, ez] of [
+    [-8.6, 1.66],
+    [-1.6, 1.72],
+  ]) {
+    put(
+      new T.BoxGeometry(0.4, 0.04, 0.36),
+      mat4TRS(ex, fy + 0.05, ez),
+      0x3b4447,
+    )
+    for (const s of [-1, 1]) {
+      put(
+        new T.BoxGeometry(0.04, 0.26, 0.04),
+        mat4TRS(ex, fy + 0.17, ez + s * 0.13, s * -0.3, 0, 0),
+        0xb58a2e,
+      )
+    }
+    put(
+      new T.CylinderGeometry(0.13, 0.13, 0.13, 14),
+      mat4TRS(ex, fy + 0.35, ez, 0, 0, Math.PI / 2),
+      0x5a6265,
+    )
+    put(
+      new T.CylinderGeometry(0.05, 0.07, 0.12, 10),
+      mat4TRS(ex + 0.11, fy + 0.35, ez, 0, 0, Math.PI / 2),
+      0x25292b,
+    )
+  }
+
+  // Spare-parts crates: Shinano's real job was carrying replacements for other carriers
+  for (const [cx, cz, h] of [
+    [-11.6, -1.72, 0.34],
+    [-11.55, 1.7, 0.3],
+    [9.9, -1.72, 0.36],
+    [9.45, -1.76, 0.24],
+  ]) {
+    put(new T.BoxGeometry(0.4, h, 0.4), mat4TRS(cx, fy + h / 2, cz), 0x8a6a42)
+    for (const s of [-1, 1]) {
+      put(
+        new T.BoxGeometry(0.03, h + 0.01, 0.42),
+        mat4TRS(cx + s * 0.14, fy + h / 2, cz),
+        0x6a4f30,
+      )
+    }
+  }
+
+  // Wall cabinets, workbenches & red extinguishers along the port wall
+  for (const tx of [-9.55, -7.0, -5.1, -1.9]) {
+    put(
+      new T.BoxGeometry(0.42, 0.3, 0.16),
+      mat4TRS(tx, fy + 0.15, -2.0),
+      0x4d5759,
+    )
+    put(
+      new T.CylinderGeometry(0.03, 0.03, 0.19, 8),
+      mat4TRS(tx + 0.3, fy + 0.1, -2.0),
+      0xae2f28,
+    )
+  }
+  // Fuel & oil drums
+  for (const [ox, oz] of [
+    [-6.2, 1.78],
+    [10.1, 0.98],
+  ]) {
+    for (let i = 0; i < 4; i++) {
+      put(
+        new T.CylinderGeometry(0.068, 0.068, 0.23, 10),
+        mat4TRS(ox + (i % 2) * 0.16, fy + 0.115, oz + (i >> 1) * 0.16),
+        i === 1 ? 0x74452c : 0x3d4b44,
+      )
+    }
+  }
+}
+
+export function createShinano(): CarrierModel {
+  const assets = getAssets()
+  const own = getShinanoAssets()
+  const deck = CARRIER_DECKS.shinano
+
+  const root = new T.Group()
+  root.name = 'shinano_root'
+
+  // Same lift convention as Taiho & Wasp: platform top sits at local y = 0
+  const lift = new T.Group()
+  lift.name = 'shinano_lift'
+  lift.position.set(deck.liftX, deck.deckY, deck.liftZ)
+
+  const roof = new T.Group()
+  roof.name = 'shinano_roof'
+
+  const side = new T.Group()
+  side.name = 'shinano_side'
+
+  root.add(lift, roof, side)
+
+  const rootBatch = new MeshBatcher()
+  const liftBatch = new MeshBatcher()
+  const roofBatch = new MeshBatcher()
+  const sideBatch = new MeshBatcher()
+  const putRoot = shinanoPutter(rootBatch)
+  const putLift = shinanoPutter(liftBatch)
+  const putRoof = shinanoPutter(roofBatch)
+  const putSide = shinanoPutter(sideBatch)
+
+  const hangarLen = SHINANO_HANGAR_FORE - SHINANO_HANGAR_AFT
+  const hangarMid = (SHINANO_HANGAR_FORE + SHINANO_HANGAR_AFT) / 2
+  const wellAft = deck.liftX - SHINANO_WELL_HALF_X
+  const wellFore = deck.liftX + SHINANO_WELL_HALF_X
+
+  // =========================================================================
+  // 1. LOWER YAMATO HULL (y = -0.85 to 1.25) WITH ANTI-TORPEDO BULGE
+  // =========================================================================
+  const lowerYLevels = [
+    -0.85, -0.7, -0.5, -0.28, -0.12, -0.03, 0.06, 0.15, 0.24, 0.5, 0.88, 1.25,
+  ]
+  const lowerHullSections: Array<[number[], number[], boolean]> = [
+    // Raised counter above the rudder
+    [
+      SHINANO_STERN_STATIONS.slice(0, SHINANO_CUTUP_INDEX + 1),
+      lowerYLevels.slice(4),
+      false,
+    ],
+    [
+      [
+        ...SHINANO_STERN_STATIONS.slice(SHINANO_CUTUP_INDEX),
+        -11,
+        -9.7,
+        -8.4,
+        -6,
+        -3,
+        0,
+        3,
+        6,
+        7.8,
+        9.2,
+        ...SHINANO_BOW_STATIONS,
+      ],
+      lowerYLevels,
+      true,
+    ],
+  ]
+  for (const [xs, ys, isMain] of lowerHullSections) {
+    rootBatch.add(
+      'shinanoHull',
+      assets.hullSteelMat,
+      buildLoftedHullSection(
+        xs,
+        ys,
+        [-1, 1],
+        shinanoHullBeamAt,
+        shinanoHullColorAt,
+        true,
+        { aft: true, fore: isMain },
+      ),
+    )
+  }
+
+  // Bilge keels
+  for (const sgn of [-1, 1]) {
+    putRoot(
+      new T.BoxGeometry(12, 0.045, 0.24),
+      mat4TRS(-0.6, -0.62, sgn * 1.78, sgn * 0.65, 0, 0),
+      0x4f211e,
+    )
+  }
+
+  // Four bronze screws hanging beside the tucked stern skeg
+  for (const [sx, sz] of [
+    [-13.3, -0.86],
+    [-13.3, 0.86],
+    [-14.25, -0.42],
+    [-14.25, 0.42],
+  ]) {
+    const sy = -0.58
+    const shaft = makeTubeBetween(
+      new T.Vector3(sx + 2.3, -0.5, sz * 0.92),
+      new T.Vector3(sx, sy, sz),
+      0.042,
+      0.036,
+      8,
+    )
+    putRoot(shaft.geom, shaft.mat, 0x3b4245)
+    // A-bracket strut
+    const strut = makeTubeBetween(
+      new T.Vector3(sx + 0.24, sy, sz),
+      new T.Vector3(sx + 0.3, -0.14, sz * 0.72),
+      0.026,
+      0.03,
+      6,
+    )
+    putRoot(strut.geom, strut.mat, 0x5a2723)
+    putRoot(
+      new T.CylinderGeometry(0.058, 0.044, 0.14, 10),
+      mat4TRS(sx, sy, sz, 0, 0, Math.PI / 2),
+      0xb98f3b,
+    )
+    for (let b = 0; b < 3; b++) {
+      putRoot(
+        new T.BoxGeometry(0.024, 0.4, 0.1),
+        mat4TRS(sx - 0.02, sy, sz, (b / 3) * Math.PI, 0.38, 0),
+        0xd0a548,
+      )
+    }
+  }
+  // Yamato's huge main rudder on the centerline, with the small auxiliary rudder ahead of it
+  putRoot(
+    new T.BoxGeometry(0.86, 0.66, 0.15),
+    mat4TRS(-15.12, -0.5, 0),
+    0x6a2d27,
+  )
+  putRoot(
+    new T.CylinderGeometry(0.075, 0.075, 0.66, 10),
+    mat4TRS(-14.66, -0.48, 0),
+    0x6a2d27,
+  )
+  putRoot(
+    new T.BoxGeometry(0.42, 0.4, 0.2),
+    mat4TRS(-13.72, -0.62, 0),
+    0x55241f,
+  )
+
+  // =========================================================================
+  // 2. ENCLOSED HURRICANE BOW FLARE & STERN GALLERY (y = 1.25..2.22)
+  // =========================================================================
+  const upperYLevels = [1.25, 1.48, 1.72, 1.97, 2.22]
+  rootBatch.add(
+    'shinanoHull',
+    assets.hullSteelMat,
+    buildLoftedHullSection(
+      SHINANO_BOW_STATIONS,
+      upperYLevels,
+      [-1, 1],
+      shinanoHullBeamAt,
+      shinanoHullColorAt,
+      false,
+      { aft: true, fore: true },
+    ),
+  )
+  // Solid bow deck just under the flight deck: carries the bow AA mounts in the cutaway
+  addHullDeckCap(
+    rootBatch,
+    'shinanoSteel',
+    SHINANO_BOW_STATIONS,
+    2.17,
+    shinanoHullBeamAt,
+    0x394245,
+  )
+  // Bower anchors in the flared bow cheeks
+  for (const sgn of [-1, 1] as const) {
+    addBowerAnchor(
+      rootBatch,
+      'shinanoSteel',
+      13.3,
+      1.53,
+      sgn,
+      1.25,
+      shinanoHullBeamAt,
+    )
+  }
+
+  // Stern enclosure, mooring deck & flight deck support pillars
+  const sternTop = 1.72
+  rootBatch.add(
+    'shinanoHull',
+    assets.hullSteelMat,
+    buildLoftedHullSection(
+      SHINANO_STERN_STATIONS,
+      [1.25, 1.48, sternTop],
+      [-1, 1],
+      shinanoHullBeamAt,
+      shinanoHullColorAt,
+      false,
+      { aft: true, fore: true },
+    ),
+  )
+  for (let i = 0; i < SHINANO_STERN_STATIONS.length - 1; i++) {
+    const x0 = SHINANO_STERN_STATIONS[i]
+    const x1 = SHINANO_STERN_STATIONS[i + 1]
+    const b0 = shinanoHullBeamAt(x0, sternTop) - 0.01
+    const b1 = shinanoHullBeamAt(x1 - 0.001, sternTop) - 0.01
+    rootBatch.add(
+      'shinanoSteel',
+      assets.steelVCMat,
+      buildUVSlab(x0, x1, -b0, b0, sternTop, 0.06, 0, 1, 0, 1, {
+        z0End: -b1,
+        z1End: b1,
+      }),
+      undefined,
+      { color: 0x394245 },
+    )
+  }
+  for (const [px, pz] of [
+    [-15.0, -1.05],
+    [-15.0, 1.05],
+    [-13.9, -1.6],
+    [-13.9, 1.6],
+    [-14.5, 0],
+    [-12.9, -1.85],
+    [-12.9, 1.85],
+  ]) {
+    const pillar = makeTubeBetween(
+      new T.Vector3(px + 0.28, sternTop, pz * 0.86),
+      new T.Vector3(px, 2.2, pz),
+      0.085,
+      0.07,
+      8,
+    )
+    putRoot(pillar.geom, pillar.mat, 0x373f42)
+  }
+
+  // =========================================================================
+  // 3. HANGAR WALLS: PORT (root) & STARBOARD (side)
+  // =========================================================================
+  const wallStations = [
+    SHINANO_HANGAR_AFT,
+    -9,
+    -5,
+    -1,
+    3,
+    7,
+    SHINANO_HANGAR_FORE,
+  ]
+  const columnXs = [
+    -11.9, -9.95, -7.6, -4.6, -0.75, 1.55, 3.85, 6.15, 8.45, 10.35,
+  ]
+  for (const sgn of [-1, 1] as const) {
+    const batch = sgn < 0 ? rootBatch : sideBatch
+    const put = sgn < 0 ? putRoot : putSide
+    batch.add(
+      'shinanoHull',
+      assets.hullSteelMat,
+      buildLoftedHullSection(
+        wallStations,
+        upperYLevels,
+        [sgn],
+        shinanoHullBeamAt,
+        shinanoHullColorAt,
+        false,
+      ),
+    )
+    batch.add(
+      'shinanoHangarWall',
+      assets.hangarWallMat,
+      new T.BoxGeometry(hangarLen, 0.94, 0.04),
+      mat4TRS(hangarMid, 1.73, sgn * 2.14),
+      { color: 0x687074 },
+    )
+    // Exterior steel roller shutters (the real ship could open these to vent the hangar)
+    for (const sx of [-6.9, -4.4, -1.9, 0.7, 3.2]) {
+      put(
+        new T.BoxGeometry(1.7, 0.4, 0.03),
+        mat4TRS(sx, 1.58, sgn * 2.205),
+        0x2f3639,
+      )
+      for (let i = 0; i < 6; i++) {
+        put(
+          new T.BoxGeometry(1.66, 0.022, 0.03),
+          mat4TRS(sx, 1.415 + i * 0.066, sgn * 2.225),
+          0x495356,
+          false,
+        )
+      }
+    }
+    // Armor-belt shelf running along the flank above the bulge
+    put(
+      new T.BoxGeometry(20.6, 0.07, 0.1),
+      mat4TRS(-0.9, 1.25, sgn * 2.23),
+      0x32393c,
+    )
+    // Web-frame columns & knee braces
+    for (const cx of columnXs) {
+      put(
+        new T.BoxGeometry(0.13, 0.95, 0.1),
+        mat4TRS(cx, 1.725, sgn * 2.08),
+        0x4a5457,
+      )
+      put(
+        new T.BoxGeometry(0.11, 0.26, 0.2),
+        mat4TRS(cx, 2.05, sgn * 1.98, sgn * -0.55, 0, 0),
+        0x424b4e,
+      )
+    }
+  }
+
+  // Forward & aft hangar bulkheads
+  for (const bx of [SHINANO_HANGAR_AFT, SHINANO_HANGAR_FORE]) {
+    const dirIn = bx > 0 ? -1 : 1
+    rootBatch.add(
+      'shinanoHangarWall',
+      assets.hangarWallMat,
+      new T.BoxGeometry(0.12, 0.96, 4.3),
+      mat4TRS(bx, 1.73, 0),
+      { color: 0x596164 },
+    )
+    for (const bz of [-1.7, -1.0, -0.5, 0.5, 1.0, 1.7]) {
+      putRoot(
+        new T.BoxGeometry(0.19, 0.94, 0.06),
+        mat4TRS(bx, 1.73, bz),
+        0x454e51,
+      )
+    }
+    putRoot(
+      new T.BoxGeometry(0.06, 0.6, 0.8),
+      mat4TRS(bx + dirIn * 0.08, 1.56, 0),
+      0x3a4346,
+    )
+    for (const vz of [-1.35, 1.35]) {
+      putRoot(
+        new T.BoxGeometry(0.08, 0.18, 0.5),
+        mat4TRS(bx + dirIn * 0.08, 2.02, vz),
+        0x363e41,
+      )
+    }
+  }
+
+  // Port wall piping & warm lamps (stay visible in the cutaway)
+  for (const [py, r, color] of [
+    [1.93, 0.024, 0xa2342d],
+    [2.01, 0.019, 0x7c8588],
+  ]) {
+    putRoot(
+      new T.CylinderGeometry(r, r, hangarLen - 0.4, 8),
+      mat4TRS(hangarMid, py, -2.02, 0, 0, Math.PI / 2),
+      color,
+    )
+  }
+  for (const lx of [-11, -8.8, -6.1, -2.9, 0.4, 2.7, 5, 7.3, 9.4]) {
+    putRoot(
+      new T.ConeGeometry(0.1, 0.06, 8),
+      mat4TRS(lx, 2.09, -1.86),
+      0x2d3437,
+    )
+    rootBatch.add(
+      'shinanoLamp',
+      assets.warmLampMat,
+      new T.SphereGeometry(0.055, 8, 6),
+      mat4TRS(lx, 2.045, -1.86),
+      { castShadow: false, receiveShadow: false },
+    )
+  }
+  // Same light count as Taiho, a little stronger for the wider hall
+  for (const plx of [-10, -3.8, 2.2, 7.8]) {
+    const light = new T.PointLight(0xffbd70, 2.7, 9.2, 1.65)
+    light.position.set(plx, 2.02, -0.3)
+    root.add(light)
+  }
+
+  // =========================================================================
+  // 4. HANGAR FLOOR WITH RECESSED ELEVATOR PIT (root)
+  // =========================================================================
+  const floorPanels: Array<[number, number, number, number]> = [
+    [SHINANO_HANGAR_AFT, wellAft, -SHINANO_FLOOR_HALF_B, SHINANO_FLOOR_HALF_B],
+    [
+      wellFore,
+      SHINANO_HANGAR_FORE,
+      -SHINANO_FLOOR_HALF_B,
+      SHINANO_FLOOR_HALF_B,
+    ],
+    [wellAft, wellFore, -SHINANO_FLOOR_HALF_B, -SHINANO_WELL_HALF_Z],
+    [wellAft, wellFore, SHINANO_WELL_HALF_Z, SHINANO_FLOOR_HALF_B],
+  ]
+  for (const [x0, x1, z0, z1] of floorPanels) {
+    rootBatch.add(
+      'shinanoHangarFloor',
+      own.hangarFloorMat,
+      buildUVSlab(
+        x0,
+        x1,
+        z0,
+        z1,
+        deck.hangarY,
+        0.08,
+        SHINANO_HANGAR_AFT,
+        hangarLen,
+        -SHINANO_FLOOR_HALF_B,
+        SHINANO_FLOOR_HALF_B * 2,
+      ),
+      undefined,
+      { castShadow: false, receiveShadow: true },
+    )
+  }
+  putRoot(
+    new T.BoxGeometry(2.38, 0.06, 2.12),
+    mat4TRS(deck.liftX, 1.01, 0),
+    0x24292c,
+  )
+  for (const s of [-1, 1]) {
+    putRoot(
+      new T.BoxGeometry(0.06, 0.22, 2.12),
+      mat4TRS(deck.liftX + s * 1.19, 1.13, 0),
+      0x2e3538,
+    )
+    putRoot(
+      new T.BoxGeometry(2.38, 0.22, 0.06),
+      mat4TRS(deck.liftX, 1.13, s * 1.065),
+      0x2e3538,
+    )
+    putRoot(
+      new T.CylinderGeometry(0.12, 0.15, 0.08, 10),
+      mat4TRS(deck.liftX + s * 0.55, 1.06, 0),
+      0x5c6467,
+    )
+  }
+  addShinanoServiceGear(rootBatch)
+
+  // =========================================================================
+  // 5. ELEVATOR PLATFORM (lift): 2.30 x 2.05, top surface at local y = 0
+  // =========================================================================
+  const deckUSpan = SHINANO_DECK_FORE - SHINANO_DECK_AFT
+  const deckVSpan = SHINANO_DECK_HALF_B * 2
+  const deckSlab = (
+    x0: number,
+    x1: number,
+    z0: number,
+    z1: number,
+    yTop: number,
+    thickness: number,
+    taper?: { z0End: number; z1End: number },
+  ) =>
+    buildUVSlab(
+      x0,
+      x1,
+      z0,
+      z1,
+      yTop,
+      thickness,
+      SHINANO_DECK_AFT,
+      deckUSpan,
+      -SHINANO_DECK_HALF_B,
+      deckVSpan,
+      taper,
+    )
+
+  // World-continuous UVs, then shifted into lift-local space
+  const liftDeckG = deckSlab(
+    deck.liftX - 1.15,
+    deck.liftX + 1.15,
+    -1.025,
+    1.025,
+    0,
+    0.08,
+  )
+  liftDeckG.translate(-deck.liftX, 0, 0)
+  liftBatch.add('shinanoLiftDeck', own.flightDeckMat, liftDeckG)
+  for (const lx of [-1.11, -0.55, 0, 0.55, 1.11]) {
+    putLift(
+      new T.BoxGeometry(0.07, 0.09, 2.03),
+      mat4TRS(lx, -0.095, 0),
+      0x343c3f,
+    )
+  }
+  for (const lz of [-0.99, -0.48, 0, 0.48, 0.99]) {
+    putLift(
+      new T.BoxGeometry(2.28, 0.09, 0.07),
+      mat4TRS(0, -0.095, lz),
+      0x3b4447,
+    )
+  }
+  for (const s of [-1, 1]) {
+    putLift(
+      new T.BoxGeometry(2.29, 0.035, 0.015),
+      mat4TRS(0, -0.02, s * 1.022),
+      0xcc9f32,
+    )
+    putLift(
+      new T.BoxGeometry(0.015, 0.035, 2.04),
+      mat4TRS(s * 1.147, -0.02, 0),
+      0xcc9f32,
+    )
+  }
+
+  // =========================================================================
+  // 6. ARMORED FLIGHT DECK, ISLAND & CEILING STRUCTURE (roof, top y = 2.30)
+  // =========================================================================
+  const dB = SHINANO_DECK_HALF_B
+  const deckPanels = [
+    deckSlab(SHINANO_DECK_AFT, wellAft, -dB, dB, deck.deckY, 0.12),
+    deckSlab(wellFore, SHINANO_DECK_TAPER, -dB, dB, deck.deckY, 0.12),
+    deckSlab(SHINANO_DECK_TAPER, SHINANO_DECK_FORE, -dB, dB, deck.deckY, 0.12, {
+      z0End: -SHINANO_DECK_TIP_HALF_B,
+      z1End: SHINANO_DECK_TIP_HALF_B,
+    }),
+    deckSlab(wellAft, wellFore, -dB, -SHINANO_WELL_HALF_Z, deck.deckY, 0.12),
+    deckSlab(wellAft, wellFore, SHINANO_WELL_HALF_Z, dB, deck.deckY, 0.12),
+  ]
+  for (const g of deckPanels) {
+    roofBatch.add('shinanoFlightDeck', own.flightDeckMat, g)
+  }
+  // Elevator well collar
+  for (const s of [-1, 1]) {
+    putRoof(
+      new T.BoxGeometry(0.04, 0.11, 2.11),
+      mat4TRS(deck.liftX + s * 1.18, 2.235, 0),
+      0x24292c,
+    )
+    putRoof(
+      new T.BoxGeometry(2.36, 0.11, 0.04),
+      mat4TRS(deck.liftX, 2.235, s * 1.056),
+      0x24292c,
+    )
+  }
+
+  // Arresting wires: a full aft set plus the forward set for landing over the bow
+  const wireXs = [
+    -14.3, -13.7, -13.1, -12.5, -11.9, -11.1, -10.3, -9.5, -8.7, -7.9, 10.4,
+    11.1, 11.7,
+  ]
+  for (const ax of wireXs) {
+    putRoof(
+      new T.CylinderGeometry(0.009, 0.009, 4.2, 6),
+      mat4TRS(ax, 2.307, 0, Math.PI / 2, 0, 0),
+      0x141718,
+      false,
+    )
+    for (const s of [-1, 1]) {
+      putRoof(
+        new T.BoxGeometry(0.12, 0.05, 0.11),
+        mat4TRS(ax, 2.317, s * 2.2),
+        0x3b4447,
+      )
+    }
+  }
+
+  // Deck-edge catwalks & safety-net rails (starboard run breaks for the island)
+  const catwalks: Array<[number, number, 1 | -1]> = [
+    [-14.8, 11.6, -1],
+    [-14.8, 0.7, 1],
+    [8.0, 11.6, 1],
+  ]
+  for (const [x0, x1, s] of catwalks) {
+    const len = x1 - x0
+    const cx = (x0 + x1) / 2
+    putRoof(
+      new T.BoxGeometry(len, 0.06, 0.24),
+      mat4TRS(cx, 2.13, s * 2.41),
+      0x353d40,
+    )
+    putRoof(
+      new T.BoxGeometry(len, 0.026, 0.026),
+      mat4TRS(cx, 2.24, s * 2.54),
+      0x4a5457,
+    )
+    for (let nx = x0 + 0.2; nx < x1; nx += 1.1) {
+      putRoof(
+        new T.BoxGeometry(0.026, 0.13, 0.026),
+        mat4TRS(nx, 2.18, s * 2.53),
+        0x4a5457,
+      )
+    }
+  }
+
+  // Folding radio masts swung outboard for flight operations
+  for (const [mx, s] of [
+    [6.9, -1],
+    [-8.4, -1],
+    [12.3, 1],
+    [-8.4, 1],
+  ]) {
+    const edge = shinanoDeckHalfBeam(mx) + 0.12
+    const pole = makeTubeBetween(
+      new T.Vector3(mx, 2.16, s * edge),
+      new T.Vector3(mx, 2.46, s * (edge + 1.5)),
+      0.032,
+      0.014,
+      6,
+    )
+    putRoof(pole.geom, pole.mat, 0x465053)
+    putRoof(
+      new T.CylinderGeometry(0.009, 0.009, 0.48, 5),
+      mat4TRS(mx, 2.43, s * (edge + 1.35), 0, 0, Math.PI / 2),
+      0x525c5f,
+    )
+  }
+
+  // Port-side landing aid lights
+  for (const [lx, red] of [
+    [-12.7, true],
+    [-11.3, false],
+  ] as const) {
+    putRoof(
+      new T.BoxGeometry(0.26, 0.16, 0.18),
+      mat4TRS(lx, 2.27, -2.44),
+      0x2d3437,
+    )
+    roofBatch.add(
+      red ? 'shinanoNavRed' : 'shinanoNavGreen',
+      red ? assets.navLightRedMat : assets.navLightGreenMat,
+      new T.BoxGeometry(0.04, 0.09, 0.1),
+      mat4TRS(lx - 0.14, 2.28, -2.44),
+      { castShadow: false },
+    )
+  }
+
+  // Hangar ceiling girders, crane rails, ducts & strip lights (all clear of the lift well)
+  for (const gx of columnXs) {
+    putRoof(new T.BoxGeometry(0.16, 0.11, 4.2), mat4TRS(gx, 2.125, 0), 0x3b4447)
+  }
+  for (const s of [-1, 1]) {
+    putRoof(
+      new T.BoxGeometry(hangarLen - 0.4, 0.08, 0.12),
+      mat4TRS(hangarMid, 2.12, s * 1.3),
+      0x454e51,
+    )
+    putRoof(
+      new T.BoxGeometry(hangarLen - 0.6, 0.06, 0.18),
+      mat4TRS(hangarMid, 2.14, s * 1.72),
+      0x646e71,
+    )
+  }
+  for (const cx of [-10.9, -8.7, -3.6, -1.6, 0.4, 2.7, 5, 7.3, 9.4]) {
+    roofBatch.add(
+      'shinanoRoofLamp',
+      assets.warmLampMat,
+      new T.BoxGeometry(0.3, 0.025, 0.09),
+      mat4TRS(cx, 2.1, 0),
+      { castShadow: false, receiveShadow: false },
+    )
+  }
+
+  buildShinanoIsland(roofBatch)
+
+  // =========================================================================
+  // 7. AA BATTERY: 8 TWIN 12.7cm (two per corner), 25mm TUBS & ROCKET LAUNCHERS
+  // =========================================================================
+  for (const gx of [11.0, 9.5, -9.9, -11.4]) {
+    addShinanoTwin127Mount(rootBatch, gx, -1)
+    // Starboard mounts on the hangar wall fold away with the cutaway side
+    addShinanoTwin127Mount(
+      gx > SHINANO_HANGAR_FORE ? rootBatch : sideBatch,
+      gx,
+      1,
+    )
+  }
+
+  // Bow & stern tubs
+  for (const s of [-1, 1] as const) {
+    // Bracketed platforms tie the bow tubs back to the flared plating
+    for (const [bx, bz] of [
+      [13.1, 2.12],
+      [14.5, 1.82],
+    ]) {
+      const inner = shinanoHullBeamAt(bx, 1.86) - 0.12
+      putRoot(
+        new T.BoxGeometry(0.34, 0.07, bz - inner),
+        mat4TRS(bx, 1.87, (s * (bz + inner)) / 2),
+        0x384144,
+      )
+      for (const gx of [-0.12, 0.12]) {
+        const strut = makeTubeBetween(
+          new T.Vector3(bx + gx, 1.5, s * (shinanoHullBeamAt(bx, 1.5) - 0.03)),
+          new T.Vector3(bx + gx, 1.86, s * (bz + 0.04)),
+          0.03,
+          0.03,
+          6,
+        )
+        putRoot(strut.geom, strut.mat, 0x32393c)
+      }
+    }
+    addTriple25mmMount(
+      rootBatch,
+      assets,
+      13.1,
+      1.95,
+      s * 2.12,
+      -s * Math.PI * 0.35,
+    )
+    addTriple25mmMount(
+      rootBatch,
+      assets,
+      14.5,
+      1.95,
+      s * 1.82,
+      -s * Math.PI * 0.2,
+    )
+    addTriple25mmMount(
+      rootBatch,
+      assets,
+      -13.4,
+      1.82,
+      s * 2.18,
+      -s * Math.PI * 0.6,
+    )
+    addTriple25mmMount(
+      rootBatch,
+      assets,
+      -15.4,
+      1.78,
+      s * 0.72,
+      -s * Math.PI * 0.9,
+    )
+  }
+  // Broadside tubs with bracket plates
+  const tub = (batch: MeshBatcher, x: number, s: 1 | -1) => {
+    addTriple25mmMount(batch, assets, x, 1.92, s * 2.52, -s * Math.PI * 0.5)
+    shinanoPutter(batch)(
+      new T.BoxGeometry(0.06, 0.34, 0.3),
+      mat4TRS(x, 1.68, s * 2.32, s * -0.42, 0, 0),
+      0x32393c,
+    )
+  }
+  for (const x of [7.9, 5.7, 4.4, 3.1, 0.6, -0.8, -3.2, -5.7, -7.2]) {
+    tub(rootBatch, x, -1)
+  }
+  for (const x of [8.4, 0.3, -0.9, -3.2, -5.7, -7.2]) tub(sideBatch, x, 1)
+  for (const x of [1.9, -2.0]) addShinanoRocketLauncher(rootBatch, x, -1)
+  for (const x of [-2.05, -4.4]) addShinanoRocketLauncher(sideBatch, x, 1)
+
+  // =========================================================================
+  // 8. PARKED FOLDED PLANES (root) — outside the |z| < 1.08 transit aisle
+  // =========================================================================
+  const parked: Array<[WarplaneKind, number, 1 | -1]> = [
+    ['torpedo', 0.4, -1],
+    ['dive', 2.7, -1],
+    ['torpedo', 5.0, -1],
+    ['dive', 7.3, -1],
+    ['dive', 2.7, 1],
+    ['torpedo', 5.0, 1],
+    ['dive', 7.3, 1],
+  ]
+  for (const [kind, px, s] of parked) {
+    const pz = s * 1.58
+    const plane = createWarplane(kind)
+    plane.fold(1)
+    plane.gear(true)
+    plane.root.position.set(px, deck.hangarY, pz)
+    root.add(plane.root)
+    for (const cz of [-0.25, 0.25]) {
+      putRoot(
+        new T.BoxGeometry(0.045, 0.032, 0.06),
+        mat4TRS(px + 0.27, 1.266, pz + cz),
+        0xd6a62e,
+      )
+    }
+  }
+
+  rootBatch.flush(root)
+  liftBatch.flush(lift)
+  roofBatch.flush(roof)
+  sideBatch.flush(side)
+
+  return { root, lift, roof, side }
+}
+
 export function createCarrier(id: CarrierId): CarrierModel {
-  return id === 'wasp' ? createWasp() : createTaiho()
+  switch (id) {
+    case 'wasp':
+      return createWasp()
+    case 'shinano':
+      return createShinano()
+    default:
+      return createTaiho()
+  }
 }

@@ -173,6 +173,11 @@ button svg {
   background: #08243bf5;
   min-width: 272px;
   max-width: min(310px, calc(100vw - 24px));
+  max-height: calc(
+    100dvh - 76px - env(safe-area-inset-top) - env(safe-area-inset-bottom)
+  );
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .ship-group {
   display: flex;
@@ -349,6 +354,16 @@ u {
   border: 1px solid #4ff5d288;
   color: #a5ffeb;
 }
+.tactics .tag-recon {
+  background: #123f63;
+  border: 1px solid #8fd0ff88;
+  color: #cfeaff;
+}
+.tactics .tag-support {
+  background: #4a3a10;
+  border: 1px solid #ffd16688;
+  color: #ffe7a8;
+}
 .tactics .tag-smoke {
   background: #2f4b5e;
   border: 1px solid #b5d6e866;
@@ -400,6 +415,24 @@ u {
     transform: scale(1.045);
     border-color: #ff6e59;
   }
+}
+.alert.air-warn {
+  background: linear-gradient(90deg, #7a3a06f2, #a8520df2);
+  border: 2px solid #ffd166;
+  box-shadow:
+    0 0 18px #ff9d3c77,
+    0 6px 20px #000a1866;
+  color: #fff6dc;
+  font-size: 15px;
+  animation: pulse 0.6s infinite alternate;
+}
+.alert.rescue {
+  background: #0f4a5ce8;
+  border-color: #ffb45e;
+  color: #eafcff;
+}
+.alert.rescue svg {
+  color: #ffb45e;
 }
 .alert.hit {
   background: #143f35e6;
@@ -603,6 +636,43 @@ nav button.radar-btn.radar-active {
   border-color: #4ff5d2;
   box-shadow: 0 0 0 2px #4ff5d266;
 }
+nav button.recon-btn {
+  background: #123f63eb;
+  border-color: #8fd0ff88;
+  color: #e8f5ff;
+}
+nav button.recon-btn:hover:enabled {
+  background: #1b5684;
+}
+nav button.cap-btn {
+  background: #2b3a78eb;
+  border-color: #a9b8ff88;
+  color: #eef1ff;
+}
+nav button.cap-btn:hover:enabled {
+  background: #3b4d98;
+}
+nav button.kind-btn {
+  background: #0d4357eb;
+  border-color: #6ce8ff88;
+  color: #e6fbff;
+}
+nav button.kind-btn:hover:enabled {
+  background: #175d77;
+}
+nav button.kind-btn.kind-dive {
+  background: #5a3413eb;
+  border-color: #ffbf7a88;
+  color: #fff1df;
+}
+nav button.kind-btn.kind-dive:hover:enabled {
+  background: #77481d;
+}
+nav button.support-active {
+  opacity: 1;
+  border-color: #ffd166;
+  box-shadow: 0 0 0 2px #ffd16666;
+}
 .radar-active .cd-bar > span {
   background: #4ff5d2;
 }
@@ -745,6 +815,28 @@ aside.book {
   border-radius: 10px;
   white-space: nowrap;
 }
+.cmp-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.cmp-roles span {
+  padding: 3px 8px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: #123a57;
+  border: 1px solid #80dcff66;
+  color: #d6ebf7;
+}
+.cmp-roles .role-b {
+  background: #4a231f;
+  border-color: #ff8a7566;
+}
+.cmp-roles b {
+  margin-right: 5px;
+  color: #fff;
+}
 .book-badges {
   display: flex;
   flex-direction: column;
@@ -768,6 +860,11 @@ aside.book {
   background: #543d14;
   border: 1px solid #ffd16688;
   color: #ffe399;
+}
+.era-role {
+  background: #23597b;
+  border: 1px solid #bfe6ff66;
+  color: #eaf7ff;
 }
 .era-dd {
   background: #104556;
@@ -879,6 +976,19 @@ p {
   color: var(--gold);
   font-weight: 700;
   font-size: 14px;
+}
+.rescue-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: -4px 0 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #bdf3ff;
+}
+.rescue-line svg {
+  flex-shrink: 0;
+  color: #ffb45e;
 }
 .modal-actions {
   display: flex;
@@ -1085,6 +1195,12 @@ a {
   color: var(--gold);
   z-index: 15;
 }
+@media (max-width: 1100px) {
+  /* The icon and "정찰" / "엄호" stay; the aria-label keeps the full name. */
+  nav .lbl-long {
+    display: none;
+  }
+}
 @media (max-width: 900px) {
   .info {
     display: none;
@@ -1164,7 +1280,8 @@ a {
     padding: 7px 14px;
     font-size: 13px;
   }
-  .alert.torp-warn {
+  .alert.torp-warn,
+  .alert.air-warn {
     padding: 8px 14px;
     font-size: 13px;
     max-width: min(92vw, 380px);
@@ -1348,7 +1465,8 @@ a {
   .alert svg {
     flex-shrink: 0;
   }
-  .alert.torp-warn {
+  .alert.torp-warn,
+  .alert.air-warn {
     padding: 7px 12px;
     font-size: 12.5px;
     max-width: 100%;
@@ -1400,6 +1518,11 @@ a {
     min-height: 62px;
     font-size: 12px;
     gap: 4px;
+  }
+  nav.has-dd-tools .fire.launch {
+    white-space: normal;
+    word-break: keep-all;
+    line-height: 1.15;
   }
   nav.has-dd-tools svg {
     width: 20px;

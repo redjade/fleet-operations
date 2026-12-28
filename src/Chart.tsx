@@ -15,17 +15,25 @@ import {
 } from 'lucide-react'
 import {
   DUEL_ISLANDS,
+  CAP_RADIUS,
   ESCORT_RADAR_RADIUS,
   FULL_SPEED,
   HARBOR_ANCHOR,
   HARBOR_ZONE,
   RADAR_DURATION,
+  RECON_RADIUS,
   SHIP_STATS,
   SMOKE_DURATION,
+  SUPPORT_DECK_RADIUS,
+  SUPPORT_RELOAD_BOOST,
   TORP_RANGE,
+  airstrikePosition,
   arenaLimit,
   clamp,
   firingArc,
+  hasReconBonus,
+  isCarrierClass,
+  isReconSpotted,
   isShotBlockedByTerrain,
   islandContour,
   islandEval,
@@ -35,17 +43,21 @@ import {
   secondaryRange,
   shellDuration,
   smokeBetween,
+  supportAuraSource,
   torpedoFan,
   weatherParams,
+  type AirStrike,
   type Boat,
   type IslandDef,
+  type ReconPlane,
   type ShipClass,
   type Smoke,
   type Torpedo,
   type Weather,
   type World,
 } from './sim'
-import { HULL_PROFILES } from './ship'
+import { HULL_PROFILES, SHIP_SPECS } from './ship'
+import { CARRIER_DECKS, type CarrierId } from './taiho'
 import './chart.css'
 
 const SHIP_META: Record<
@@ -57,7 +69,13 @@ const SHIP_META: Record<
   bismarck: { name: '비스마르크', code: '1941', speedKn: 30 },
   tiger: { name: 'HMS 타이거', code: 'C20', speedKn: 31.5 },
   asashio: { name: '아사시오', code: '1937', speedKn: 35 },
+  mizuho: { name: '미즈호', code: '1939', speedKn: 22 },
+  wasp: { name: '와스프', code: 'CV-18', speedKn: 33 },
+  taiho: { name: '다이호', code: '1944', speedKn: 33 },
+  shinano: { name: '시나노', code: '1944', speedKn: 27 },
 }
+
+const fmtKm = (units: number): string => (units * 0.1).toFixed(1)
 
 const WEATHER_LABELS: Record<Weather, string> = {
   clear: '맑음',
@@ -453,6 +471,42 @@ function harborStatusText(
   return null
 }
 
+// Lift position on the carrier icon, scaled from the real deck layout
+const liftMark = (id: CarrierId) => ({
+  x: (CARRIER_DECKS[id].liftX / 16) * 12.8,
+  edge: CARRIER_DECKS[id].elevatorMode === 'deck-edge',
+})
+const CARRIER_LIFT_MARK: Record<CarrierId, { x: number; edge: boolean }> = {
+  wasp: liftMark('wasp'),
+  taiho: liftMark('taiho'),
+  shinano: liftMark('shinano'),
+}
+
+// Small top-view aircraft pointing along +x
+function PlaneGlyph({
+  fill,
+  stroke,
+  floats = false,
+}: {
+  fill: string
+  stroke: string
+  floats?: boolean
+}) {
+  return (
+    <g fill={fill} stroke={stroke} strokeWidth={0.7} strokeLinejoin="round">
+      {floats && (
+        <g strokeWidth={1} strokeLinecap="round">
+          <line x1={2.6} y1={-1.9} x2={-1.8} y2={-1.9} />
+          <line x1={2.6} y1={1.9} x2={-1.8} y2={1.9} />
+        </g>
+      )}
+      <path d="M 1.5 -4.9 L 2.1 0 L 1.5 4.9 L -0.3 4.9 L -0.7 0 L -0.3 -4.9 Z" />
+      <path d="M -3 -1.9 L -2.5 0 L -3 1.9 L -4.2 1.9 L -4.2 -1.9 Z" />
+      <path d="M 4.3 0 L 3 -0.9 L -4.4 -0.5 L -4.4 0.5 L 3 0.9 Z" />
+    </g>
+  )
+}
+
 function ShipSilhouette({
   ship,
   fill,
@@ -473,13 +527,89 @@ function ShipSilhouette({
   const midAft = -2.5 * lenSc
   const sternCorner = -10.5 * lenSc
   const sternTip = -11.8 * lenSc
+  const hullStroke = isSelf ? 1.4 : 1.15
+
+  if (isCarrierClass(ship)) {
+    // Flight deck from above: blunt ends, starboard island, lift where the real ship had it
+    const deck = (prof.maxHalfBeam / 1.9) * 4.5
+    const lift = CARRIER_LIFT_MARK[ship as CarrierId]
+    return (
+      <g>
+        <path
+          d={`M ${bow.toFixed(1)} ${(-deck * 0.52).toFixed(2)} L ${(9.4 * lenSc).toFixed(1)} ${(-deck).toFixed(2)} L ${(-10.6 * lenSc).toFixed(1)} ${(-deck).toFixed(2)} L ${(-12.2 * lenSc).toFixed(1)} ${(-deck * 0.7).toFixed(2)} L ${(-12.2 * lenSc).toFixed(1)} ${(deck * 0.7).toFixed(2)} L ${(-10.6 * lenSc).toFixed(1)} ${deck.toFixed(2)} L ${(9.4 * lenSc).toFixed(1)} ${deck.toFixed(2)} L ${bow.toFixed(1)} ${(deck * 0.52).toFixed(2)} Z`}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={hullStroke}
+          strokeLinejoin="round"
+        />
+        <line
+          x1={-10.4 * lenSc}
+          y1={0}
+          x2={10.8 * lenSc}
+          y2={0}
+          stroke={stroke}
+          strokeWidth={0.7}
+          strokeDasharray="2.4 1.5"
+          opacity={0.75}
+        />
+        <rect
+          x={lift.x - 1.5}
+          y={lift.edge ? -deck - 1.5 : -1.5}
+          width={3}
+          height={lift.edge ? 2.2 : 3}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={0.8}
+        />
+        <rect
+          x={0.6}
+          y={deck - 1.9}
+          width={4.6}
+          height={1.5}
+          rx={0.5}
+          fill={stroke}
+        />
+      </g>
+    )
+  }
+
+  if (ship === 'mizuho') {
+    // Slender seaplane tender: guns forward, open aircraft deck with a floatplane aft
+    return (
+      <g>
+        <path
+          d={`M ${bow.toFixed(1)} 0 C ${foreCtrl.toFixed(1)} ${(-halfBeam * 0.8).toFixed(2)}, ${midFore.toFixed(1)} ${(-halfBeam).toFixed(2)}, ${midAft.toFixed(1)} ${(-halfBeam).toFixed(2)} L ${sternTip.toFixed(1)} ${(-halfBeam * 0.82).toFixed(2)} L ${sternTip.toFixed(1)} ${(halfBeam * 0.82).toFixed(2)} L ${midAft.toFixed(1)} ${halfBeam.toFixed(2)} C ${midFore.toFixed(1)} ${halfBeam.toFixed(2)}, ${foreCtrl.toFixed(1)} ${(halfBeam * 0.8).toFixed(2)}, ${bow.toFixed(1)} 0 Z`}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={hullStroke}
+          strokeLinejoin="round"
+        />
+        <circle cx={7.2 * lenSc} cy={0} r={0.95} fill={stroke} />
+        <rect
+          x={-1.4 * lenSc}
+          y={-1.15}
+          width={6.4 * lenSc}
+          height={2.3}
+          rx={0.7}
+          fill={stroke}
+          opacity={0.85}
+        />
+        <g stroke={stroke} strokeWidth={0.75} strokeLinecap="round">
+          <line x1={-8.6 * lenSc} y1={0} x2={-4.6 * lenSc} y2={0} />
+          <line x1={-5.8 * lenSc} y1={-1.5} x2={-5.8 * lenSc} y2={1.5} />
+          <line x1={-8.4 * lenSc} y1={-0.7} x2={-8.4 * lenSc} y2={0.7} />
+        </g>
+      </g>
+    )
+  }
+
   return (
     <g>
       <path
         d={`M ${bow.toFixed(1)} 0 C ${foreCtrl.toFixed(1)} ${(-halfBeam * 0.82).toFixed(2)}, ${midFore.toFixed(1)} ${(-halfBeam).toFixed(2)}, ${midAft.toFixed(1)} ${(-halfBeam).toFixed(2)} L ${sternCorner.toFixed(1)} ${(-halfBeam * 0.72).toFixed(2)} L ${sternTip.toFixed(1)} 0 L ${sternCorner.toFixed(1)} ${(halfBeam * 0.72).toFixed(2)} L ${midAft.toFixed(1)} ${halfBeam.toFixed(2)} C ${midFore.toFixed(1)} ${halfBeam.toFixed(2)}, ${foreCtrl.toFixed(1)} ${(halfBeam * 0.82).toFixed(2)}, ${bow.toFixed(1)} 0 Z`}
         fill={fill}
         stroke={stroke}
-        strokeWidth={isSelf ? 1.4 : 1.15}
+        strokeWidth={hullStroke}
         strokeLinejoin="round"
       />
       <rect
@@ -505,6 +635,75 @@ function ShipSilhouette({
       />
     </g>
   )
+}
+
+// Label box in chart units: centre plus half width and half height
+type LabelBox = { x: number; z: number; hw: number; hh: number }
+
+const labelHalfWidth = (text: string, size: number): number => {
+  let em = 0
+  for (const ch of text) {
+    em += ch === ' ' || ch === '.' ? 0.3 : ch.charCodeAt(0) > 0x2e80 ? 1 : 0.64
+  }
+  return (em * size) / 2 + 1.5
+}
+
+const boxOverlap = (a: LabelBox, o: LabelBox): number =>
+  Math.max(0, a.hw + o.hw - Math.abs(a.x - o.x)) *
+  Math.max(0, a.hh + o.hh - Math.abs(a.z - o.z))
+
+const PLANE_LABEL_TURNS = [0, 0.6, -0.6, 1.1, -1.1]
+const PLANE_LABEL_GAPS = [0, 6, 14, 22, 32, 44, 58, 74]
+
+// Seat a plane's label beside its flight track, on whichever side is clear of every obstacle.
+// The last side is kept while it stays clear so the label does not flip around in flight.
+function seatPlaneLabel(
+  id: number,
+  x: number,
+  z: number,
+  trackRad: number,
+  text: string,
+  size: number,
+  obstacles: LabelBox[],
+  limit: number,
+  sides: Map<number, number>,
+): LabelBox & { gap: number } {
+  const hw = labelHalfWidth(text, size)
+  const hh = size * 0.7
+  // The upper side of the track comes first
+  const up = Math.cos(trackRad) >= 0 ? -Math.PI / 2 : Math.PI / 2
+  const angles = [up, up + Math.PI].flatMap((side) =>
+    PLANE_LABEL_TURNS.map((turn) => trackRad + side + turn),
+  )
+  const last = sides.get(id)
+  const order = angles.map((_, i) => i)
+  if (last !== undefined) order.unshift(last)
+
+  let best: (LabelBox & { gap: number }) | null = null
+  let bestSide = 0
+  let bestCost = Infinity
+  for (const gap of PLANE_LABEL_GAPS) {
+    for (const i of order) {
+      const ux = Math.cos(angles[i])
+      const uz = Math.sin(angles[i])
+      const d = 11 + gap + Math.abs(ux) * hw + Math.abs(uz) * hh
+      const box = { x: x + ux * d, z: z + uz * d, hw, hh, gap }
+      const outside =
+        Math.max(0, Math.abs(box.x) + hw - limit) +
+        Math.max(0, Math.abs(box.z) + hh - limit)
+      let cost = outside * 40
+      for (const o of obstacles) cost += boxOverlap(box, o)
+      if (cost < bestCost) {
+        best = box
+        bestSide = i
+        bestCost = cost
+      }
+      if (cost === 0) break
+    }
+    if (bestCost === 0) break
+  }
+  sides.set(id, bestSide)
+  return best!
 }
 
 export default function Chart({
@@ -541,6 +740,7 @@ export default function Chart({
   const [showRings, setShowRings] = useState(true)
   const [showInfo, setShowInfo] = useState(() => !isCompactViewport())
   const [showLegend, setShowLegend] = useState(() => !isCompactViewport())
+  const [showAirLegend, setShowAirLegend] = useState(() => !isCompactViewport())
   const [cursorWorld, setCursorWorld] = useState<{
     x: number
     z: number
@@ -584,6 +784,12 @@ export default function Chart({
     midX: number
     midY: number
   } | null>(null)
+  // Last seen position and heading of each recon plane, so icons point where they fly
+  const reconTrackRef = useRef<
+    Map<number, { x: number; z: number; deg: number }>
+  >(new Map())
+  // Side of the flight track each plane label sits on, by air id
+  const planeLabelSideRef = useRef(new Map<number, number>())
   const toastTimerRef = useRef<number | null>(null)
   const wheelFnRef = useRef<(e: WheelEvent) => void>(() => {})
   const winSizeRef = useRef<{ w: number; h: number }>({
@@ -603,6 +809,7 @@ export default function Chart({
       if (nowCompact && (shrunk || !wasCompact)) {
         setShowInfo(false)
         setShowLegend(false)
+        setShowAirLegend(false)
       }
     }
     window.addEventListener('resize', onResize)
@@ -918,11 +1125,14 @@ export default function Chart({
 
   const myMeta = SHIP_META[b.ship]
   const myHeadingDeg = toHeadingDeg(b.yaw)
-  const mySpeedKn = Math.round((b.speed / FULL_SPEED) * myMeta.speedKn)
+  // Full ahead reads as the real ship's top speed (unified with battle HUD)
+  const myTopSpeed = SHIP_STATS[b.ship].topSpeed || 1
+  const knPerUnit = SHIP_SPECS[b.ship].speedKn / myTopSpeed
+  const mySpeedKn = Math.round(
+    (b.speed / myTopSpeed) * SHIP_SPECS[b.ship].speedKn,
+  )
   const driftKn =
-    driftMag > 0
-      ? Math.max(0.5, (driftMag / FULL_SPEED) * myMeta.speedKn).toFixed(1)
-      : '0.0'
+    driftMag > 0 ? Math.max(0.5, driftMag * knPerUnit).toFixed(1) : '0.0'
   const myMainRange = mainRange(b.ship)
   const myMinRange = minMainRange(b.ship)
   const mySecRange = secondaryRange(b.ship)
@@ -934,6 +1144,11 @@ export default function Chart({
   const torpedoes: Torpedo[] = w.torpedoes ?? []
   const smokes: Smoke[] = w.smokes ?? []
 
+  const reconPlanes: ReconPlane[] = w.reconPlanes ?? []
+  const airstrikes: AirStrike[] = w.airstrikes ?? []
+  const aaBursts = w.aaBursts ?? []
+
+  const isCarrier = isCarrierClass(b.ship)
   const isAsashio = b.ship === 'asashio'
   const torpReload = b.torpReload ?? 0
   const smokeReload = b.smokeReload ?? 0
@@ -960,8 +1175,10 @@ export default function Chart({
 
   const outOfRange = isNormal && !!lockedEnemy && aimDist > myMainRange
   const tooClose = isNormal && !!lockedEnemy && aimDist < myMinRange
+  // Planes fly over islands and smoke, so neither affects a carrier's strike
   const terrainBlocked =
     isDuel &&
+    !isCarrier &&
     !!lockedEnemy &&
     isShotBlockedByTerrain(
       w.mode,
@@ -974,10 +1191,14 @@ export default function Chart({
     )
   const smokeInLine =
     !!activeAimPos &&
+    !isCarrier &&
     b.hp > 0 &&
     smokeBetween(w, b.x, b.z, activeAimPos[0], activeAimPos[1])
 
-  const arc = lockedEnemy ? firingArc(b, lockedEnemy.x, lockedEnemy.z) : null
+  const arc =
+    lockedEnemy && !isCarrier
+      ? firingArc(b, lockedEnemy.x, lockedEnemy.z)
+      : null
   const arcLabel =
     arc === 'broadside'
       ? '일제 사격'
@@ -1073,14 +1294,90 @@ export default function Chart({
 
   const fireLabel =
     b.reload > 0
-      ? `재장전 ${Math.ceil(b.reload)}초`
+      ? `${isCarrier ? '출격 준비' : '재장전'} ${Math.ceil(b.reload)}초`
       : outOfRange
-        ? '사거리 밖'
+        ? isCarrier
+          ? '작전 반경 밖'
+          : '사거리 밖'
         : tooClose
           ? '근접 사각'
           : !activeAimPos
             ? '표적 없음'
-            : '주포 발사'
+            : isCarrier
+              ? '함재기 출격'
+              : '주포 발사'
+
+  const hasRecon = SHIP_STATS[b.ship].hasRecon
+  const hasCap = SHIP_STATS[b.ship].hasCap
+  const myAaRange = SHIP_STATS[b.ship].aaRange
+  const supportSource = supportAuraSource(w, b)
+  const supportLabel = supportSource
+    ? `${supportSource === b ? '지원 갑판' : `${SHIP_META[supportSource.ship].name} 지원`} · 재장전 +${Math.round(SUPPORT_RELOAD_BOOST * 100)}%`
+    : null
+  const aimSpotted =
+    !!lockedEnemy && hasReconBonus(w, b, lockedEnemy.x, lockedEnemy.z)
+
+  // Own AA umbrella, plus allies close enough to share one
+  const aaShips =
+    isDuel && showRings && b.hp > 0
+      ? boats.filter(
+          (p) =>
+            p.hp > 0 &&
+            p.team === b.team &&
+            (p.slot === b.slot ||
+              Math.hypot(p.x - b.x, p.z - b.z) <=
+                Math.max(myAaRange, SHIP_STATS[p.ship].aaRange)),
+        )
+      : []
+  const hostileWingUp = airstrikes.some((a) => !a.resolved && a.team !== b.team)
+  const supportShips = boats.filter(
+    (p) => p.hp > 0 && SHIP_STATS[p.ship].hasSupportAura,
+  )
+  const capShips = boats.filter((p) => p.hp > 0 && p.cap > 0)
+
+  // Label spot on a ring: own ship uses a fixed bearing, others face away from own ship
+  const ringLabelPos = (p: Boat, r: number, selfRad: number, turn = 0): Pt => {
+    const dx = p.x - b.x
+    const dz = p.z - b.z
+    const rad =
+      p.slot === b.slot || Math.hypot(dx, dz) < 1
+        ? selfRad
+        : Math.atan2(dz, dx) + turn
+    return [p.x + Math.cos(rad) * r, p.z + Math.sin(rad) * r]
+  }
+
+  // Own label sits astern of the plotted course, clear of its text
+  const aaLabelPos = (p: Boat): Pt =>
+    ringLabelPos(
+      p,
+      SHIP_STATS[p.ship].aaRange + 5,
+      b.goal
+        ? Math.atan2(b.goal[1] - b.z, b.goal[0] - b.x) + Math.PI
+        : Math.PI * 0.75,
+    )
+  const supportLabelPos = (p: Boat): Pt =>
+    ringLabelPos(p, SUPPORT_DECK_RADIUS - 7, Math.PI * 0.75, 0.7)
+
+  const reconTrack = reconTrackRef.current
+  for (const id of reconTrack.keys()) {
+    if (!reconPlanes.some((p) => p.id === id)) reconTrack.delete(id)
+  }
+  const reconDeg = (p: ReconPlane): number => {
+    const prev = reconTrack.get(p.id)
+    if (!prev) {
+      const deg = (p.angle * 180) / Math.PI
+      reconTrack.set(p.id, { x: p.x, z: p.z, deg })
+      return deg
+    }
+    const dx = p.x - prev.x
+    const dz = p.z - prev.z
+    if (Math.hypot(dx, dz) > 0.05) {
+      prev.deg = (Math.atan2(dz, dx) * 180) / Math.PI
+      prev.x = p.x
+      prev.z = p.z
+    }
+    return prev.deg
+  }
 
   // Pick newest smoke puff per ship so only one clean label appears per smoke screen
   const newestSmokeIdxByFrom = new Map<number, number>()
@@ -1095,6 +1392,228 @@ export default function Chart({
   const goalBearingDeg = b.goal
     ? toHeadingDeg(Math.atan2(b.goal[1] - b.z, b.goal[0] - b.x))
     : 0
+
+  // Bearing plate halfway to the target, lifted when the two ships are close
+  const aimPlatePos: Pt | null =
+    activeAimPos && b.hp > 0 && aimDist > 26
+      ? [
+          (b.x + activeAimPos[0]) * 0.5,
+          (b.z + activeAimPos[1]) * 0.5 - (aimDist < 72 ? 34 : 0),
+        ]
+      : null
+
+  // Strike and recon timers ride beside their planes, clear of hulls, nameplates and other plates
+  const labelObstacles: LabelBox[] = boats.map((p) =>
+    p.hp > 0
+      ? {
+          x: p.x,
+          z: p.z + 5,
+          hw: Math.max(
+            27,
+            labelHalfWidth(`아군 ${SHIP_META[p.ship].name}`, 6.7),
+          ),
+          hh: 24,
+        }
+      : {
+          x: p.x,
+          z: p.z + 3,
+          hw: labelHalfWidth(`침몰 (${SHIP_META[p.ship].name})`, 6.5),
+          hh: 11,
+        },
+  )
+  if (aimPlatePos) {
+    labelObstacles.push({ x: aimPlatePos[0], z: aimPlatePos[1], hw: 33, hh: 8 })
+    if (torpOutOfRange || smokeInLine) {
+      labelObstacles.push({
+        x: aimPlatePos[0],
+        z: aimPlatePos[1] + 14,
+        hw: 38,
+        hh: 7,
+      })
+    }
+  }
+  if (b.goal && b.hp > 0) {
+    labelObstacles.push({ x: b.goal[0], z: b.goal[1] - 6, hw: 34, hh: 12 })
+  }
+  for (const p of aaShips) {
+    const [x, z] = aaLabelPos(p)
+    labelObstacles.push({ x, z: z - 2.2, hw: p.slot === b.slot ? 18 : 33, hh: 5 })
+  }
+  for (const p of supportShips) {
+    const [x, z] = supportLabelPos(p)
+    labelObstacles.push({ x, z: z - 2.2, hw: 32, hh: 5 })
+  }
+  if (showRings && b.hp > 0) {
+    for (const r of [50, 100, 150, 200]) {
+      labelObstacles.push({ x: b.x + 12, z: b.z - r - 4.7, hw: 13, hh: 6 })
+    }
+    if (isDuel) {
+      labelObstacles.push({
+        x: b.x + myMainRange * 0.68 + 18,
+        z: b.z - myMainRange * 0.72 - 2.2,
+        hw: 20,
+        hh: 5.5,
+      })
+    }
+    if (isAsashio) {
+      labelObstacles.push({
+        x: b.x - TORP_RANGE * 0.68 - 16,
+        z: b.z - TORP_RANGE * 0.72 - 2.2,
+        hw: 18,
+        hh: 5.5,
+      })
+    }
+  }
+  if (isNormal) {
+    labelObstacles.push({
+      x: HARBOR_ZONE.x - 2,
+      z: HARBOR_ZONE.z - HARBOR_ZONE.r - 7.6,
+      hw: 33,
+      hh: 5.8,
+    })
+  }
+  for (const p of capShips) {
+    labelObstacles.push({ x: p.x, z: p.z + CAP_RADIUS + 6, hw: 43, hh: 5 })
+  }
+  for (const p of boats) {
+    if (p.hp > 0 && p.radar > 0) {
+      labelObstacles.push({
+        x: p.x,
+        z: p.z - ESCORT_RADAR_RADIUS - 5.8,
+        hw: 38,
+        hh: 5.5,
+      })
+    }
+  }
+  const smokeLabels: {
+    key: string
+    text: string
+    fill: string
+    box: LabelBox
+  }[] = []
+  for (const idx of newestSmokeIdxByFrom.values()) {
+    const s = smokes[idx]
+    const r = Math.max(4, s.radius)
+    const text = `연막 ${Math.max(1, Math.ceil(SMOKE_DURATION - s.age))}초 (명중↓)`
+    const hw = labelHalfWidth(text, 6.4) + 2
+    const hh = 5.4
+    const candidates: Pt[] = [
+      [s.x, s.z - r - 6.4],
+      [s.x, s.z + r + 7.2],
+      [s.x - r * 0.7 - hw * 0.55, s.z - r - 6.4],
+      [s.x + r * 0.7 + hw * 0.55, s.z - r - 6.4],
+      [s.x - r - hw - 3, s.z],
+      [s.x + r + hw + 3, s.z],
+      [s.x - r * 0.7 - hw * 0.55, s.z + r + 7.2],
+      [s.x + r * 0.7 + hw * 0.55, s.z + r + 7.2],
+      [s.x, s.z - r - 18],
+      [s.x, s.z + r + 19],
+    ]
+    let bestBox: LabelBox = { x: candidates[0][0], z: candidates[0][1], hw, hh }
+    let bestCost = Infinity
+    for (const [cx, cz] of candidates) {
+      const box: LabelBox = { x: cx, z: cz, hw, hh }
+      const outside =
+        Math.max(0, Math.abs(box.x) + hw - outer) +
+        Math.max(0, Math.abs(box.z) + hh - outer)
+      let cost = outside * 40
+      for (const o of labelObstacles) cost += boxOverlap(box, o)
+      if (cost < bestCost) {
+        bestBox = box
+        bestCost = cost
+      }
+      if (cost === 0) break
+    }
+    labelObstacles.push(bestBox)
+    smokeLabels.push({
+      key: 'smoke-' + idx,
+      text,
+      fill: isDuel && s.team !== b.team ? '#6e3d39' : '#2c4f61',
+      box: bestBox,
+    })
+  }
+  const liveStrikes = airstrikes.filter((a) => !a.resolved)
+  for (const a of liveStrikes) {
+    const pos = airstrikePosition(a)
+    labelObstacles.push({ x: pos.x, z: pos.z, hw: 9, hh: 9 })
+    labelObstacles.push({ x: a.tx, z: a.tz, hw: 12, hh: 12 })
+  }
+  for (const p of reconPlanes) {
+    labelObstacles.push({ x: p.x, z: p.z, hw: 7, hh: 7 })
+  }
+
+  const planeLabelSides = planeLabelSideRef.current
+  for (const id of planeLabelSides.keys()) {
+    if (
+      !airstrikes.some((a) => a.id === id) &&
+      !reconPlanes.some((p) => p.id === id)
+    ) {
+      planeLabelSides.delete(id)
+    }
+  }
+  const planeLabels: {
+    key: string
+    text: string
+    size: number
+    fill: string
+    x: number
+    z: number
+    box: LabelBox & { gap: number }
+  }[] = []
+  const addPlaneLabel = (
+    kind: 'strike' | 'recon',
+    id: number,
+    x: number,
+    z: number,
+    trackRad: number,
+    text: string,
+    size: number,
+    fill: string,
+  ) => {
+    const box = seatPlaneLabel(
+      id,
+      x,
+      z,
+      trackRad,
+      text,
+      size,
+      labelObstacles,
+      outer,
+      planeLabelSides,
+    )
+    labelObstacles.push(box)
+    planeLabels.push({ key: `${kind}-label-${id}`, text, size, fill, x, z, box })
+  }
+  for (const a of airstrikes) {
+    if (a.resolved && a.result !== 'shotdown') continue
+    const foe = a.team !== b.team
+    const pos = a.resolved ? { x: a.tx, z: a.tz } : airstrikePosition(a)
+    addPlaneLabel(
+      'strike',
+      a.id,
+      pos.x,
+      pos.z,
+      Math.atan2(a.tz - a.z, a.tx - a.x),
+      a.resolved
+        ? `${foe ? '적기' : '아군기'} 격추`
+        : `${foe ? '적 ' : ''}${a.kind === 'dive' ? '급강하 폭격' : '항공 어뢰'} ${Math.max(1, Math.ceil(a.duration - a.age))}초`,
+      6.7,
+      foe ? '#8d1f17' : '#064c60',
+    )
+  }
+  for (const p of reconPlanes) {
+    const foe = p.team !== b.team
+    addPlaneLabel(
+      'recon',
+      p.id,
+      p.x,
+      p.z,
+      (reconDeg(p) * Math.PI) / 180,
+      `${foe ? '적 정찰' : '정찰'} ${Math.max(1, Math.ceil(p.duration - p.age))}초`,
+      6.2,
+      foe ? '#8d1f17' : '#0b5f73',
+    )
+  }
 
   const harborInfo = isDuel ? harborStatusText(b) : null
   const clearedBuoys = targets.reduce((acc, t) => acc + (t.hp === 0 ? 1 : 0), 0)
@@ -1460,6 +1979,16 @@ export default function Chart({
                           {radarCoverLabel}
                         </span>
                       )}
+                      {aimSpotted && (
+                        <span className="navchart-badge navchart-badge--ok">
+                          정찰기 포착
+                        </span>
+                      )}
+                      {supportLabel && (
+                        <span className="navchart-badge navchart-badge--gold">
+                          {supportLabel}
+                        </span>
+                      )}
                     </div>
                   </>
                 ) : !isDuel && lockedBuoy ? (
@@ -1545,6 +2074,44 @@ export default function Chart({
                           ? `대기 ${Math.ceil(b.radarCd)}초`
                           : '사용 가능'}
                     </b>
+                  </div>
+                )}
+
+                {(
+                  [
+                    [hasRecon, '수상기 정찰', RECON_RADIUS, b.recon, b.reconCd],
+                    [hasCap, '전투기 초계', CAP_RADIUS, b.cap, b.capCd],
+                  ] as const
+                ).map(
+                  ([has, label, radius, active, cooldown]) =>
+                    has && (
+                      <div key={label} className="navchart-tactical-row">
+                        <span>
+                          {label} ({fmtKm(radius)}km)
+                        </span>
+                        <b
+                          className={
+                            active > 0
+                              ? 'navchart-val--cyan'
+                              : cooldown > 0
+                                ? ''
+                                : 'navchart-val--ok'
+                          }
+                        >
+                          {active > 0
+                            ? `작동 중 ${Math.ceil(active)}초`
+                            : cooldown > 0
+                              ? `대기 ${Math.ceil(cooldown)}초`
+                              : '사용 가능'}
+                        </b>
+                      </div>
+                    ),
+                )}
+
+                {isDuel && (
+                  <div className="navchart-tactical-row">
+                    <span>대공 우산</span>
+                    <b>{fmtKm(myAaRange)} km</b>
                   </div>
                 )}
 
@@ -2521,32 +3088,79 @@ export default function Chart({
                 />
               )}
 
-              {/* Toggleable Distance Circles & Gunnery Range Rings centered on own ship */}
+              {/* LAYER 1 · SMOKE. Translucent drifting circles at exact sim coords, under every ring and ship */}
+              {smokes.length > 0 && (
+                <g pointerEvents="none">
+                  {smokes.map((s, idx) => {
+                    const fadeIn = Math.min(1, s.age / 0.35)
+                    const fadeOut = Math.min(
+                      1,
+                      Math.max(0, (SMOKE_DURATION - s.age) / 2.2),
+                    )
+                    const op = Math.max(0.08, Math.min(1, fadeIn * fadeOut))
+                    const isFoeSmoke = isDuel && s.team !== b.team
+                    const r = Math.max(4, s.radius)
+                    return (
+                      <g
+                        key={idx}
+                        transform={`translate(${s.x.toFixed(1)}, ${s.z.toFixed(1)})`}
+                        opacity={op.toFixed(2)}
+                      >
+                        <circle
+                          cx="0"
+                          cy="0"
+                          r={r}
+                          fill={
+                            isFoeSmoke
+                              ? 'url(#navchart-smoke-foe)'
+                              : 'url(#navchart-smoke-ally)'
+                          }
+                        />
+                        <circle
+                          cx={(-r * 0.24).toFixed(1)}
+                          cy={(-r * 0.16).toFixed(1)}
+                          r={(r * 0.44).toFixed(1)}
+                          fill="#f7fafb"
+                          fillOpacity="0.22"
+                        />
+                        <circle
+                          cx={(r * 0.22).toFixed(1)}
+                          cy={(r * 0.18).toFixed(1)}
+                          r={(r * 0.38).toFixed(1)}
+                          fill="#f7fafb"
+                          fillOpacity="0.18"
+                        />
+                        <circle
+                          cx="0"
+                          cy="0"
+                          r={r}
+                          fill="none"
+                          stroke={isFoeSmoke ? '#825753' : '#3f6475'}
+                          strokeWidth="1.25"
+                          strokeDasharray="5 3.5"
+                          opacity="0.82"
+                        />
+                      </g>
+                    )
+                  })}
+                </g>
+              )}
+
+              {/* LAYER 2 · TACTICAL RINGS. Toggleable distance circles & gunnery range rings centered on own ship */}
               {showRings && b.hp > 0 && (
                 <g pointerEvents="none">
                   {[50, 100, 150, 200].map((r) => (
-                    <g key={r}>
-                      <circle
-                        cx={b.x}
-                        cy={b.z}
-                        r={r}
-                        fill="none"
-                        stroke="#1f536e"
-                        strokeWidth="0.75"
-                        strokeDasharray="4 5"
-                        opacity="0.44"
-                      />
-                      <text
-                        x={b.x + 3}
-                        y={b.z - r - 2.5}
-                        fontSize="6.4"
-                        fontWeight="700"
-                        fill="#1f536e"
-                        opacity="0.72"
-                      >
-                        {(r * 0.1).toFixed(0)}km
-                      </text>
-                    </g>
+                    <circle
+                      key={r}
+                      cx={b.x}
+                      cy={b.z}
+                      r={r}
+                      fill="none"
+                      stroke="#1f536e"
+                      strokeWidth="0.75"
+                      strokeDasharray="4 5"
+                      opacity="0.44"
+                    />
                   ))}
                   {isDuel && (
                     <>
@@ -2560,15 +3174,6 @@ export default function Chart({
                         strokeDasharray="10 6"
                         opacity={isNormal ? 0.85 : 0.45}
                       />
-                      <text
-                        x={b.x + myMainRange * 0.68}
-                        y={b.z - myMainRange * 0.72}
-                        fontSize="6.8"
-                        fontWeight="800"
-                        fill="#8f5d0c"
-                      >
-                        주포 {(myMainRange * 0.1).toFixed(1)}km
-                      </text>
                       {mySecRange > 0 && (
                         <circle
                           cx={b.x}
@@ -2581,43 +3186,32 @@ export default function Chart({
                           opacity="0.58"
                         />
                       )}
-                      <circle
-                        cx={b.x}
-                        cy={b.z}
-                        r={myMinRange}
-                        fill="#b83227"
-                        fillOpacity={isNormal ? 0.06 : 0.02}
-                        stroke="#b83227"
-                        strokeWidth="1.1"
-                        strokeDasharray="4 4"
-                        opacity={isNormal ? 0.8 : 0.35}
-                      />
+                      {myMinRange > 0 && (
+                        <circle
+                          cx={b.x}
+                          cy={b.z}
+                          r={myMinRange}
+                          fill="#b83227"
+                          fillOpacity={isNormal ? 0.06 : 0.02}
+                          stroke="#b83227"
+                          strokeWidth="1.1"
+                          strokeDasharray="4 4"
+                          opacity={isNormal ? 0.8 : 0.35}
+                        />
+                      )}
                     </>
                   )}
                   {isAsashio && (
-                    <g>
-                      <circle
-                        cx={b.x}
-                        cy={b.z}
-                        r={TORP_RANGE}
-                        fill="none"
-                        stroke="#0d8aa6"
-                        strokeWidth="1.2"
-                        strokeDasharray="7 5"
-                        opacity={torpOutOfRange ? 0.82 : 0.56}
-                      />
-                      <text
-                        x={b.x - TORP_RANGE * 0.68}
-                        y={b.z - TORP_RANGE * 0.72}
-                        textAnchor="end"
-                        fontSize="6.7"
-                        fontWeight="800"
-                        fill="#0a6b82"
-                        opacity="0.88"
-                      >
-                        어뢰 {(TORP_RANGE * 0.1).toFixed(1)}km
-                      </text>
-                    </g>
+                    <circle
+                      cx={b.x}
+                      cy={b.z}
+                      r={TORP_RANGE}
+                      fill="none"
+                      stroke="#0d8aa6"
+                      strokeWidth="1.2"
+                      strokeDasharray="7 5"
+                      opacity={torpOutOfRange ? 0.82 : 0.56}
+                    />
                   )}
                 </g>
               )}
@@ -2683,8 +3277,7 @@ export default function Chart({
                 </g>
               )}
 
-              {/* Active radar: 7.5 km escort ring + rotating sweep (driven by Boat.radar, so it freezes on pause).
-                  Drawn before the bearing line so the ring never crosses the bearing/distance label. */}
+              {/* Active radar: 7.5 km escort ring + rotating sweep (driven by Boat.radar, so it freezes on pause) */}
               {boats.map((p) => {
                 if (p.hp <= 0 || !(p.radar > 0)) return null
                 const ink = p.team === b.team ? '#0797a8' : '#b85046'
@@ -2731,21 +3324,104 @@ export default function Chart({
                         </g>
                       </>
                     )}
-                    <text
-                      y={-R - 3.5}
-                      textAnchor="middle"
-                      fontSize="6.7"
-                      fontWeight="800"
-                      fill={ink}
-                    >
-                      레이더 엄호 {(R * 0.1).toFixed(1)}km ·{' '}
-                      {Math.ceil(p.radar)}초
-                    </text>
                   </g>
                 )
               })}
 
-              {/* Bearing Line from Own Ship to Active Target */}
+              {/* Shared AA umbrellas: own ship and nearby allies */}
+              {aaShips.map((p) => (
+                <circle
+                  key={'aa-' + p.slot}
+                  cx={p.x}
+                  cy={p.z}
+                  r={SHIP_STATS[p.ship].aaRange}
+                  fill="#3f56b5"
+                  fillOpacity={p.slot === b.slot ? 0.045 : 0.02}
+                  stroke={p.slot === b.slot ? '#3f51a8' : '#1d8a86'}
+                  strokeWidth={p.slot === b.slot ? 1.25 : 1}
+                  strokeDasharray="2.5 3.5"
+                  opacity={hostileWingUp ? 0.95 : 0.62}
+                  pointerEvents="none"
+                />
+              ))}
+
+              {/* Shinano support deck: allies inside reload faster */}
+              {supportShips.map((p) => (
+                <circle
+                  key={'support-' + p.slot}
+                  cx={p.x}
+                  cy={p.z}
+                  r={SUPPORT_DECK_RADIUS}
+                  fill="#e0a92e"
+                  fillOpacity={p.team === b.team ? 0.07 : 0.03}
+                  stroke="#c08a17"
+                  strokeWidth="1.45"
+                  strokeDasharray="8 4"
+                  opacity={p.team === b.team ? 0.85 : 0.5}
+                  pointerEvents="none"
+                />
+              ))}
+
+              {/* Active fighter patrol: two fighters circle the carrier */}
+              {capShips.map((p) => {
+                const foe = p.team !== b.team
+                const spin = reduceFx ? 0 : -p.cap * 40
+                return (
+                  <g
+                    key={'cap-' + p.slot}
+                    transform={`translate(${p.x.toFixed(1)}, ${p.z.toFixed(1)})`}
+                    pointerEvents="none"
+                    opacity={Math.min(1, p.cap / 0.6).toFixed(2)}
+                  >
+                    <circle
+                      r={CAP_RADIUS}
+                      fill="#1677ff"
+                      fillOpacity="0.06"
+                      stroke="#1677ff"
+                      strokeWidth="1.8"
+                    />
+                    {foe && (
+                      <circle
+                        r={CAP_RADIUS - 2.8}
+                        fill="none"
+                        stroke="#c5362b"
+                        strokeWidth="0.9"
+                        strokeDasharray="4 4"
+                      />
+                    )}
+                    {[0, 180].map((turn) => (
+                      <g
+                        key={turn}
+                        transform={`rotate(${(spin + turn).toFixed(1)}) translate(${CAP_RADIUS}, 0) rotate(90)`}
+                      >
+                        <PlaneGlyph
+                          fill={foe ? '#f0a79c' : '#d9e9ff'}
+                          stroke={foe ? '#8d1f17' : '#0c4fae'}
+                        />
+                      </g>
+                    ))}
+                  </g>
+                )
+              })}
+
+              {/* Recon scan circles */}
+              {reconPlanes.map((p) => (
+                <circle
+                  key={'scan-' + p.id}
+                  cx={p.x}
+                  cy={p.z}
+                  r={RECON_RADIUS}
+                  fill={p.team === b.team ? '#19a5c4' : '#c5503f'}
+                  fillOpacity="0.035"
+                  stroke={p.team === b.team ? '#1287a3' : '#b85046'}
+                  strokeWidth="0.9"
+                  strokeDasharray="1.5 4"
+                  opacity="0.6"
+                  pointerEvents="none"
+                />
+              ))}
+
+              {/* Bearing line to the active target (its label is in the top layer) */}
               {activeAimPos && b.hp > 0 && (
                 <g pointerEvents="none">
                   <line
@@ -2786,62 +3462,6 @@ export default function Chart({
                       />
                     </g>
                   )}
-                  {aimDist > 26 && (
-                    <g
-                      transform={`translate(${((b.x + activeAimPos[0]) * 0.5).toFixed(1)}, ${((b.z + activeAimPos[1]) * 0.5).toFixed(1)})`}
-                    >
-                      <rect
-                        x="-32"
-                        y="-7.5"
-                        width="64"
-                        height="14.5"
-                        rx="7"
-                        fill="#f8f2e4"
-                        fillOpacity="0.94"
-                        stroke={terrainBlocked ? '#b83227' : '#8d3b5c'}
-                        strokeWidth="0.9"
-                      />
-                      <text
-                        x="0"
-                        y="2.3"
-                        textAnchor="middle"
-                        fontSize="6.7"
-                        fontWeight="800"
-                        fill={terrainBlocked ? '#9e231a' : '#732947'}
-                      >
-                        {fmtBearing(aimBearingDeg)} ·{' '}
-                        {(aimDist * 0.1).toFixed(1)}
-                        km
-                      </text>
-                      {(torpOutOfRange || smokeInLine) && (
-                        <g transform="translate(0, 14)">
-                          <rect
-                            x="-37"
-                            y="-6.2"
-                            width="74"
-                            height="12.4"
-                            rx="6"
-                            fill="#f8f2e4"
-                            fillOpacity="0.94"
-                            stroke={torpOutOfRange ? '#b83227' : '#466575'}
-                            strokeWidth="0.85"
-                          />
-                          <text
-                            x="0"
-                            y="2.2"
-                            textAnchor="middle"
-                            fontSize="6.1"
-                            fontWeight="800"
-                            fill={torpOutOfRange ? '#9e231a' : '#2d4d5e'}
-                          >
-                            {torpOutOfRange
-                              ? '어뢰 사거리 밖'
-                              : '연막 차폐 · 명중↓'}
-                          </text>
-                        </g>
-                      )}
-                    </g>
-                  )}
                 </g>
               )}
 
@@ -2866,17 +3486,6 @@ export default function Chart({
                       strokeWidth="1.5"
                     />
                     <circle cx="0" cy="0" r="2" fill="#12508a" />
-                    <text
-                      x="0"
-                      y="-10"
-                      textAnchor="middle"
-                      fontSize="7"
-                      fontWeight="800"
-                      fill="#0f4273"
-                    >
-                      침로 {fmtBearing(goalBearingDeg)} ·{' '}
-                      {(goalDist * 0.1).toFixed(1)}km
-                    </text>
                   </g>
                 </g>
               )}
@@ -2899,82 +3508,7 @@ export default function Chart({
                 </g>
               )}
 
-              {/* Translucent Drifting Smoke Circles at Exact Sim Coords (rendered under ships so ships stay visible) */}
-              {smokes.length > 0 && (
-                <g pointerEvents="none">
-                  {smokes.map((s, idx) => {
-                    const fadeIn = Math.min(1, s.age / 0.35)
-                    const fadeOut = Math.min(
-                      1,
-                      Math.max(0, (SMOKE_DURATION - s.age) / 2.2),
-                    )
-                    const op = Math.max(0.08, Math.min(1, fadeIn * fadeOut))
-                    const isFoeSmoke = isDuel && s.team !== b.team
-                    const showTag = newestSmokeIdxByFrom.get(s.from) === idx
-                    const remSec = Math.max(
-                      1,
-                      Math.ceil(SMOKE_DURATION - s.age),
-                    )
-                    const r = Math.max(4, s.radius)
-                    return (
-                      <g
-                        key={idx}
-                        transform={`translate(${s.x.toFixed(1)}, ${s.z.toFixed(1)})`}
-                        opacity={op.toFixed(2)}
-                      >
-                        <circle
-                          cx="0"
-                          cy="0"
-                          r={r}
-                          fill={
-                            isFoeSmoke
-                              ? 'url(#navchart-smoke-foe)'
-                              : 'url(#navchart-smoke-ally)'
-                          }
-                        />
-                        <circle
-                          cx={(-r * 0.24).toFixed(1)}
-                          cy={(-r * 0.16).toFixed(1)}
-                          r={(r * 0.44).toFixed(1)}
-                          fill="#f7fafb"
-                          fillOpacity="0.22"
-                        />
-                        <circle
-                          cx={(r * 0.22).toFixed(1)}
-                          cy={(r * 0.18).toFixed(1)}
-                          r={(r * 0.38).toFixed(1)}
-                          fill="#f7fafb"
-                          fillOpacity="0.18"
-                        />
-                        <circle
-                          cx="0"
-                          cy="0"
-                          r={r}
-                          fill="none"
-                          stroke={isFoeSmoke ? '#825753' : '#3f6475'}
-                          strokeWidth="1.25"
-                          strokeDasharray="5 3.5"
-                          opacity="0.82"
-                        />
-                        {showTag && (
-                          <text
-                            x="0"
-                            y={(-r - 4.2).toFixed(1)}
-                            textAnchor="middle"
-                            fontSize="6.4"
-                            fontWeight="800"
-                            fill={isFoeSmoke ? '#6e3d39' : '#2c4f61'}
-                          >
-                            연막 {remSec}초 (명중↓)
-                          </text>
-                        )}
-                      </g>
-                    )
-                  })}
-                </g>
-              )}
-
-              {/* Live Flying Shells & Incoming Danger Circles */}
+              {/* LAYER 3 · UNITS. Live flying shells & incoming danger circles */}
               <g pointerEvents="none">
                 {shots.map((s, idx) => {
                   if (s.resolved) return null
@@ -3214,16 +3748,6 @@ export default function Chart({
                         stroke="#3c4c57"
                         strokeWidth="1.1"
                       />
-                      <text
-                        x="0"
-                        y="10.5"
-                        textAnchor="middle"
-                        fontSize="6.5"
-                        fontWeight="700"
-                        fill="#425563"
-                      >
-                        침몰 ({meta.name})
-                      </text>
                     </g>
                   )
                 }
@@ -3290,6 +3814,21 @@ export default function Chart({
                             : 'navchart-radar-ping navchart-anim-pulse'
                         }
                       />
+                    )}
+
+                    {isFoe && isReconSpotted(w, b.team, p.x, p.z) && (
+                      <g fill="none" strokeLinejoin="round">
+                        <polygon
+                          points="0,-15.5 15.5,0 0,15.5 -15.5,0"
+                          stroke="#e3ae2b"
+                          strokeWidth="2.6"
+                        />
+                        <polygon
+                          points="0,-15.5 15.5,0 0,15.5 -15.5,0"
+                          stroke="#08a5c4"
+                          strokeWidth="1.2"
+                        />
+                      </g>
                     )}
 
                     {picked && (
@@ -3409,58 +3948,6 @@ export default function Chart({
                         opacity="0.65"
                       />
                     )}
-
-                    <g transform="translate(0, 18.5)" pointerEvents="none">
-                      <rect
-                        x="-26"
-                        y="-5.5"
-                        width="52"
-                        height={isDuel ? 14.5 : 11}
-                        rx="3"
-                        fill="#f8f2e4"
-                        fillOpacity="0.9"
-                        stroke={
-                          isFoe ? '#b83227' : isSelf ? '#12508a' : '#1c6d8a'
-                        }
-                        strokeWidth="0.7"
-                      />
-                      <text
-                        x="0"
-                        y="2.4"
-                        textAnchor="middle"
-                        fontSize="6.7"
-                        fontWeight="800"
-                        fill={
-                          isFoe ? '#8d1f17' : isSelf ? '#0f3d69' : '#13536b'
-                        }
-                      >
-                        {isSelf
-                          ? `기함 ${meta.name}`
-                          : isFoe
-                            ? `적 ${meta.name}`
-                            : `아군 ${meta.name}`}
-                      </text>
-                      {isDuel && (
-                        <g transform="translate(-20, 5.2)">
-                          <rect
-                            x="0"
-                            y="0"
-                            width="40"
-                            height="2.4"
-                            rx="1"
-                            fill="#d9cfb8"
-                          />
-                          <rect
-                            x="0"
-                            y="0"
-                            width={Math.max(0, (p.hp / p.maxHp) * 40)}
-                            height="2.4"
-                            rx="1"
-                            fill={isFoe ? '#cc3b2e' : '#1b6eb2'}
-                          />
-                        </g>
-                      )}
-                    </g>
                   </g>
                 )
               })}
@@ -3604,6 +4091,431 @@ export default function Chart({
                   })}
                 </g>
               )}
+
+              {/* Airstrikes: launch point → live wing → drop point */}
+              {airstrikes.map((a) => {
+                const foe = a.team !== b.team
+                const ink = foe ? '#d63e31' : '#0a93b5'
+                const dark = foe ? '#7a1710' : '#064c60'
+                if (a.resolved) {
+                  const prog = Math.min(
+                    1,
+                    Math.max(0, (a.age - a.duration) / 1.2),
+                  )
+                  return (
+                    <g
+                      key={'strike-' + a.id}
+                      transform={`translate(${a.tx.toFixed(1)}, ${a.tz.toFixed(1)})`}
+                      opacity={(1 - prog).toFixed(2)}
+                      pointerEvents="none"
+                    >
+                      <circle
+                        r={(5 + prog * 13).toFixed(1)}
+                        fill={a.result === 'hit' ? '#f0a13a' : 'none'}
+                        fillOpacity="0.28"
+                        stroke={a.result === 'hit' ? '#c62828' : ink}
+                        strokeWidth="1.6"
+                        strokeDasharray={a.result === 'hit' ? undefined : '3 3'}
+                      />
+                      {a.result === 'shotdown' && (
+                        <path
+                          d="M -4 -4 L 4 4 M 4 -4 L -4 4"
+                          stroke={dark}
+                          strokeWidth="1.6"
+                          strokeLinecap="round"
+                        />
+                      )}
+                    </g>
+                  )
+                }
+                const pos = airstrikePosition(a)
+                const deg =
+                  (Math.atan2(a.tz - a.z, a.tx - a.x) * 180) / Math.PI
+                return (
+                  <g key={'strike-' + a.id} pointerEvents="none">
+                    <line
+                      x1={a.x}
+                      y1={a.z}
+                      x2={pos.x}
+                      y2={pos.z}
+                      stroke={ink}
+                      strokeWidth="1"
+                      strokeDasharray="2 4"
+                      opacity="0.55"
+                    />
+                    <line
+                      x1={pos.x}
+                      y1={pos.z}
+                      x2={a.tx}
+                      y2={a.tz}
+                      stroke={ink}
+                      strokeWidth="1.5"
+                      strokeDasharray="7 5"
+                      className={reduceFx ? undefined : 'navchart-anim-course'}
+                    />
+                    <g
+                      transform={`translate(${a.tx.toFixed(1)}, ${a.tz.toFixed(1)})`}
+                    >
+                      <circle
+                        r="12"
+                        fill={ink}
+                        fillOpacity="0.14"
+                        stroke={ink}
+                        strokeWidth="1.7"
+                        strokeDasharray="5 3"
+                        className={reduceFx ? undefined : 'navchart-anim-pulse'}
+                      />
+                      <circle r="2" fill={ink} />
+                    </g>
+                    <g
+                      transform={`translate(${pos.x.toFixed(1)}, ${pos.z.toFixed(1)}) rotate(${deg.toFixed(1)})`}
+                    >
+                      {(a.planesLeft > 1 ? [-5.6, 5.6] : [0]).map((off) => (
+                        <g key={off} transform={`translate(0, ${off})`}>
+                          <PlaneGlyph fill={ink} stroke={dark} />
+                        </g>
+                      ))}
+                    </g>
+                  </g>
+                )
+              })}
+
+              {/* AA bursts around intercepted wings */}
+              {aaBursts.map((burst, idx) => (
+                <circle
+                  key={'aa-burst-' + idx}
+                  cx={burst.x}
+                  cy={burst.z}
+                  r={(1.4 + burst.age * 5).toFixed(1)}
+                  fill="#4a4f5c"
+                  opacity={Math.max(0, 0.7 - burst.age * 1.2).toFixed(2)}
+                  pointerEvents="none"
+                />
+              ))}
+
+              {/* Recon floatplanes */}
+              {reconPlanes.map((p) => (
+                <g
+                  key={'recon-' + p.id}
+                  transform={`translate(${p.x.toFixed(1)}, ${p.z.toFixed(1)}) rotate(${reconDeg(p).toFixed(1)})`}
+                  pointerEvents="none"
+                >
+                  <PlaneGlyph
+                    floats
+                    fill={p.team === b.team ? '#fdf3cf' : '#f3b3a8'}
+                    stroke={p.team === b.team ? '#0b6f86' : '#8d1f17'}
+                  />
+                </g>
+              ))}
+
+              {/* LAYER 4 · LABELS. Every ring, smoke, course, bearing text and ship nameplate sits above all ship & plane drawings */}
+              <g pointerEvents="none" fontWeight="800">
+                {smokeLabels.map((l) => (
+                  <text
+                    key={l.key}
+                    className="navchart-halo"
+                    x={l.box.x.toFixed(1)}
+                    y={(l.box.z + 6.4 * 0.35).toFixed(1)}
+                    textAnchor="middle"
+                    fontSize="6.4"
+                    fill={l.fill}
+                  >
+                    {l.text}
+                  </text>
+                ))}
+
+                {showRings && b.hp > 0 && (
+                  <>
+                    {[50, 100, 150, 200].map((r) => (
+                      <text
+                        key={r}
+                        className="navchart-halo"
+                        x={b.x + 3}
+                        y={b.z - r - 2.5}
+                        fontSize="6.4"
+                        fill="#1f536e"
+                      >
+                        {(r * 0.1).toFixed(0)}km
+                      </text>
+                    ))}
+                    {isDuel && (
+                      <text
+                        className="navchart-halo"
+                        x={b.x + myMainRange * 0.68}
+                        y={b.z - myMainRange * 0.72}
+                        fontSize="6.8"
+                        fill="#8f5d0c"
+                      >
+                        {isCarrier ? '작전 반경' : '주포'} {fmtKm(myMainRange)}
+                        km
+                      </text>
+                    )}
+                    {isAsashio && (
+                      <text
+                        className="navchart-halo"
+                        x={b.x - TORP_RANGE * 0.68}
+                        y={b.z - TORP_RANGE * 0.72}
+                        textAnchor="end"
+                        fontSize="6.7"
+                        fill="#0a6b82"
+                      >
+                        어뢰 {fmtKm(TORP_RANGE)}km
+                      </text>
+                    )}
+                  </>
+                )}
+
+                {aaShips.map((p) => {
+                  const r = SHIP_STATS[p.ship].aaRange
+                  const [lx, lz] = aaLabelPos(p)
+                  return (
+                    <text
+                      key={'aa-label-' + p.slot}
+                      className="navchart-halo"
+                      x={lx}
+                      y={lz}
+                      textAnchor="middle"
+                      fontSize="6.4"
+                      fill={p.slot === b.slot ? '#33438f' : '#126b68'}
+                    >
+                      {p.slot === b.slot ? '' : `${SHIP_META[p.ship].name} `}
+                      대공 {fmtKm(r)}km
+                    </text>
+                  )
+                })}
+
+                {supportShips.map((p) => {
+                  const [lx, lz] = supportLabelPos(p)
+                  return (
+                    <text
+                      key={'support-label-' + p.slot}
+                      className="navchart-halo"
+                      x={lx}
+                      y={lz}
+                      textAnchor="middle"
+                      fontSize="6.4"
+                      fill={p.team === b.team ? '#80590a' : '#8d1f17'}
+                    >
+                      {p.team === b.team ? '' : '적 '}지원 갑판{' '}
+                      {fmtKm(SUPPORT_DECK_RADIUS)}km
+                    </text>
+                  )
+                })}
+
+                {capShips.map((p) => (
+                  <text
+                    key={'cap-label-' + p.slot}
+                    className="navchart-halo"
+                    x={p.x}
+                    y={p.z + CAP_RADIUS + 8.5}
+                    textAnchor="middle"
+                    fontSize="6.7"
+                    fill={p.team === b.team ? '#0c4fae' : '#8d1f17'}
+                  >
+                    {p.team === b.team ? '' : '적 '}전투기 초계{' '}
+                    {fmtKm(CAP_RADIUS)}km · {Math.ceil(p.cap)}초
+                  </text>
+                ))}
+
+                {boats.map((p) =>
+                  p.hp > 0 && p.radar > 0 ? (
+                    <text
+                      key={'radar-label-' + p.slot}
+                      className="navchart-halo"
+                      x={p.x}
+                      y={p.z - ESCORT_RADAR_RADIUS - 3.5}
+                      textAnchor="middle"
+                      fontSize="6.7"
+                      fill={p.team === b.team ? '#067684' : '#8d3a31'}
+                    >
+                      레이더 엄호 {fmtKm(ESCORT_RADAR_RADIUS)}km ·{' '}
+                      {Math.ceil(p.radar)}초
+                    </text>
+                  ) : null,
+                )}
+
+                {/* Ship nameplates & HP bars rendered above all ship & plane icons */}
+                {boats.map((p) => {
+                  const isSelf = p.slot === b.slot
+                  const isFoe = p.team !== b.team
+                  const meta = SHIP_META[p.ship]
+                  if (p.hp <= 0) {
+                    return (
+                      <text
+                        key={'ship-label-' + p.slot}
+                        x={p.x}
+                        y={p.z + 10.5}
+                        textAnchor="middle"
+                        fontSize="6.5"
+                        fontWeight="700"
+                        fill="#425563"
+                        opacity="0.55"
+                      >
+                        침몰 ({meta.name})
+                      </text>
+                    )
+                  }
+                  return (
+                    <g
+                      key={'ship-label-' + p.slot}
+                      transform={`translate(${p.x}, ${p.z + 18.5})`}
+                    >
+                      <rect
+                        x="-26"
+                        y="-5.5"
+                        width="52"
+                        height={isDuel ? 14.5 : 11}
+                        rx="3"
+                        fill="#f8f2e4"
+                        fillOpacity="0.9"
+                        stroke={
+                          isFoe ? '#b83227' : isSelf ? '#12508a' : '#1c6d8a'
+                        }
+                        strokeWidth="0.7"
+                      />
+                      <text
+                        x="0"
+                        y="2.4"
+                        textAnchor="middle"
+                        fontSize="6.7"
+                        fontWeight="800"
+                        fill={
+                          isFoe ? '#8d1f17' : isSelf ? '#0f3d69' : '#13536b'
+                        }
+                      >
+                        {isSelf
+                          ? `기함 ${meta.name}`
+                          : isFoe
+                            ? `적 ${meta.name}`
+                            : `아군 ${meta.name}`}
+                      </text>
+                      {isDuel && (
+                        <g transform="translate(-20, 5.2)">
+                          <rect
+                            x="0"
+                            y="0"
+                            width="40"
+                            height="2.4"
+                            rx="1"
+                            fill="#d9cfb8"
+                          />
+                          <rect
+                            x="0"
+                            y="0"
+                            width={Math.max(0, (p.hp / p.maxHp) * 40)}
+                            height="2.4"
+                            rx="1"
+                            fill={isFoe ? '#cc3b2e' : '#1b6eb2'}
+                          />
+                        </g>
+                      )}
+                    </g>
+                  )
+                })}
+
+                {/* Strike & recon timers beside their planes, with a leader when pushed further out */}
+                {planeLabels.map((l) => (
+                  <g key={l.key}>
+                    {l.box.gap > 8 && (
+                      <line
+                        x1={l.x}
+                        y1={l.z}
+                        x2={Math.max(
+                          l.box.x - l.box.hw,
+                          Math.min(l.box.x + l.box.hw, l.x),
+                        )}
+                        y2={Math.max(
+                          l.box.z - l.box.hh,
+                          Math.min(l.box.z + l.box.hh, l.z),
+                        )}
+                        stroke={l.fill}
+                        strokeWidth="0.8"
+                        opacity="0.7"
+                      />
+                    )}
+                    <text
+                      className="navchart-halo"
+                      x={l.box.x.toFixed(1)}
+                      y={(l.box.z + l.size * 0.35).toFixed(1)}
+                      textAnchor="middle"
+                      fontSize={l.size}
+                      fill={l.fill}
+                    >
+                      {l.text}
+                    </text>
+                  </g>
+                ))}
+
+                {b.goal && b.hp > 0 && (
+                  <text
+                    className="navchart-halo"
+                    x={b.goal[0]}
+                    y={b.goal[1] - 10}
+                    textAnchor="middle"
+                    fontSize="7"
+                    fill="#0f4273"
+                  >
+                    침로 {fmtBearing(goalBearingDeg)} · {fmtKm(goalDist)}km
+                  </text>
+                )}
+
+                  {aimPlatePos && (
+                    <g
+                      transform={`translate(${aimPlatePos[0].toFixed(1)}, ${aimPlatePos[1].toFixed(1)})`}
+                    >
+                      <rect
+                        x="-32"
+                        y="-7.5"
+                        width="64"
+                        height="14.5"
+                        rx="7"
+                        fill="#f8f2e4"
+                        fillOpacity="0.94"
+                        stroke={terrainBlocked ? '#b83227' : '#8d3b5c'}
+                        strokeWidth="0.9"
+                      />
+                      <text
+                        x="0"
+                        y="2.3"
+                        textAnchor="middle"
+                        fontSize="6.7"
+                        fontWeight="800"
+                        fill={terrainBlocked ? '#9e231a' : '#732947'}
+                      >
+                        {fmtBearing(aimBearingDeg)} ·{' '}
+                        {(aimDist * 0.1).toFixed(1)}
+                        km
+                      </text>
+                      {(torpOutOfRange || smokeInLine) && (
+                        <g transform="translate(0, 14)">
+                          <rect
+                            x="-37"
+                            y="-6.2"
+                            width="74"
+                            height="12.4"
+                            rx="6"
+                            fill="#f8f2e4"
+                            fillOpacity="0.94"
+                            stroke={torpOutOfRange ? '#b83227' : '#466575'}
+                            strokeWidth="0.85"
+                          />
+                          <text
+                            x="0"
+                            y="2.2"
+                            textAnchor="middle"
+                            fontSize="6.1"
+                            fontWeight="800"
+                            fill={torpOutOfRange ? '#9e231a' : '#2d4d5e'}
+                          >
+                            {torpOutOfRange
+                              ? '어뢰 사거리 밖'
+                              : '연막 차폐 · 명중↓'}
+                          </text>
+                        </g>
+                      )}
+                    </g>
+                  )}
+              </g>
             </g>
 
             {/* ==================== GRADUATED NAUTICAL NEATLINE MARGINS ==================== */}
@@ -4086,6 +4998,40 @@ export default function Chart({
                 <span>워싱턴 레이더 엄호 (7.5km)</span>
               </div>
             </div>
+            <div className="navchart-air">
+              <button
+                type="button"
+                className="navchart-air-toggle"
+                aria-expanded={showAirLegend}
+                onClick={() => setShowAirLegend((v) => !v)}
+              >
+                <span>항공·대공 표시</span>
+                <span aria-hidden="true">{showAirLegend ? '−' : '+'}</span>
+              </button>
+              {showAirLegend && (
+                <ul className="navchart-air-chips">
+                  {(
+                    [
+                      ['aa', '대공 우산'],
+                      ['support', '지원 갑판 8.5km'],
+                      ['cap', '전투기 초계 9.5km'],
+                      ['recon', '정찰 범위 13.5km'],
+                      ['spot', '정찰 포착'],
+                      ['ally', '아군 공습'],
+                      ['foe', '적 공습'],
+                    ] as const
+                  ).map(([kind, label]) => (
+                    <li key={kind}>
+                      <i
+                        className={`navchart-air-dot navchart-air-dot--${kind}`}
+                        aria-hidden="true"
+                      />
+                      {label}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
             <div className="navchart-legend-note">
               연막은 함선을 숨기지 않으며 통과 사격 시 아군·적군 양측 포격
               명중률만 낮춥니다(어뢰 영향 없음). 표기된 수심(m) 및 외곽 연안
@@ -4118,7 +5064,11 @@ export default function Chart({
             className="navchart-btn--fire"
             onClick={() => act('fire')}
             disabled={!canFire}
-            title="조준 중인 대상에게 주포 발사"
+            title={
+              isCarrier
+                ? '조준 중인 대상에게 함재기 출격'
+                : '조준 중인 대상에게 주포 발사'
+            }
             aria-label={fireLabel}
           >
             <Crosshair size={16} />

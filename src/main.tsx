@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from 'react'
 import {
   Anchor,
@@ -37,6 +38,10 @@ import {
   Maximize2,
   Minimize2,
   Eye,
+  Binoculars,
+  ChevronsDown,
+  LifeBuoy,
+  Shield,
 } from 'lucide-react'
 import {
   start,
@@ -71,6 +76,17 @@ import {
   RADAR_DURATION,
   RADAR_RELOAD,
   ESCORT_RADAR_RADIUS,
+  RECON_DURATION,
+  RECON_RELOAD,
+  RECON_RADIUS,
+  CAP_DURATION,
+  CAP_RELOAD,
+  CAP_RADIUS,
+  SUPPORT_RELOAD_BOOST,
+  isCarrierClass,
+  supportAuraSource,
+  isReconSpotted,
+  airstrikePosition,
   type AimTarget,
   type Boat,
   type World,
@@ -99,9 +115,42 @@ const SHIP_MENU_LABEL: Record<ShipClass, string> = {
   iowa: '아이오와',
   washington: '워싱턴',
   tiger: 'HMS 타이거',
+  wasp: '와스프',
   bismarck: '비스마르크',
+  mizuho: '미즈호',
   asashio: '아사시오',
+  taiho: '다이호',
+  shinano: '시나노',
 }
+const ROLE_BADGE: Record<ShipClass, string> = {
+  iowa: '전함',
+  washington: '전함',
+  tiger: '전후 경순양함 (1959)',
+  wasp: '항공모함',
+  bismarck: '전함',
+  mizuho: '수상기 모함',
+  asashio: '구축함',
+  taiho: '항공모함',
+  shinano: '지원 항모',
+}
+const BOOK_BADGE: Partial<Record<ShipClass, [cls: string, text: string]>> = {
+  washington: ['era-dd', '호위 특기 · 레이더 10초 · 7.5km 안의 아군과 공유'],
+  tiger: ['era-postwar', '전후 취역 (1959) · 2차대전 실전 미참가'],
+  wasp: ['era-dd', '항모 특기 · 함재기 출격 · 전투기 엄호 12초'],
+  mizuho: ['era-dd', '정찰 특기 · 수상기 3기가 16초 동안 넓은 바다를 살펴요'],
+  asashio: ['era-dd', '구축함 특기 · 3발 부채꼴 어뢰 (21km) · 연막 전개'],
+  taiho: ['era-dd', '장갑 항모 · 함재기 출격 · 전투기 엄호 12초'],
+  shinano: ['era-dd', '지원 특기 · 8.5km 안의 아군 재장전 35% 가속'],
+}
+// Team sizes the server accepts: the 4 v 5 special operation.
+const TEAM_CAP = [4, 5] as const
+const MAX_AI_OPPONENTS = 4
+const TEAM_SHIPS = ([0, 1] as const).map((t) =>
+  PLAYABLE_SHIPS.filter((id) => SHIP_STATS[id].team === t),
+)
+// Barrels per turret, for the main gun sound. Carriers have no main guns.
+const barrelsPerTurret = (id: ShipClass) =>
+  id === 'iowa' || id === 'washington' ? 3 : 2
 
 // Korean object particle: 을 after a final consonant (워싱턴을), 를 otherwise.
 const withObjectMark = (name: string) =>
@@ -181,6 +230,16 @@ let prevTorpWarn = false
 let prevOutcome: World['outcome'] = 'playing'
 let prevFlash = false
 let prevPlayerHp = 100
+const seenRecon = new Set<number>()
+const seenStrikes = new Set<number>()
+const seenStrikeAlarms = new Set<number>()
+const seenStrikeResults = new Set<number>()
+const seenAaBursts = new Set<string>()
+// Ships seen alive, so each sinking is reported once and late joiners never are.
+const afloat = new Set<number>()
+let rescueNote: { text: string; until: number } | null = null
+let lastFlakFx = 0
+let lastWorldTime = 0
 const sfx = createAudio()
 let muted = false
 let volume = sfx.getVolume()
@@ -207,8 +266,20 @@ const outcomeFor = (worldState: World, team: 0 | 1): World['outcome'] => {
   if (worldState.outcome === 'draw') return 'draw'
   return worldState.winner === team ? 'win' : 'lose'
 }
+const resetAirFeedback = () => {
+  seenRecon.clear()
+  seenStrikes.clear()
+  seenStrikeAlarms.clear()
+  seenStrikeResults.clear()
+  seenAaBursts.clear()
+  afloat.clear()
+  rescueNote = null
+  lastFlakFx = 0
+  lastWorldTime = 0
+}
 const resetFeedback = () => {
   notice = null
+  resetAirFeedback()
   seenLaunched.clear()
   seenResolved.clear()
   seenCrashes.clear()
@@ -285,6 +356,149 @@ function incomingTorpThreat(worldState: World, b: Boat): TorpThreat | null {
     }
   }
   return best
+}
+
+type AirThreat = {
+  eta: number
+  atMe: boolean
+}
+
+// The most urgent enemy wing: one coming for this ship beats one for an ally.
+function incomingAirThreat(worldState: World, b: Boat): AirThreat | null {
+  if (worldState.mode !== 'duel' || b.hp <= 0) return null
+  let best: AirThreat | null = null
+  for (const a of worldState.airstrikes) {
+    if (a.resolved || a.team === b.team) continue
+    const eta = Math.max(0, a.duration - a.age)
+    const atMe =
+      a.targetSlot === b.slot || Math.hypot(a.tx - b.x, a.tz - b.z) <= 45
+    if (!best || (atMe !== best.atMe ? atMe : eta < best.eta))
+      best = { eta, atMe }
+  }
+  return best
+}
+
+// Drop ids that left the world, so a rematch can reuse them.
+function pruneSeen<T>(seen: Set<T>, active: Set<T>) {
+  for (const k of seen) if (!active.has(k)) seen.delete(k)
+}
+
+function airFeedback(now: number, me: Boat) {
+  if (w.time < lastWorldTime - 0.5) resetAirFeedback()
+  lastWorldTime = w.time
+
+  let newRecon = false
+  for (const p of w.reconPlanes) {
+    if (seenRecon.has(p.id)) continue
+    seenRecon.add(p.id)
+    if (p.age > 0.35) continue
+    newRecon = true
+    if (p.from === slot)
+      notice = {
+        text: '수상기 3기 정찰 시작!',
+        tone: 'hit',
+        until: now + 1400,
+      }
+  }
+  if (newRecon) sfx.reconPing()
+  pruneSeen(seenRecon, new Set(w.reconPlanes.map((p) => p.id)))
+
+  const alarmOn =
+    !stopped && !panel && !w.waiting && w.outcome === 'playing' && me.hp > 0
+  for (const a of w.airstrikes) {
+    const mine = a.from === slot
+    const hostile = w.mode === 'duel' && a.team !== me.team
+    if (!seenStrikes.has(a.id)) {
+      seenStrikes.add(a.id)
+      if (!a.resolved && a.age <= 0.35) {
+        sfx.airstrikeLaunch()
+        if (mine)
+          notice = {
+            text: a.kind === 'dive' ? '급강하 편대 출격!' : '뇌격 편대 출격!',
+            tone: 'glance',
+            until: now + 1300,
+          }
+      }
+    }
+    if (hostile && !a.resolved && alarmOn && !seenStrikeAlarms.has(a.id)) {
+      seenStrikeAlarms.add(a.id)
+      sfx.airstrikeAlarm()
+    }
+    if (!a.resolved || seenStrikeResults.has(a.id)) continue
+    seenStrikeResults.add(a.id)
+    if (a.age > a.duration + 0.35) continue
+    const hitMe = a.result === 'hit' && a.hitSlot === me.slot
+    if (a.result === 'hit') {
+      sfx.hit(false, hitMe, Math.hypot(a.tx - me.x, a.tz - me.z), true)
+      if (hitMe) world.shake(0.6)
+    }
+    if (hitMe)
+      notice = {
+        text: '함재기 피격! -' + a.damage,
+        tone: 'hurt',
+        until: now + 1700,
+      }
+    else if (mine)
+      notice =
+        a.result === 'hit'
+          ? {
+              text:
+                w.mode === 'duel'
+                  ? '함재기 명중! -' + a.damage
+                  : '함재기 표적 명중!',
+              tone: 'hit',
+              until: now + 1650,
+            }
+          : a.result === 'shotdown'
+            ? {
+                text: '대공포에 막혔어요! 다시 준비해요',
+                tone: 'miss',
+                until: now + 1650,
+              }
+            : { text: '함재기 공격 빗나감', tone: 'miss', until: now + 1400 }
+    else if (hostile && a.targetSlot === me.slot && me.hp > 0)
+      notice = {
+        text: a.result === 'shotdown' ? '적 함재기 격퇴!' : '함재기 회피 성공!',
+        tone: 'hit',
+        until: now + 1400,
+      }
+  }
+  const strikeIds = new Set(w.airstrikes.map((a) => a.id))
+  pruneSeen(seenStrikes, strikeIds)
+  pruneSeen(seenStrikeAlarms, strikeIds)
+  pruneSeen(seenStrikeResults, strikeIds)
+
+  const bursts = new Set<string>()
+  let newBurst = false
+  for (const f of w.aaBursts) {
+    const key = `${f.from}:${f.x.toFixed(2)}:${f.z.toFixed(2)}`
+    bursts.add(key)
+    if (seenAaBursts.has(key)) continue
+    seenAaBursts.add(key)
+    newBurst = true
+  }
+  pruneSeen(seenAaBursts, bursts)
+  if (newBurst && now - lastFlakFx > 350) {
+    lastFlakFx = now
+    sfx.aaFlak()
+  }
+
+  for (const o of w.boats) {
+    if (o.hp > 0) {
+      afloat.add(o.slot)
+    } else if (afloat.has(o.slot) && o.sunkAge > 0.3) {
+      afloat.delete(o.slot)
+      sfx.rescueChime()
+      rescueNote = {
+        text:
+          o.slot === slot
+            ? '구명보트 진수 · 승무원 구조 완료!'
+            : `${SHIP_SPECS[o.ship].name} 승무원 구조 완료!`,
+        until: now + 2600,
+      }
+    }
+  }
+  pruneSeen(afloat, new Set(w.boats.map((o) => o.slot)))
 }
 
 function TorpedoIcon() {
@@ -815,6 +1029,28 @@ function act(k: string, v?: unknown) {
       return
     v = undefined
   }
+  if (k === 'recon' || k === 'cap') {
+    const selfBoat = me()
+    if (!selfBoat || selfBoat.hp <= 0) return
+    const stat = SHIP_STATS[selfBoat.ship]
+    if (
+      k === 'recon'
+        ? !stat.hasRecon || selfBoat.recon > 0 || selfBoat.reconCd > 0
+        : !stat.hasCap || selfBoat.cap > 0 || selfBoat.capCd > 0
+    )
+      return
+    v = undefined
+  }
+  if (k === 'strikeKind') {
+    const selfBoat = me()
+    if (
+      !selfBoat ||
+      !SHIP_STATS[selfBoat.ship].hasAirstrike ||
+      selfBoat.hp <= 0
+    )
+      return
+    v = selfBoat.strikeKind === 'dive' ? 'torpedo' : 'dive'
+  }
   if (k === 'fire') {
     const selfBoat = me()
     if (selfBoat?.queued && selfBoat.queued.target === target) return
@@ -861,6 +1097,10 @@ async function join(
     })
     r.onMessage('state', (state: World) => {
       if (room !== r) return
+      // A server that has not been updated yet sends no air operations.
+      state.reconPlanes ??= []
+      state.airstrikes ??= []
+      state.aaBursts ??= []
       previous =
         received && state.time > w.time && !state.waiting ? w : undefined
       received = performance.now()
@@ -958,6 +1198,13 @@ function displayState(now: number): World {
         speed: mix(a.speed, b.speed),
         radar: mixTimer(a.radar, b.radar),
         radarCd: mixTimer(a.radarCd, b.radarCd),
+        recon: mixTimer(a.recon, b.recon),
+        reconCd: mixTimer(a.reconCd, b.reconCd),
+        cap: mixTimer(a.cap, b.cap),
+        capCd: mixTimer(a.capCd, b.capCd),
+        strikeKind: b.strikeKind,
+        // Only counts up while sunk, so a drop means the ship is back in play.
+        sunkAge: b.sunkAge > a.sunkAge ? mix(a.sunkAge, b.sunkAge) : b.sunkAge,
         turrets,
         elev,
       }
@@ -999,6 +1246,34 @@ function displayState(now: number): World {
         radius: mix(p.radius, s.radius),
       }
     }),
+    reconPlanes: w.reconPlanes.map((r) => {
+      const p = prev.reconPlanes.find((o) => o.id === r.id)
+      if (!p) return { ...r, age: Math.max(0, r.age - backDt) }
+      return {
+        ...r,
+        x: mix(p.x, r.x),
+        z: mix(p.z, r.z),
+        originX: mix(p.originX, r.originX),
+        originZ: mix(p.originZ, r.originZ),
+        age: mix(p.age, r.age),
+      }
+    }),
+    airstrikes: w.airstrikes.map((a) => {
+      // A finished wing stays at its end point: never rewind it into flight.
+      if (a.resolved) return { ...a, age: Math.max(a.duration, a.age - backDt) }
+      const p = prev.airstrikes.find((o) => o.id === a.id)
+      if (!p) return { ...a, age: Math.max(0, a.age - backDt) }
+      return {
+        ...a,
+        tx: mix(p.tx, a.tx),
+        tz: mix(p.tz, a.tz),
+        age: mix(p.age, a.age),
+      }
+    }),
+    aaBursts: w.aaBursts.map((f) => ({
+      ...f,
+      age: Math.max(0, f.age - backDt),
+    })),
   }
 }
 
@@ -1018,11 +1293,9 @@ function frame(now: number) {
           const dist = Math.hypot(s.x - playerBoat.x, s.z - playerBoat.z)
           if (s.caliber === 'secondary') {
             sfx.secondarySalvo(dist)
-          } else {
+          } else if (!shooter || !isCarrierClass(shooter.ship)) {
             sfx.salvo(
-              shooter?.ship === 'iowa' || shooter?.ship === 'washington'
-                ? 3
-                : 2,
+              shooter ? barrelsPerTurret(shooter.ship) : 2,
               dist,
               s.team !== playerTeam,
               s.salvo === 'broadside',
@@ -1226,6 +1499,7 @@ function frame(now: number) {
         }
       }
     }
+    airFeedback(now, playerBoat)
     const hasTorpThreat =
       !stopped &&
       !panel &&
@@ -1273,6 +1547,7 @@ function frame(now: number) {
     }
   }
   if (notice && now >= notice.until) notice = null
+  if (rescueNote && now >= rescueNote.until) rescueNote = null
   const myOutcome = w.waiting ? 'playing' : outcomeFor(w, playerTeam)
   if (prevOutcome === 'playing' && myOutcome !== 'playing') {
     sfx.outcome(myOutcome)
@@ -1356,6 +1631,11 @@ addEventListener('keydown', (e) => {
     return
   }
   if (panel) return
+  // T and E do whatever the current ship's own tactical buttons do.
+  const own = me()
+  const stat = own && SHIP_STATS[own.ship]
+  const weaponKey = stat?.hasAirstrike ? 'strikeKind' : 'torpedo'
+  const supportKey = stat?.hasCap ? 'cap' : stat?.hasRecon ? 'recon' : 'radar'
   const key =
     (
       {
@@ -1364,16 +1644,16 @@ addEventListener('keydown', (e) => {
         p: 'pause',
         r: 'reset',
         f: 'scout',
-        t: 'torpedo',
+        t: weaponKey,
         g: 'smoke',
-        e: 'radar',
+        e: supportKey,
       } as Record<string, string>
     )[e.key.toLowerCase()] ??
     (
       {
-        KeyT: 'torpedo',
+        KeyT: weaponKey,
         KeyG: 'smoke',
-        KeyE: 'radar',
+        KeyE: supportKey,
       } as Record<string, string>
     )[e.code]
   if (key) {
@@ -1381,6 +1661,74 @@ addEventListener('keydown', (e) => {
     act(key)
   }
 })
+
+// Recon and fighter cover: a timed effect whose cooldown runs from activation.
+function SupportButton({
+  cls,
+  icon,
+  prefix,
+  label,
+  hint,
+  active,
+  cd,
+  duration,
+  reload,
+  disabled,
+  onUse,
+}: {
+  cls: string
+  icon: ReactNode
+  prefix: string
+  label: string
+  hint: string
+  active: number
+  cd: number
+  duration: number
+  reload: number
+  disabled: boolean
+  onUse: () => void
+}) {
+  const on = active > 0
+  const waiting = !on && cd > 0
+  const status = on
+    ? `${Math.ceil(active)}초`
+    : waiting
+      ? `${Math.ceil(cd)}초`
+      : '(E)'
+  return (
+    <button
+      className={`dd-btn ${cls}${on ? ' support-active' : ''}`}
+      title={hint}
+      aria-label={`${prefix}${label}${waiting ? ' 대기' : ''} ${status}`}
+      onClick={onUse}
+      disabled={disabled || on || waiting}
+    >
+      {icon}
+      <span>
+        <span className="lbl-long">{prefix}</span>
+        {label}
+      </span>
+      <span className={'btn-meta' + (waiting ? ' meta-cd' : '')}>{status}</span>
+      {(on || waiting) && (
+        <span className="cd-bar" aria-hidden="true">
+          <span
+            style={{
+              width:
+                Math.max(
+                  0,
+                  Math.min(
+                    100,
+                    (on ? active / duration : 1 - cd / (reload - duration)) *
+                      100,
+                  ),
+                ) + '%',
+            }}
+          />
+        </span>
+      )}
+    </button>
+  )
+}
 
 function CrewForm({ defaultShip }: { defaultShip: ShipClass }) {
   const [createMode, setCreateMode] = useState<CreateMode>('training')
@@ -1489,6 +1837,17 @@ function App() {
       pendingFocus = true
     }
   }, [panel, bookShip, bookTab, bookInfoOpen, bookFocusTick])
+  const bookTabs = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    // Keep the chosen ship visible when the tab strip scrolls sideways.
+    const strip = bookTabs.current
+    const tab = strip?.querySelector<HTMLElement>('.active')
+    if (strip && tab)
+      strip.scrollLeft +=
+        tab.getBoundingClientRect().left -
+        strip.getBoundingClientRect().left -
+        (strip.clientWidth - tab.offsetWidth) / 2
+  }, [panel, bookShip, bookTab, bookInfoOpen])
   const b = me()
   const isDuelState = w.mode === 'duel'
   const lobbyState = !!room && isDuelState && w.waiting
@@ -1534,6 +1893,7 @@ function App() {
   const humanTeam0 = humans.filter((o) => o.team === 0)
   const humanTeam1 = humans.filter((o) => o.team === 1)
   const hasAi = w.boats.some((o) => o.ai !== null)
+  const aiCount = Math.min(MAX_AI_OPPONENTS, humans.length)
   const isPveReady =
     (humanTeam0.length > 0 && humanTeam1.length === 0) ||
     (humanTeam1.length > 0 && humanTeam0.length === 0)
@@ -1549,6 +1909,9 @@ function App() {
   const hasScout = SHIP_STATS[b.ship].hasScout
   const isAsashio = b.ship === 'asashio'
   const hasRadar = SHIP_STATS[b.ship].hasRadar
+  const isCarrier = isCarrierClass(b.ship)
+  const hasRecon = SHIP_STATS[b.ship].hasRecon
+  const diving = b.strikeKind === 'dive'
   // The cooldown runs from activation, so 14 s are left when the radar ends.
   const radarText =
     b.radar > 0
@@ -1571,6 +1934,15 @@ function App() {
     : w.targets[target]?.hp
       ? w.targets[target]
       : null
+  const supportTag = supportAuraSource(w, b) && (
+    <span className="tag-support">
+      지원 갑판 가속 (+{Math.round(SUPPORT_RELOAD_BOOST * 100)}%)
+    </span>
+  )
+  const reconTag = targetPos &&
+    isReconSpotted(w, b.team, targetPos.x, targetPos.z) && (
+      <span className="tag-recon">미즈호 정찰 포착</span>
+    )
   const distToTarget = targetPos
     ? Math.hypot(targetPos.x - b.x, targetPos.z - b.z)
     : Infinity
@@ -1582,8 +1954,10 @@ function App() {
     isNormal && !!enemy && enemy.hp > 0 && distToEnemy > maxGunRange
   const tooClose =
     isNormal && !!enemy && enemy.hp > 0 && distToEnemy < minGunRange
+  // Planes fly over the islands that stop shells.
   const terrainBlocked =
     isDuel &&
+    !isCarrier &&
     !!enemy &&
     enemy.hp > 0 &&
     isShotBlockedByTerrain(
@@ -1642,13 +2016,21 @@ function App() {
     ? (() => {
         const sec = Math.max(1, Math.ceil(torpThreat.eta))
         if (Math.abs(torpThreat.rel) < 0.48)
-          return `앞에서 어뢰! (${sec}초) 옆으로 크게 꺾어요`
+          return `적 어뢰 접근! 앞쪽 (${sec}초) 옆으로 크게 꺾어요`
         if (Math.abs(torpThreat.rel) > Math.PI - 0.48)
-          return `뒤에서 어뢰! (${sec}초) 옆으로 크게 꺾어요`
+          return `적 어뢰 접근! 뒤쪽 (${sec}초) 옆으로 크게 꺾어요`
         return torpThreat.rel > 0
-          ? `오른쪽 어뢰! (${sec}초) 방향을 크게 꺾어요`
-          : `왼쪽 어뢰! (${sec}초) 방향을 크게 꺾어요`
+          ? `적 어뢰 접근! 오른쪽 (${sec}초) 크게 꺾어요`
+          : `적 어뢰 접근! 왼쪽 (${sec}초) 크게 꺾어요`
       })()
+    : null
+  const airThreat =
+    myOutcome === 'playing' && !overlayOpen && !stopped
+      ? incomingAirThreat(w, b)
+      : null
+  const airThreatText = airThreat
+    ? `적 함재기 접근! (${Math.max(1, Math.ceil(airThreat.eta))}초) ` +
+      (airThreat.atMe ? '방향을 크게 꺾어요' : '우리 편을 지켜요')
     : null
   const torpCd = b.torpReload ?? 0
   const smokeCd = b.smokeReload ?? 0
@@ -1699,26 +2081,30 @@ function App() {
     danger?: boolean
   } | null = torpThreatText
     ? { text: torpThreatText, tone: 'torp-warn', danger: true }
-    : incoming
-      ? { text: '적 포탄 접근! 선회로 회피', tone: 'warn', danger: true }
-      : photoView
-        ? null
-        : now < fsTipUntil
-          ? {
-              text: "브라우저 '공유 → 홈 화면에 추가'로 전체화면을 쓸 수 있어요",
-              tone: 'miss',
-            }
-          : stopped
-            ? null
-            : room && isDuel && b.hp <= 0 && myOutcome === 'playing'
-              ? { text: '전투 불능 · 아군 관전 중', tone: 'miss' }
-              : notice
-                ? { text: notice.text, tone: notice.tone }
-                : cancelMsg
-                  ? { text: cancelMsg, tone: 'glance' }
-                  : harborMsg
-                    ? { text: harborMsg.text, tone: harborMsg.tone }
-                    : null
+    : airThreatText
+      ? { text: airThreatText, tone: 'air-warn', danger: true }
+      : incoming
+        ? { text: '적 포탄 접근! 선회로 회피', tone: 'warn', danger: true }
+        : photoView
+          ? null
+          : now < fsTipUntil
+            ? {
+                text: "브라우저 '공유 → 홈 화면에 추가'로 전체화면을 쓸 수 있어요",
+                tone: 'miss',
+              }
+            : stopped
+              ? null
+              : rescueNote
+                ? { text: rescueNote.text, tone: 'rescue' }
+                : room && isDuel && b.hp <= 0 && myOutcome === 'playing'
+                  ? { text: '전투 불능 · 아군 관전 중', tone: 'miss' }
+                  : notice
+                    ? { text: notice.text, tone: notice.tone }
+                    : cancelMsg
+                      ? { text: cancelMsg, tone: 'glance' }
+                      : harborMsg
+                        ? { text: harborMsg.text, tone: harborMsg.tone }
+                        : null
 
   const hintBaseEligible =
     !overlayOpen &&
@@ -1728,6 +2114,7 @@ function App() {
     !b.goal &&
     b.speed === 0 &&
     !w.shots.length &&
+    !w.airstrikes.length &&
     (isDuel ? w.time < 6 : hit === 0 && b.flight === 0)
   const hintEndAt =
     hintDismissAt !== null
@@ -1740,6 +2127,7 @@ function App() {
       now >= hintStartAt + HINT_DURATION_MS - HINT_FADE_MS)
 
   const activeSpec = SHIP_SPECS[bookShip]
+  const bookBadge = BOOK_BADGE[bookShip]
   const activePart =
     bookTab !== 'overview' && bookTab !== 'compare'
       ? SHIP_PARTS[bookShip].find((p) => p.id === bookTab)
@@ -1788,7 +2176,7 @@ function App() {
               <button
                 type="button"
                 className="flight-entry"
-                title="항공모함 출격 훈련 (와스프 · 다이호)"
+                title="항공모함 출격 훈련 (와스프·다이호·시나노)"
                 onClick={() => act('carrier')}
               >
                 <Plane />
@@ -1800,7 +2188,7 @@ function App() {
                 <button
                   type="button"
                   className={shipMenu ? 'active' : ''}
-                  title="함선 선택 (5척)"
+                  title="함선 선택 (9척)"
                   aria-expanded={shipMenu}
                   aria-haspopup="menu"
                   onClick={() => act('shipMenu')}
@@ -1810,38 +2198,24 @@ function App() {
                 </button>
                 {shipMenu && (
                   <div className="ship-pop" role="menu" aria-label="함선 선택">
-                    <div className="ship-group">
-                      <small>A팀</small>
-                      {(['iowa', 'washington', 'tiger'] as const).map((id) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className={ship === id ? 'active' : ''}
-                          onClick={() => act('ship', id)}
-                        >
-                          <span>{SHIP_MENU_LABEL[id]}</span>
-                          <em>
-                            {id === 'tiger'
-                              ? '전후 경순양함'
-                              : SHIP_SPECS[id].role}
-                          </em>
-                        </button>
-                      ))}
-                    </div>
-                    <div className="ship-group">
-                      <small>B팀</small>
-                      {(['bismarck', 'asashio'] as const).map((id) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className={ship === id ? 'active' : ''}
-                          onClick={() => act('ship', id)}
-                        >
-                          <span>{SHIP_MENU_LABEL[id]}</span>
-                          <em>{SHIP_SPECS[id].role}</em>
-                        </button>
-                      ))}
-                    </div>
+                    {TEAM_SHIPS.map((ids, t) => (
+                      <div className="ship-group" key={t}>
+                        <small>
+                          {t === 0 ? 'A팀' : 'B팀'} ({ids.length}척)
+                        </small>
+                        {ids.map((id) => (
+                          <button
+                            key={id}
+                            type="button"
+                            className={ship === id ? 'active' : ''}
+                            onClick={() => act('ship', id)}
+                          >
+                            <span>{SHIP_MENU_LABEL[id]}</span>
+                            <em>{ROLE_BADGE[id].replace(' (1959)', '')}</em>
+                          </button>
+                        ))}
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
@@ -2150,9 +2524,11 @@ function App() {
                             : '사정권'}
                       </span>
                     )}
-                    <span className={arc === 'broadside' ? 'tag-gold' : ''}>
-                      {arcLabel}
-                    </span>
+                    {!isCarrier && (
+                      <span className={arc === 'broadside' ? 'tag-gold' : ''}>
+                        {arcLabel}
+                      </span>
+                    )}
                     {terrainBlocked && (
                       <span className="tag-warn">산악 차폐</span>
                     )}
@@ -2160,6 +2536,8 @@ function App() {
                       <span className="tag-smoke">연막 · 쌍방 명중↓</span>
                     )}
                     {radarTag}
+                    {reconTag}
+                    {supportTag}
                     {(weather === 'storm' || weather === 'typhoon') && (
                       <span className="tag-warn">
                         {weather === 'typhoon'
@@ -2189,12 +2567,14 @@ function App() {
                   </i>
                 ))}
               </div>
-              {(smokeOnLine || radarTag) && (
+              {(smokeOnLine || radarTag || reconTag || supportTag) && (
                 <div className="tactics">
                   {smokeOnLine && (
                     <span className="tag-smoke">연막 · 주포 명중↓</span>
                   )}
                   {radarTag}
+                  {reconTag}
+                  {supportTag}
                 </div>
               )}
             </>
@@ -2207,10 +2587,10 @@ function App() {
             className={'alert ' + activeAlert.tone}
             role={activeAlert.danger ? 'alert' : 'status'}
           >
-            {activeAlert.danger && (
-              <AlertTriangle
-                size={activeAlert.tone === 'torp-warn' ? 18 : 17}
-              />
+            {activeAlert.danger ? (
+              <AlertTriangle size={activeAlert.tone === 'warn' ? 17 : 18} />
+            ) : (
+              activeAlert.tone === 'rescue' && <LifeBuoy size={18} />
             )}
             {activeAlert.text}
           </div>
@@ -2219,9 +2599,11 @@ function App() {
       {hintVisible && (
         <div className={hintFading ? 'hint hint-fading' : 'hint'}>
           {isDuel
-            ? isNormal
-              ? '사정권 안에서 측면을 돌려 일제 사격하세요'
-              : '붉은 원을 보고 선회해 포탄을 피하세요'
+            ? isCarrier
+              ? '적함을 고르고 함재기를 출격시키세요'
+              : isNormal
+                ? '사정권 안에서 측면을 돌려 일제 사격하세요'
+                : '붉은 원을 보고 선회해 포탄을 피하세요'
             : '바다를 눌러 이동 · 드래그로 둘러보기'}
         </div>
       )}
@@ -2234,15 +2616,24 @@ function App() {
             <b>{mySpec.name}</b>
             <span>
               <Navigation size={15} />{' '}
-              {Math.round((b.speed / FULL_SPEED) * mySpec.gameSpeedKn)} kn
-              &nbsp; · &nbsp;{' '}
+              {Math.round(
+                (b.speed / (SHIP_STATS[b.ship].topSpeed || 1)) *
+                  SHIP_SPECS[b.ship].speedKn,
+              )}{' '}
+              kn &nbsp; · &nbsp;{' '}
               {String(
                 ((Math.round((b.yaw * 180) / Math.PI + 90) % 360) + 360) % 360,
               ).padStart(3, '0')}
               °
             </span>
           </section>
-          <nav className={isAsashio || hasRadar ? 'has-dd-tools' : undefined}>
+          <nav
+            className={
+              isAsashio || hasRadar || hasRecon || isCarrier
+                ? 'has-dd-tools'
+                : undefined
+            }
+          >
             <button title="함선 대백과" onClick={() => act('book')}>
               <BookOpen />
               대백과
@@ -2256,50 +2647,57 @@ function App() {
               정지
             </button>
             <div className="fire-wrap">
-              <div className="turret-hud" aria-live="polite">
-                <span className="turret-dots" title="포탑 조준 상태">
-                  {Array.from({ length: turretCount }, (_, i) => {
-                    const cls = tStatus.ready.includes(i)
-                      ? 'ready'
-                      : tStatus.reachable.includes(i)
-                        ? 'turning'
-                        : 'blocked'
-                    return <span key={i} className={'turret-dot ' + cls} />
-                  })}
-                </span>
-                {tStatus.turning && (
-                  <span className="turret-label">포탑이 돌고 있어요</span>
-                )}
-                {tStatus.queued && (
-                  <span className="queue-track">
-                    <span
-                      className="queue-fill"
-                      style={{
-                        width:
-                          Math.max(
-                            0,
-                            Math.min(100, (tStatus.ttl / QUEUE_TTL) * 100),
-                          ) + '%',
-                      }}
-                    />
+              {!isCarrier && (
+                <div className="turret-hud" aria-live="polite">
+                  <span className="turret-dots" title="포탑 조준 상태">
+                    {Array.from({ length: turretCount }, (_, i) => {
+                      const cls = tStatus.ready.includes(i)
+                        ? 'ready'
+                        : tStatus.reachable.includes(i)
+                          ? 'turning'
+                          : 'blocked'
+                      return <span key={i} className={'turret-dot ' + cls} />
+                    })}
                   </span>
-                )}
-              </div>
+                  {tStatus.turning && (
+                    <span className="turret-label">포탑이 돌고 있어요</span>
+                  )}
+                  {tStatus.queued && (
+                    <span className="queue-track">
+                      <span
+                        className="queue-fill"
+                        style={{
+                          width:
+                            Math.max(
+                              0,
+                              Math.min(100, (tStatus.ttl / QUEUE_TTL) * 100),
+                            ) + '%',
+                        }}
+                      />
+                    </span>
+                  )}
+                </div>
+              )}
               <button
-                className={'fire' + (tStatus.queued ? ' queued' : '')}
+                className={
+                  'fire' +
+                  (isCarrier ? ' launch' : tStatus.queued ? ' queued' : '')
+                }
                 onClick={() => act('fire')}
                 disabled={fireDisabled}
               >
-                <Crosshair />
+                {isCarrier ? <Plane /> : <Crosshair />}
                 {b.reload > 0
                   ? Math.ceil(b.reload) + '초'
                   : outOfRange
                     ? '사거리 밖'
                     : tooClose
                       ? '근접 사각'
-                      : tStatus.queued
-                        ? '발사 예약됨'
-                        : '주포 발사'}
+                      : isCarrier
+                        ? '함재기 출격'
+                        : tStatus.queued
+                          ? '발사 예약됨'
+                          : '주포 발사'}
               </button>
             </div>
             {isAsashio && (
@@ -2427,6 +2825,53 @@ function App() {
                 )}
               </button>
             )}
+            {isCarrier && (
+              <button
+                className={'dd-btn kind-btn' + (diving ? ' kind-dive' : '')}
+                title="다음 출격 기종 바꾸기: 뇌격(어뢰) ↔ 급강하(폭탄) · 단축키 T"
+                aria-label={
+                  diving
+                    ? '급강하 (T) · 뇌격으로 바꾸기'
+                    : '뇌격 (T) · 급강하로 바꾸기'
+                }
+                onClick={() => act('strikeKind')}
+                disabled={blocked || overlayOpen || b.hp <= 0}
+              >
+                {diving ? <ChevronsDown /> : <TorpedoIcon />}
+                <span>{diving ? '급강하' : '뇌격'}</span>
+                <span className="btn-meta">(T)</span>
+              </button>
+            )}
+            {isCarrier && (
+              <SupportButton
+                cls="cap-btn"
+                icon={<Shield />}
+                prefix={b.ship === 'shinano' ? '지원 갑판 · ' : '전투기 '}
+                label="엄호"
+                hint={`전투기 엄호 (${CAP_DURATION}초 · 부른 뒤 ${CAP_RELOAD}초마다 · ${(CAP_RADIUS * 0.1).toFixed(1)}km 안의 적 함재기를 막아요 · 단축키 E)`}
+                active={b.cap}
+                cd={b.capCd}
+                duration={CAP_DURATION}
+                reload={CAP_RELOAD}
+                disabled={blocked || overlayOpen || b.hp <= 0}
+                onUse={() => act('cap')}
+              />
+            )}
+            {hasRecon && (
+              <SupportButton
+                cls="recon-btn"
+                icon={<Binoculars />}
+                prefix="수상기 "
+                label="정찰"
+                hint={`수상기 3기 정찰 (${RECON_DURATION}초 · 부른 뒤 ${RECON_RELOAD}초마다 · 찾아낸 적을 우리 편 모두가 더 정확히 겨눠요 · 단축키 E)`}
+                active={b.recon}
+                cd={b.reconCd}
+                duration={RECON_DURATION}
+                reload={RECON_RELOAD}
+                disabled={blocked || overlayOpen || b.hp <= 0}
+                onUse={() => act('recon')}
+              />
+            )}
             {hasScout && (
               <button
                 onClick={() => act('scout')}
@@ -2497,15 +2942,17 @@ function App() {
                       strokeWidth={3}
                       strokeDasharray="10 8"
                     />
-                    <circle
-                      cx={b.x}
-                      cy={b.z}
-                      r={minGunRange}
-                      fill="none"
-                      stroke="#ff7c6688"
-                      strokeWidth={2.5}
-                      strokeDasharray="6 6"
-                    />
+                    {minGunRange > 0 && (
+                      <circle
+                        cx={b.x}
+                        cy={b.z}
+                        r={minGunRange}
+                        fill="none"
+                        stroke="#ff7c6688"
+                        strokeWidth={2.5}
+                        strokeDasharray="6 6"
+                      />
+                    )}
                   </>
                 )}
                 {isAsashio && b.hp > 0 && (
@@ -2534,6 +2981,20 @@ function App() {
                       />
                     ),
                 )}
+                {w.reconPlanes
+                  .filter((p) => p.team === b.team)
+                  .map((p) => (
+                    <circle
+                      key={'rc-' + p.id}
+                      cx={p.x}
+                      cy={p.z}
+                      r={RECON_RADIUS}
+                      fill="#8fd0ff14"
+                      stroke="#8fd0ff88"
+                      strokeWidth={2}
+                      strokeDasharray="4 8"
+                    />
+                  ))}
                 {(w.smokes ?? []).map((sm, idx) => (
                   <circle
                     key={'sm-' + idx}
@@ -2563,6 +3024,27 @@ function App() {
                         strokeWidth={hostile ? 4.5 : 3.5}
                         strokeLinecap="round"
                       />
+                    )
+                  })}
+                {w.airstrikes
+                  .filter((a) => !a.resolved)
+                  .map((a) => {
+                    const p = airstrikePosition(a)
+                    const color = a.team !== b.team ? '#ff5c4d' : '#ffe08a'
+                    return (
+                      <g key={'as-' + a.id}>
+                        <line
+                          x1={p.x}
+                          y1={p.z}
+                          x2={a.tx}
+                          y2={a.tz}
+                          stroke={color}
+                          strokeOpacity={0.6}
+                          strokeWidth={2.5}
+                          strokeDasharray="5 6"
+                        />
+                        <circle cx={p.x} cy={p.z} r={7} fill={color} />
+                      </g>
                     )
                   })}
               </svg>
@@ -2699,7 +3181,7 @@ function App() {
                   type="button"
                   className="book-btn tour-entry"
                   aria-label="3D 전시실 열기"
-                  title="3D 전시실 · 5척 비교와 단면"
+                  title="3D 전시실 · 9척 비교와 단면"
                   onClick={() => act('museum')}
                 >
                   <Ship />
@@ -2783,6 +3265,7 @@ function App() {
                 </div>
 
                 <div
+                  ref={bookTabs}
                   className="book-switch"
                   role="group"
                   aria-label="함선 전환 및 비교"
@@ -2812,6 +3295,19 @@ function App() {
 
                 {bookTab === 'compare' ? (
                   <div className="compare">
+                    <div className="cmp-roles">
+                      {PLAYABLE_SHIPS.map((id) => (
+                        <span
+                          key={id}
+                          className={
+                            SHIP_STATS[id].team === 0 ? 'role-a' : 'role-b'
+                          }
+                        >
+                          <b>{SHIP_MENU_LABEL[id]}</b>
+                          {ROLE_BADGE[id]}
+                        </span>
+                      ))}
+                    </div>
                     {(
                       [
                         [
@@ -2831,13 +3327,22 @@ function App() {
                           4,
                           (id: ShipClass) => SHIP_STATS[id].turrets.length,
                           (id: ShipClass) =>
-                            `${SHIP_STATS[id].turrets.length}기`,
+                            isCarrierClass(id)
+                              ? '함재기로 공격'
+                              : `${SHIP_STATS[id].turrets.length}기`,
                         ],
                         [
-                          '게임 사거리',
+                          '게임 대공 방어',
+                          2.5,
+                          (id: ShipClass) => SHIP_STATS[id].aaPower,
+                          (id: ShipClass) => SHIP_STATS[id].aaPower.toFixed(1),
+                        ],
+                        [
+                          '게임 사거리 (항모는 함재기)',
                           32,
-                          (id: ShipClass) => SHIP_SPECS[id].gameRangeKm,
-                          (id: ShipClass) => `${SHIP_SPECS[id].gameRangeKm}km`,
+                          (id: ShipClass) => mainRange(id) / 10,
+                          (id: ShipClass) =>
+                            `${(mainRange(id) / 10).toFixed(1)}km`,
                         ],
                       ] as const
                     ).map(([label, maxVal, getter, fmtVal]) => (
@@ -2873,9 +3378,17 @@ function App() {
                       <span className="era-badge era-dd">
                         아사시오: 3발 부채꼴 어뢰 (21km) · 연막 전개 가능
                       </span>
+                      <span className="era-badge era-dd">
+                        미즈호: 수상기 3기 정찰 · 우리 편 조준을 도와요
+                      </span>
+                      <span className="era-badge era-dd">
+                        시나노: 8.5km 안의 아군 재장전 35% 가속
+                      </span>
                     </div>
                     <p className="cmp-note cmp-duo">
-                      <b>아이오와(고속 장거리) vs 워싱턴(근접 호위·SG 레이더)</b>
+                      <b>
+                        아이오와(고속 장거리) vs 워싱턴(근접 호위·SG 레이더)
+                      </b>
                       <br />
                       아이오와는 더 빠르고 멀리 쏴요. 워싱턴은 더 튼튼하고 잘
                       돌며, 레이더로 가까운 친구의 포탄까지 잘 모이게 도와줘요.
@@ -2907,19 +3420,12 @@ function App() {
                         : `${SHIP_MENU_LABEL[bookShip]} (${activeSpec.year})`}
                     </h2>
                     <div className="book-badges">
-                      {bookShip === 'tiger' && (
-                        <span className="era-badge era-postwar">
-                          전후 취역 (1959) · 2차대전 실전 미참가
-                        </span>
-                      )}
-                      {bookShip === 'washington' && (
-                        <span className="era-badge era-dd">
-                          호위 특기 · 레이더 10초 · 7.5km 안의 아군과 공유
-                        </span>
-                      )}
-                      {bookShip === 'asashio' && (
-                        <span className="era-badge era-dd">
-                          구축함 특기 · 3발 부채꼴 어뢰 (21km) · 연막 전개
+                      <span className="era-badge era-role">
+                        {ROLE_BADGE[bookShip]}
+                      </span>
+                      {bookBadge && (
+                        <span className={'era-badge ' + bookBadge[0]}>
+                          {bookBadge[1]}
                         </span>
                       )}
                       <div className="spec-chip">
@@ -3017,8 +3523,9 @@ function App() {
                     {myOutcome === 'win'
                       ? w.boats.length > 2
                         ? '적 함대를 제압했어요.'
-                        : (enemySpec ? withObjectMark(enemySpec.name) : '적함을') +
-                          ' 제압했어요.'
+                        : (enemySpec
+                            ? withObjectMark(enemySpec.name)
+                            : '적함을') + ' 제압했어요.'
                       : myOutcome === 'draw'
                         ? '양측이 동시에 전투력을 잃었어요.'
                         : '다음에는 붉은 예고 원을 보고 선회해 보세요.'}
@@ -3027,6 +3534,12 @@ function App() {
                     명중 {b.score}발 · 남은 내구도 {b.hp} · {Math.round(w.time)}
                     초
                   </p>
+                  {w.boats.some((o) => o.hp <= 0) && (
+                    <p className="rescue-line">
+                      <LifeBuoy size={16} />
+                      구명보트 진수 · 승무원 구조 완료!
+                    </p>
+                  )}
                   <div className="reselect-box">
                     <small>다음 판 함선 선택</small>
                     <div className="join-grid">
@@ -3062,7 +3575,7 @@ function App() {
                                 )
                                 .join(' · ')
                             : humans.length > 0
-                              ? `AI 함대 ${humans.length}척 자동 편성`
+                              ? `AI 함대 ${aiCount}척 자동 편성`
                               : '비어 있음'}
                         </span>
                         <span>
@@ -3076,7 +3589,7 @@ function App() {
                                 )
                                 .join(' · ')
                             : humans.length > 0
-                              ? `AI 함대 ${humans.length}척 자동 편성`
+                              ? `AI 함대 ${aiCount}척 자동 편성`
                               : '비어 있음'}
                         </span>
                       </div>
@@ -3247,7 +3760,8 @@ function App() {
                     return (
                       <div key={t} className="team-col">
                         <b>
-                          {t === 0 ? 'A팀' : 'B팀'} ({list.length}/4)
+                          {t === 0 ? 'A팀' : 'B팀'} ({list.length}/{TEAM_CAP[t]}
+                          )
                         </b>
                         {list.map((o) => (
                           <div key={o.slot} className="team-member">
@@ -3259,7 +3773,7 @@ function App() {
                         {list.length === 0 &&
                           (humans.length > 0 ? (
                             <div className="team-ai">
-                              AI 함대 {humans.length}척 자동 편성
+                              AI 함대 {aiCount}척 자동 편성
                             </div>
                           ) : (
                             <div className="team-empty">비어 있음</div>
@@ -3272,7 +3786,7 @@ function App() {
                   <div className="pve-banner">
                     AI 협동전 · {humanTeam0.length > 0 ? 'A팀' : 'B팀'}(
                     {humans.length}) vs {humanTeam0.length > 0 ? 'B팀' : 'A팀'}{' '}
-                    AI({humans.length})
+                    AI({aiCount})
                   </div>
                 )}
                 <div className="join-opts">
@@ -3294,14 +3808,18 @@ function App() {
                   <div className="join-row">
                     <button
                       className={b.team === 0 ? 'active' : ''}
-                      disabled={b.team !== 0 && humanTeam0.length >= 4}
+                      disabled={
+                        b.team !== 0 && humanTeam0.length >= TEAM_CAP[0]
+                      }
                       onClick={() => room?.send('team', 0)}
                     >
                       A팀
                     </button>
                     <button
                       className={b.team === 1 ? 'active' : ''}
-                      disabled={b.team !== 1 && humanTeam1.length >= 4}
+                      disabled={
+                        b.team !== 1 && humanTeam1.length >= TEAM_CAP[1]
+                      }
                       onClick={() => room?.send('team', 1)}
                     >
                       B팀
@@ -3338,8 +3856,8 @@ function App() {
                     <h2>사격 훈련과 해전</h2>
                     {!room && (
                       <p>
-                        <b>항모</b>에서 와스프·다이호 출격 훈련을 시작해요. 함선
-                        5척과 항공모함을 구석구석 살펴보려면{' '}
+                        <b>항모</b>에서 와스프·다이호·시나노 출격 훈련을 시작해요.
+                        함선 9척을 구석구석 살펴보려면{' '}
                         <b>대백과 → 3D 전시실</b>을 눌러요. 돌아올 때까지 혼자
                         하던 전투는 멈춰요.
                       </p>
@@ -3388,14 +3906,21 @@ function App() {
                       24초 뒤에 다시 쓸 수 있어요.
                     </p>
                     <p>
+                      <b>9척 함대(A 4척 / B 5척)</b>: 미즈호는 <b>정찰(E)</b>로
+                      우리 편의 조준을 돕고, 항모는 <b>출격</b>·<b>엄호(E)</b>·
+                      <b>기종 전환(T)</b>을 써요. 적 함재기는 모든 배가{' '}
+                      <b>대공 방어</b>로 막고, 전투 불능이 된 배의 승무원은{' '}
+                      <b>구명보트</b>로 모두 구조돼요.
+                    </p>
+                    <p>
                       해전에서 적함과 <b>충돌</b>하면 상대 속도에 따라 양쪽
                       내구도가 깎이고 배가 밀려나요. 아군이나 협동 훈련에서는
                       피해 없이 살짝 밀려나요.
                     </p>
                     <p>
-                      <b>대백과</b>에서 두 함선의 노란 점을 눌러 부위별 설명과
-                      제원 비교를 볼 수 있으며, 싱글 전투 중 열어도 내구도와
-                      장전이 유지돼요.
+                      <b>대백과</b>에서 함선의 노란 점을 눌러 부위별 설명과 제원
+                      비교를 볼 수 있으며, 싱글 전투 중 열어도 내구도와 장전이
+                      유지돼요.
                     </p>
                     <p>
                       <b>함께하기</b> 대기실에서 모두가 한 팀에 모이면 AI 함대가
@@ -3403,7 +3928,8 @@ function App() {
                       다음 판 함선을 바로 바꿀 수 있어요.
                     </p>
                     <p>
-                      M 해도　 R 시점 복귀　 F 수상기　 T 어뢰　 G 연막　 E 레이더
+                      M 해도　 R 시점 복귀　 F 수상기　 T 어뢰·기종　 G 연막　 E
+                      레이더·정찰·엄호
                       <br />
                       {room
                         ? '함께 플레이할 때는 시간이 계속 흘러요.'

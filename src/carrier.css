@@ -166,7 +166,7 @@
   letter-spacing: 0.4px;
 }
 
-/* Carrier Switcher Pill (Wasp CV-18 A팀 <-> Taiho B팀) */
+/* Carrier Switcher Pill (Wasp CV-18 A팀 | Taiho B팀 | Shinano B팀) */
 .carrier-ops .carrier-ship-switch {
   pointer-events: auto;
   display: inline-flex;
@@ -582,7 +582,7 @@
 .carrier-ops .helm-rudder-group {
   flex: 1;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: 1fr auto 1fr;
   gap: 4px;
 }
 
@@ -592,8 +592,18 @@
   border-radius: 10px;
   font-size: 12px;
   gap: 3px;
+  white-space: nowrap;
   box-shadow: none;
   backdrop-filter: none;
+}
+
+.carrier-ops .carrier-helm-panel .helm-rudder-group button {
+  min-width: 0;
+  padding-inline: 4px;
+}
+
+.carrier-ops .carrier-helm-panel button svg {
+  flex-shrink: 0;
 }
 
 .carrier-ops .helm-wind-btn {
@@ -692,6 +702,22 @@
   background: rgba(11, 40, 64, 0.95);
   border-color: var(--c-gold);
   color: var(--c-gold);
+}
+
+/* Shinano support-deck fast maintenance badge */
+.carrier-ops .carrier-fast-maint {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: 900;
+  white-space: nowrap;
+  color: #06281f;
+  background: linear-gradient(90deg, var(--c-mint), #c9ffe9);
+  border: 1px solid #e4fff6;
+  box-shadow: 0 0 18px rgba(94, 242, 194, 0.55);
 }
 
 /* Bottom Command Dock */
@@ -959,6 +985,98 @@
   color: var(--c-gold);
 }
 
+/* Laptop widths (1280, 1366, 1440...): keep the three-carrier top bar on one row */
+@media (min-width: 961px) and (max-width: 1500px) {
+  .carrier-ops .carrier-weather-btn .w-cue {
+    display: none;
+  }
+
+  .carrier-ops .carrier-top,
+  .carrier-ops .carrier-brand-group,
+  .carrier-ops .carrier-top-right {
+    flex-wrap: nowrap;
+  }
+
+  .carrier-ops .carrier-brand-group,
+  .carrier-ops .carrier-title-card,
+  .carrier-ops .carrier-title-text {
+    min-width: 0;
+  }
+
+  .carrier-ops .carrier-ship-switch,
+  .carrier-ops .carrier-weather-btn,
+  .carrier-ops .carrier-top-right {
+    flex-shrink: 0;
+  }
+
+  .carrier-ops .carrier-top-right > * {
+    white-space: nowrap;
+  }
+
+  /* Last resort for long scores: the title shortens instead of the bar wrapping */
+  .carrier-ops .carrier-title-text h1,
+  .carrier-ops .carrier-title-text span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+@media (min-width: 961px) and (max-width: 1399px) {
+  .carrier-ops .carrier-pause-label {
+    display: none;
+  }
+
+  .carrier-ops .carrier-brand-group {
+    gap: 8px;
+  }
+
+  .carrier-ops .carrier-title-card {
+    gap: 9px;
+    padding: 6px 12px 6px 8px;
+  }
+
+  .carrier-ops .carrier-crest {
+    width: 38px;
+    height: 38px;
+  }
+
+  .carrier-ops .carrier-title-text h1 {
+    font-size: 17px;
+  }
+
+  .carrier-ops .carrier-title-text span {
+    font-size: 11.5px;
+    letter-spacing: 0;
+  }
+
+  .carrier-ops .carrier-ship-switch button {
+    font-size: 12.5px;
+    padding: 6px 9px;
+  }
+
+  .carrier-ops .carrier-top-right {
+    gap: 6px;
+  }
+
+  .carrier-ops .carrier-top-right button,
+  .carrier-ops .carrier-score-pill {
+    padding: 8px 12px;
+  }
+}
+
+@media (min-width: 961px) and (max-width: 1199px) {
+  .carrier-ops .carrier-ship-switch .sw-full,
+  .carrier-ops .carrier-score-pill .score-sorties,
+  .carrier-ops .carrier-score-pill .sep {
+    display: none;
+  }
+
+  .carrier-ops .carrier-ship-switch .sw-short {
+    display: inline;
+  }
+}
+
 /* Tablet & Compact Responsive Breakpoints */
 @media (max-width: 960px) {
   .carrier-ops .carrier-title-text h1 {
@@ -1198,6 +1316,10 @@
     border-radius: 8px;
   }
 
+  .carrier-ops .helm-rudder-group {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
   .carrier-ops .helm-tip {
     display: none;
   }
@@ -1237,6 +1359,11 @@
   .carrier-ops .carrier-banner {
     padding: 8px 14px;
     font-size: 14px;
+  }
+
+  .carrier-ops .carrier-fast-maint {
+    padding: 6px 12px;
+    font-size: 13px;
   }
 
   .carrier-ops .carrier-launch-dock {
@@ -1486,6 +1613,14 @@
     border-radius: 7px;
   }
 
+  .carrier-ops .helm-rudder-group {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .carrier-ops .helm-rudder-group svg {
+    display: none;
+  }
+
   .carrier-ops .carrier-cam-stack {
     width: 118px;
     max-width: none;
@@ -1519,6 +1654,11 @@
   .carrier-ops .carrier-banner {
     padding: 5px 12px;
     font-size: 13px;
+  }
+
+  .carrier-ops .carrier-fast-maint {
+    padding: 4px 11px;
+    font-size: 12px;
   }
 
   .carrier-ops .carrier-bottom {

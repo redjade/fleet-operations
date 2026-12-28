@@ -28,7 +28,7 @@ import {
   SHIP_SPECS,
   type ShipModel,
 } from './ship'
-import { PLAYABLE_SHIPS, SHIP_STATS, type ShipClass } from './sim'
+import { SHIP_STATS, SURFACE_SHIPS, type ShipClass } from './sim'
 import {
   CARRIER_DECKS,
   CARRIER_SPECS,
@@ -36,7 +36,7 @@ import {
   createWarplane,
   type CarrierId,
   type CarrierModel,
-  type WarplaneModel,
+  type WarplaneFaction,
 } from './taiho'
 import './museum.css'
 
@@ -50,6 +50,9 @@ type UnderwaterFocus = 'full' | 'props' | 'bow'
 type CutawayZoneId =
   'armor' | 'ammo-fore' | 'boiler' | 'engine' | 'crew' | 'steering'
 type WalkStopId = 'bow' | 'turret' | 'bridge' | 'stern'
+// Carriers have their own exhibit; the surface hall never builds or selects one
+type SurfaceShip = Exclude<ShipClass, CarrierId>
+type DetailedShip = 'iowa' | 'bismarck'
 
 interface MuseumProps {
   ship: ShipClass
@@ -112,12 +115,25 @@ const HUMAN_HEIGHT_U = HUMAN_HEIGHT_M * UNITS_PER_METER
 const EYE_HEIGHT_M = 1.56
 const EYE_HEIGHT_U = EYE_HEIGHT_M * UNITS_PER_METER
 
-// Carrier comparison layout constants (true scale at 32 / 270.4 units/meter)
-const CARRIER_WASP_Z = -6.2
-const CARRIER_TAIHO_Z = 6.2
+// Carrier comparison layout (true scale at 32 / 270.4 units/meter)
+const MUSEUM_CARRIERS: readonly CarrierId[] = ['shinano', 'wasp', 'taiho']
+const CARRIER_RULER_Z = -3.1
 const CARRIER_LIFT_CYCLE_S = 6.4
 
+function isCarrierId(kind: ShipClass): kind is CarrierId {
+  return kind === 'wasp' || kind === 'taiho' || kind === 'shinano'
+}
+
+function isSurfaceShip(kind: ShipClass): kind is SurfaceShip {
+  return !isCarrierId(kind)
+}
+
+const MUSEUM_SURFACE_SHIPS: readonly SurfaceShip[] =
+  SURFACE_SHIPS.filter(isSurfaceShip)
+
+// ship.ts builds every surface hull at true scale except Bismarck, which fills the full 32 units
 function shipScale(kind: ShipClass): number {
+  if (isCarrierId(kind)) return carrierScale(kind)
   return kind === 'bismarck' ? BISMARCK_LEN_M / IOWA_LEN_M : 1.0
 }
 
@@ -125,25 +141,35 @@ function shipSternAlignX(kind: ShipClass): number {
   return -16 + HULL_PROFILES[kind].halfLength * shipScale(kind)
 }
 
-function hasDetailedInterior(kind: ShipClass): boolean {
+function hasDetailedInterior(kind: ShipClass): kind is DetailedShip {
   return kind === 'iowa' || kind === 'bismarck'
 }
 
+// Lane of each ship in its own exhibit: A team on -Z and B team on +Z of the surface ruler,
+// and the three carriers side by side in the carrier hall (Wasp outermost, so its port lift shows)
 const SCALE_SHIP_Z: Record<ShipClass, number> = {
-  iowa: -3.6,
-  washington: -8.6,
-  tiger: -13.4,
-  bismarck: 3.8,
-  asashio: 8.1,
+  iowa: -4.6,
+  washington: -11.0,
+  tiger: -16.8,
+  bismarck: 4.8,
+  mizuho: 10.6,
+  asashio: 15.2,
+  wasp: -8.6,
+  shinano: 2.2,
+  taiho: 9.0,
 }
 
-// Deck spot (ship-local x, z) for the 1.65m human beside each ship's main turret
+// Deck spot (ship-local x, z) for the 1.65m human: beside the main turret, or on the flight deck
 const SCALE_HUMAN_XZ: Record<ShipClass, [number, number]> = {
   iowa: [9.6, 1.18],
   washington: [7.6, 1.2],
   tiger: [5.6, 0.72],
   bismarck: [10.55, 1.2],
+  mizuho: [7.4, 0.62],
   asashio: [3.8, 0.44],
+  wasp: [1.35, -1.12],
+  taiho: [1.15, -1.12],
+  shinano: [1.15, -1.45],
 }
 
 // Bulbous bow push along x and z
@@ -153,6 +179,11 @@ const BOW_BULB: Record<ShipClass, [number, number]> = {
   bismarck: [0.16, 0.06],
   tiger: [0.09, 0.035],
   asashio: [0.04, 0.015],
+  mizuho: [0.05, 0.02],
+  // taiho.ts lofts complete carrier hulls, bow included
+  wasp: [0, 0],
+  taiho: [0, 0],
+  shinano: [0, 0],
 }
 
 const PROPULSION_TEXT: Record<
@@ -184,6 +215,26 @@ const PROPULSION_TEXT: Record<
     title: '고속 구축함 2축 프로펠러와 중앙타',
     desc: '아사시오는 날렵한 구축함 선체 아래 2개의 고속 청동 프로펠러와 중앙 방향타를 갖춰 35노트로 빠르게 달렸어요.',
   },
+  mizuho: {
+    pin: '2축 프로펠러 · 중앙타',
+    title: '디젤 엔진이 돌리는 2축 프로펠러와 중앙타',
+    desc: '미즈호는 증기 터빈 대신 디젤 엔진으로 2개의 프로펠러를 돌려 22노트로 달렸어요. 날씬한 선체 끝에는 방향타가 있어 배의 방향을 바꿔요. 전시 모형은 가운데 방향타 하나로 단순하게 표현했어요.',
+  },
+  wasp: {
+    pin: '4축 프로펠러',
+    title: '4개의 프로펠러로 33노트',
+    desc: '와스프는 증기 터빈으로 4개의 프로펠러를 돌려 33노트로 달렸어요.',
+  },
+  taiho: {
+    pin: '4축 프로펠러',
+    title: '4개의 프로펠러로 33노트',
+    desc: '다이호는 증기 터빈으로 4개의 프로펠러를 돌려 33노트로 달렸어요.',
+  },
+  shinano: {
+    pin: '4축 프로펠러',
+    title: '야마토 선체를 미는 4개의 프로펠러',
+    desc: '시나노는 야마토급 전함의 넓은 선체를 4개의 프로펠러로 밀어 27노트를 내도록 만들어졌어요.',
+  },
 }
 
 const MUSEUM_SHIP_LABELS: Record<ShipClass, string> = {
@@ -192,6 +243,52 @@ const MUSEUM_SHIP_LABELS: Record<ShipClass, string> = {
   tiger: 'HMS 타이거',
   bismarck: '비스마르크',
   asashio: '아사시오',
+  mizuho: '미즈호',
+  wasp: '와스프',
+  taiho: '다이호',
+  shinano: '시나노',
+}
+
+// Planes, crew and plaques dressing each carrier (deck spots are carrier-local x, z)
+const CARRIER_EXHIBIT: Record<
+  CarrierId,
+  {
+    faction: WarplaneFaction
+    deckPlane: [number, number]
+    plaque: string
+    accent: string
+    lift: string
+    deck: string
+    armored: boolean
+  }
+> = {
+  shinano: {
+    faction: 'ijn',
+    deckPlane: [2.2, -0.42],
+    plaque: '야마토 선체 · 폭 36.3m',
+    accent: '#ffd166',
+    lift: '중앙 승강기',
+    deck: '강철 장갑 갑판',
+    armored: true,
+  },
+  wasp: {
+    faction: 'usn',
+    deckPlane: [2.4, -0.35],
+    plaque: '목재 갑판 · 좌현 외측 승강기',
+    accent: '#7be3ff',
+    lift: '좌현 외측 승강기',
+    deck: '목재 갑판',
+    armored: false,
+  },
+  taiho: {
+    faction: 'ijn',
+    deckPlane: [2.2, -0.32],
+    plaque: '강철 장갑 갑판 · 중앙 승강기',
+    accent: '#ff9e7d',
+    lift: '중앙 승강기',
+    deck: '강철 장갑 갑판',
+    armored: true,
+  },
 }
 
 function carrierScale(id: CarrierId): number {
@@ -226,7 +323,12 @@ function keelDepthAt(x: number, kind: ShipClass): number {
   )
 }
 
-function getCutawayZones(kind: ShipClass): CutawayZoneMeta[] {
+// Zone and walk-stop ids for ships whose interior is not modelled yet; their text is never shown
+function detailShip(kind: ShipClass): DetailedShip {
+  return hasDetailedInterior(kind) ? kind : 'iowa'
+}
+
+function getCutawayZones(kind: DetailedShip): CutawayZoneMeta[] {
   const isIowa = kind === 'iowa'
   return [
     {
@@ -296,7 +398,7 @@ function getCutawayZones(kind: ShipClass): CutawayZoneMeta[] {
   ]
 }
 
-function getWalkStops(kind: ShipClass): WalkStopMeta[] {
+function getWalkStops(kind: DetailedShip): WalkStopMeta[] {
   const isIowa = kind === 'iowa'
   return [
     {
@@ -497,40 +599,51 @@ function createRulerTexture(ownedTextures: Set<T.Texture>): T.CanvasTexture {
     if (major) {
       ctx.fillStyle = '#fff5d4'
       ctx.font = '900 44px "Malgun Gothic", sans-serif'
-      // 250m sits left of its tick, clear of the 251.0m post and the 270.4m label
-      ctx.textAlign = m === 0 ? 'left' : m === 250 ? 'right' : 'center'
-      ctx.fillText(`${m}m`, m === 0 ? x + 8 : m === 250 ? x - 12 : x, 144)
+      // Numbers step aside where a ship mark stands close to their tick
+      const align =
+        m === 0 || m === 200 ? 'left' : m === 250 ? 'right' : 'center'
+      ctx.textAlign = align
+      ctx.fillText(
+        `${m}m`,
+        align === 'left' ? x + 8 : align === 'right' ? x - 12 : x,
+        144,
+      )
     }
   }
-  // Exact 5-ship length marks on the 0m-270m ruler
-  const asashioX = SHIP_SPECS.asashio.lengthM * pxPerM
-  ctx.fillStyle = '#ffd166'
-  ctx.fillRect(asashioX - 3, 25, 6, 206)
-  ctx.font = '900 24px "Malgun Gothic", sans-serif'
-  ctx.textAlign = 'right'
-  ctx.fillText('118.0m 아사시오', asashioX - 8, 198)
-
-  const tigerX = SHIP_SPECS.tiger.lengthM * pxPerM
-  ctx.fillStyle = '#6cf0c2'
-  ctx.fillRect(tigerX - 3, 25, 6, 206)
-  ctx.textAlign = 'right'
-  ctx.fillText('169.3m 타이거', tigerX - 8, 82)
-
-  const washingtonX = SHIP_SPECS.washington.lengthM * pxPerM
-  ctx.fillStyle = '#a9c8ff'
-  ctx.fillRect(washingtonX - 3, 25, 6, 206)
-  ctx.fillText('222.1m 워싱턴', washingtonX - 8, 82)
-
-  const bisX = BISMARCK_LEN_M * pxPerM
-  ctx.fillStyle = '#ff9878'
-  ctx.fillRect(bisX - 3, 25, 6, 206)
-  // 22px on a tick-free strip keeps this label between the 222.1m mark and 250m tick
-  ctx.fillStyle = '#0d2336'
-  ctx.fillRect(washingtonX + 4, 190, bisX - washingtonX - 16, 41)
-  ctx.fillStyle = '#ff9878'
-  ctx.font = '900 22px "Malgun Gothic", sans-serif'
-  ctx.textAlign = 'right'
-  ctx.fillText('251.0m 비스마르크', bisX - 16, 212)
+  // Exact 6-ship length marks. Each label clears the ticks behind it, and 222.1m reads to the
+  // right of its own mark so it never touches the 200m tick.
+  const marks: [
+    ShipClass,
+    string,
+    string,
+    number,
+    number,
+    'left' | 'right',
+  ][] = [
+    ['asashio', '아사시오', '#ffd166', 24, 205, 'right'],
+    ['tiger', '타이거', '#6cf0c2', 24, 82, 'right'],
+    ['mizuho', '미즈호', '#ffb3d1', 22, 205, 'right'],
+    ['washington', '워싱턴', '#a9c8ff', 24, 82, 'left'],
+    ['bismarck', '비스마르크', '#ff9878', 22, 212, 'right'],
+  ]
+  for (const [id, name, color, size, y, align] of marks) {
+    const x = SHIP_SPECS[id].lengthM * pxPerM
+    const text = `${SHIP_SPECS[id].lengthM.toFixed(1)}m ${name}`
+    ctx.font = `900 ${size}px "Malgun Gothic", sans-serif`
+    const w = ctx.measureText(text).width
+    const tx = align === 'left' ? x + 10 : x - (id === 'bismarck' ? 16 : 10)
+    ctx.fillStyle = '#0d2336'
+    ctx.fillRect(
+      (align === 'left' ? tx : tx - w) - 4,
+      y < 128 ? 25 : y - size,
+      w + 8,
+      y < 128 ? y - 17 : 231 - y + size,
+    )
+    ctx.fillStyle = color
+    ctx.fillRect(x - 3, 25, 6, 206)
+    ctx.textAlign = align
+    ctx.fillText(text, tx, y)
+  }
 
   // Two lines right of the 251.0m mark, below the 3D length-difference bar
   ctx.fillStyle = '#7be3ff'
@@ -584,23 +697,46 @@ function createCarrierRulerTexture(
       ctx.fillStyle = '#fff5d4'
       ctx.font = '900 44px "Malgun Gothic", sans-serif'
       ctx.textAlign = m === 0 ? 'right' : 'center'
-      ctx.fillText(`${m}m`, m === 0 ? x - 8 : x, 144)
+      ctx.fillText(
+        `${m}m`,
+        m === 0 ? x - 8 : m === 250 ? x - 8 : x,
+        144,
+      )
     }
   }
 
-  // Exact 260.6m Taiho & 265.8m Wasp markers
-  const taihoX = mToX(CARRIER_SPECS.taiho.lengthM)
-  ctx.fillStyle = '#ff9878'
-  ctx.fillRect(taihoX - 3, 25, 6, 206)
-  ctx.font = '900 26px "Malgun Gothic", sans-serif'
+  // Exact 260.6m Taiho, 265.8m Wasp & 266.0m Shinano markers. Taiho is labelled beside its own end
+  // post. Wasp and Shinano differ by only 0.2m, so their marks touch: both labels sit inboard of
+  // the yellow end posts, cleanly clear of both the 250m and 200m numbers, with leaders back to the mark.
+  ctx.font = '900 32px "Malgun Gothic", sans-serif'
   ctx.textAlign = 'left'
-  ctx.fillText('260.6m 다이호', taihoX + 10, 82)
+  const markLabel = (id: CarrierId) =>
+    `${CARRIER_SPECS[id].lengthM.toFixed(1)}m ${CARRIER_SPECS[id].name}`
+  const inboardX = 246
 
-  const waspX = mToX(CARRIER_SPECS.wasp.lengthM)
-  ctx.fillStyle = '#7be3ff'
-  ctx.fillRect(waspX - 3, 25, 6, 206)
-  ctx.textAlign = 'left'
-  ctx.fillText('265.8m 와스프', waspX + 10, 198)
+  const taihoX = mToX(CARRIER_SPECS.taiho.lengthM)
+  ctx.fillStyle = '#0d2336'
+  ctx.fillRect(taihoX, 25, ctx.measureText(markLabel('taiho')).width + 22, 65)
+  ctx.fillRect(28, 158, 444, 73)
+  ctx.fillStyle = CARRIER_EXHIBIT.taiho.accent
+  ctx.fillRect(taihoX - 1, 25, 4, 80)
+  ctx.fillText(markLabel('taiho'), taihoX + 14, 72)
+
+  // [id, text baseline, leader height]
+  const longRows: [CarrierId, number, number][] = [
+    ['shinano', 142, 172],
+    ['wasp', 214, 202],
+  ]
+  for (const [id, y, leadY] of longRows) {
+    const x = mToX(CARRIER_SPECS[id].lengthM)
+    const elbowX = inboardX - 12
+    const midY = y - 12
+    ctx.fillStyle = CARRIER_EXHIBIT[id].accent
+    ctx.fillRect(id === 'shinano' ? x - 4 : x - 1, 25, 4, 206)
+    ctx.fillRect(x, leadY - 2, elbowX - x, 4)
+    ctx.fillRect(elbowX - 4, Math.min(midY, leadY) - 2, 4, Math.abs(leadY - midY) + 4)
+    ctx.fillText(markLabel(id), inboardX, y)
+  }
 
   const tex = new T.CanvasTexture(c)
   tex.colorSpace = T.SRGBColorSpace
@@ -624,13 +760,18 @@ function createPlaqueTexture(
   ctx.strokeStyle = accent
   ctx.lineWidth = 6
   ctx.strokeRect(4, 4, 504, 136)
-  ctx.fillStyle = accent
-  ctx.font = '900 46px "Malgun Gothic", sans-serif'
   ctx.textAlign = 'center'
-  ctx.fillText(title, 256, 66)
+  const line = (text: string, weight: number, size: number, y: number) => {
+    const font = (px: number) => `${weight} ${px}px "Malgun Gothic", sans-serif`
+    ctx.font = font(size)
+    const w = ctx.measureText(text).width
+    if (w > 474) ctx.font = font(Math.floor((size * 474) / w))
+    ctx.fillText(text, 256, y)
+  }
+  ctx.fillStyle = accent
+  line(title, 900, 46, 66)
   ctx.fillStyle = '#e8f5fc'
-  ctx.font = '700 28px "Malgun Gothic", sans-serif'
-  ctx.fillText(subtitle, 256, 114)
+  line(subtitle, 700, 28, 114)
   const tex = new T.CanvasTexture(c)
   tex.colorSpace = T.SRGBColorSpace
   tex.anisotropy = 4
@@ -871,7 +1012,7 @@ function buildPropeller(
 }
 
 function buildUnderwaterHull(
-  kind: ShipClass,
+  kind: SurfaceShip,
   clipPlanes: T.Plane[],
   ownedMaterials: Set<T.Material>,
   ownedTextures: Set<T.Texture>,
@@ -1216,6 +1357,41 @@ function buildUnderwaterHull(
     )
     stock.position.set(-9.08, -0.68, 0)
     group.add(stock)
+  } else if (kind === 'mizuho') {
+    // Mizuho: diesel twin screws on long exposed shafts + single centerline rudder
+    for (const side of [-1, 1]) {
+      const shaft = new T.Mesh(
+        new T.CylinderGeometry(0.03, 0.03, 2.7, 10),
+        shaftMat,
+      )
+      shaft.rotation.z = Math.PI / 2
+      shaft.position.set(-7.95, -0.97, side * 0.44)
+      group.add(shaft)
+
+      const strut = new T.Mesh(
+        new T.CylinderGeometry(0.02, 0.02, 0.34, 8),
+        hullRedMat,
+      )
+      strut.position.set(-9.02, -0.84, side * 0.37)
+      strut.rotation.x = side * 0.42
+      group.add(strut)
+
+      const prop = buildPropeller(3, 0.2, bronzeMat)
+      prop.position.set(-9.32, -0.97, side * 0.44)
+      group.add(prop)
+      propellers.push(prop)
+    }
+    const rudder = new T.Mesh(new T.BoxGeometry(0.58, 0.44, 0.075), hullRedMat)
+    rudder.position.set(-10.35, -0.9, 0)
+    rudder.castShadow = true
+    group.add(rudder)
+
+    const stock = new T.Mesh(
+      new T.CylinderGeometry(0.034, 0.034, 0.28, 10),
+      shaftMat,
+    )
+    stock.position.set(-10.24, -0.66, 0)
+    group.add(stock)
   } else {
     // Asashio: high-speed twin-shaft destroyer propulsion + single centerline rudder
     for (const side of [-1, 1]) {
@@ -1257,7 +1433,7 @@ function buildUnderwaterHull(
 }
 
 function buildCutawayInterior(
-  kind: ShipClass,
+  kind: DetailedShip,
   ownedMaterials: Set<T.Material>,
 ): { group: T.Group; glowMeshes: T.Mesh[]; spinningShafts: T.Object3D[] } {
   const group = new T.Group()
@@ -1879,118 +2055,108 @@ function disposeObjectGeometries(root: T.Object3D) {
 
 interface CarrierComparisonRig {
   group: T.Group
-  wasp: CarrierModel
-  taiho: CarrierModel
-  waspLiftPlane: WarplaneModel
-  taihoLiftPlane: WarplaneModel
-  deckPlanes: WarplaneModel[]
+  models: Record<CarrierId, CarrierModel>
+  plaques: T.Group
   ownedMaterials: Set<T.Material>
   ownedTextures: Set<T.Texture>
+}
+
+// One carrier at true scale, stern on the 0m line, dressed with planes and 1.65m crew
+function addCarrierToRig(
+  id: CarrierId,
+  group: T.Group,
+  plaques: T.Group,
+  ownedMaterials: Set<T.Material>,
+  ownedTextures: Set<T.Texture>,
+): CarrierModel {
+  const s = carrierScale(id)
+  const deck = CARRIER_DECKS[id]
+  const show = CARRIER_EXHIBIT[id]
+  const model = createCarrier(id)
+
+  const wrapper = new T.Group()
+  wrapper.position.set(carrierXOffset(id), 0, SCALE_SHIP_Z[id])
+  const inner = new T.Group()
+  inner.scale.setScalar(s)
+  inner.add(model.root)
+  wrapper.add(inner)
+  group.add(wrapper)
+
+  // Folded-wing torpedo bomber riding flush on the elevator platform
+  const liftPlane = createWarplane('torpedo', show.faction)
+  liftPlane.fold(1)
+  liftPlane.gear(true)
+  model.lift.add(liftPlane.root)
+
+  // Everything on the flight deck hangs off `roof`, so the cutaway hides it too
+  const deckPlane = createWarplane('dive', show.faction)
+  deckPlane.fold(0)
+  deckPlane.gear(true)
+  deckPlane.root.position.set(show.deckPlane[0], deck.deckY, show.deckPlane[1])
+  model.roof.add(deckPlane.root)
+
+  const addHuman = (
+    parent: T.Object3D,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    lead = true,
+  ) => {
+    const human = buildHumanSilhouette(
+      HUMAN_HEIGHT_U / s,
+      lead ? 0xffc41f : 0xffb319,
+      lead ? 0xf59e0b : 0xea8c00,
+      ownedMaterials,
+      lead,
+    )
+    human.position.set(x, y, z)
+    human.rotation.y = yaw
+    parent.add(human)
+  }
+  const [humanX, humanZ] = SCALE_HUMAN_XZ[id]
+  addHuman(model.roof, humanX, deck.deckY, humanZ, 0.55)
+  // Hangar crew, so the cutaway keeps its human scale
+  addHuman(model.root, -0.4, deck.hangarY, -0.55, 0.4)
+  if (id === 'wasp') {
+    addHuman(model.roof, -0.62, deck.deckY, -1.52, -2.3, false)
+  }
+
+  // Name plaque beyond the bow, upright for the port (-Z) hero camera
+  const plaqueMat = new T.MeshBasicMaterial({
+    map: createPlaqueTexture(
+      `${CARRIER_SPECS[id].name} ${CARRIER_SPECS[id].code} (${CARRIER_SPECS[id].lengthM.toFixed(1)}m)`,
+      show.plaque,
+      show.accent,
+      ownedTextures,
+    ),
+  })
+  ownedMaterials.add(plaqueMat)
+  const plaqueGeo = new T.PlaneGeometry(6.6, 1.86)
+  plaqueGeo.rotateX(-Math.PI / 2)
+  plaqueGeo.rotateY(Math.PI)
+  const plaque = new T.Mesh(plaqueGeo, plaqueMat)
+  plaque.position.set(20.3, 0.06, SCALE_SHIP_Z[id])
+  plaques.add(plaque)
+
+  return model
 }
 
 function buildCarrierComparisonRig(): CarrierComparisonRig {
   const group = new T.Group()
   const ownedMaterials = new Set<T.Material>()
   const ownedTextures = new Set<T.Texture>()
+  const plaques = new T.Group()
+  group.add(plaques)
+  const add = (id: CarrierId) =>
+    addCarrierToRig(id, group, plaques, ownedMaterials, ownedTextures)
+  const models: Record<CarrierId, CarrierModel> = {
+    shinano: add('shinano'),
+    wasp: add('wasp'),
+    taiho: add('taiho'),
+  }
 
-  // 1. USS Wasp (CV-18, 265.8m) on outer -Z side so its port (-Z) deck-edge elevator faces cleanly outward
-  const waspS = carrierScale('wasp')
-  const waspXOff = carrierXOffset('wasp')
-  const wasp = createCarrier('wasp')
-  const waspWrapper = new T.Group()
-  waspWrapper.position.set(waspXOff, 0, CARRIER_WASP_Z)
-  const waspInner = new T.Group()
-  waspInner.scale.setScalar(waspS)
-  waspInner.add(wasp.root)
-  waspWrapper.add(waspInner)
-  group.add(waspWrapper)
-
-  // Folded-wing USN torpedo bomber riding cleanly flush on Wasp's deck-edge elevator
-  const waspLiftPlane = createWarplane('torpedo', 'usn')
-  waspLiftPlane.fold(1)
-  waspLiftPlane.gear(true)
-  waspLiftPlane.root.position.set(0, 0, 0)
-  wasp.lift.add(waspLiftPlane.root)
-
-  // Unfolded USN dive bomber + 1.65m human silhouettes on Wasp flight deck (inside roof so cutaway hides cleanly)
-  const waspDeckPlane = createWarplane('dive', 'usn')
-  waspDeckPlane.fold(0)
-  waspDeckPlane.gear(true)
-  waspDeckPlane.root.position.set(2.4, CARRIER_DECKS.wasp.deckY, -0.35)
-  wasp.roof.add(waspDeckPlane.root)
-
-  const waspDeckHuman = buildHumanSilhouette(
-    HUMAN_HEIGHT_U / waspS,
-    0xffc41f,
-    0xf59e0b,
-    ownedMaterials,
-    true,
-  )
-  waspDeckHuman.position.set(1.35, CARRIER_DECKS.wasp.deckY, -1.12)
-  waspDeckHuman.rotation.y = 0.55
-  wasp.roof.add(waspDeckHuman)
-
-  const waspLiftCrew = buildHumanSilhouette(
-    HUMAN_HEIGHT_U / waspS,
-    0xffb319,
-    0xea8c00,
-    ownedMaterials,
-    false,
-  )
-  waspLiftCrew.position.set(-0.62, CARRIER_DECKS.wasp.deckY, -1.52)
-  waspLiftCrew.rotation.y = -2.3
-  wasp.roof.add(waspLiftCrew)
-
-  // 1.65m hangar crew member inside Wasp's hangar so cutaway also shows human scale
-  const waspHangarHuman = buildHumanSilhouette(
-    HUMAN_HEIGHT_U / waspS,
-    0xffc41f,
-    0xf59e0b,
-    ownedMaterials,
-    true,
-  )
-  waspHangarHuman.position.set(-0.4, CARRIER_DECKS.wasp.hangarY, -0.55)
-  waspHangarHuman.rotation.y = 0.4
-  wasp.root.add(waspHangarHuman)
-
-  // 2. IJN Taiho (1944, 260.6m) on outer +Z side, aligned at stern (0m)
-  const taihoS = carrierScale('taiho')
-  const taihoXOff = carrierXOffset('taiho')
-  const taiho = createCarrier('taiho')
-  const taihoWrapper = new T.Group()
-  taihoWrapper.position.set(taihoXOff, 0, CARRIER_TAIHO_Z)
-  const taihoInner = new T.Group()
-  taihoInner.scale.setScalar(taihoS)
-  taihoInner.add(taiho.root)
-  taihoWrapper.add(taihoInner)
-  group.add(taihoWrapper)
-
-  // Folded-wing IJN torpedo bomber riding cleanly flush on Taiho's centerline elevator
-  const taihoLiftPlane = createWarplane('torpedo', 'ijn')
-  taihoLiftPlane.fold(1)
-  taihoLiftPlane.gear(true)
-  taihoLiftPlane.root.position.set(0, 0, 0)
-  taiho.lift.add(taihoLiftPlane.root)
-
-  // Unfolded IJN dive bomber + 1.65m human silhouette on Taiho flight deck (inside roof)
-  const taihoDeckPlane = createWarplane('dive', 'ijn')
-  taihoDeckPlane.fold(0)
-  taihoDeckPlane.gear(true)
-  taihoDeckPlane.root.position.set(2.2, CARRIER_DECKS.taiho.deckY, -0.32)
-  taiho.roof.add(taihoDeckPlane.root)
-
-  const taihoDeckHuman = buildHumanSilhouette(
-    HUMAN_HEIGHT_U / taihoS,
-    0xffc41f,
-    0xf59e0b,
-    ownedMaterials,
-    true,
-  )
-  taihoDeckHuman.position.set(1.15, CARRIER_DECKS.taiho.deckY, -1.12)
-  taihoDeckHuman.rotation.y = 0.55
-  taiho.roof.add(taihoDeckHuman)
-
-  // 3. Common true-scale 0m-270m meter ruler between both carriers (z = 0)
+  // Common true-scale 0m-270m meter ruler between Wasp and Shinano
   const rulerBaseMat = new T.MeshStandardMaterial({
     color: 0x0d2336,
     roughness: 0.6,
@@ -2008,7 +2174,7 @@ function buildCarrierComparisonRig(): CarrierComparisonRig {
     new T.BoxGeometry(32.0, 0.08, 2.35),
     rulerBaseMat,
   )
-  rulerBase.position.set(0, 0.04, 0)
+  rulerBase.position.set(0, 0.04, CARRIER_RULER_Z)
   rulerBase.receiveShadow = true
   group.add(rulerBase)
 
@@ -2016,14 +2182,13 @@ function buildCarrierComparisonRig(): CarrierComparisonRig {
   rulerTopGeo.rotateX(-Math.PI / 2)
   rulerTopGeo.rotateY(Math.PI)
   const rulerTop = new T.Mesh(rulerTopGeo, rulerTopMat)
-  rulerTop.position.set(0, 0.084, 0)
+  rulerTop.position.set(0, 0.084, CARRIER_RULER_Z)
   rulerTop.receiveShadow = true
   group.add(rulerTop)
 
-  // 5.2m bow length-difference bracket (260.6m Taiho vs 265.8m Wasp)
+  // Bow length bracket over the ruler: 260.6m Taiho to 266.0m Shinano (Wasp is 0.2m shorter)
   const taihoBowX = -16 + CARRIER_SPECS.taiho.lengthM * UNITS_PER_METER
-  const waspBowX = -16 + CARRIER_SPECS.wasp.lengthM * UNITS_PER_METER
-  const diffSpan = waspBowX - taihoBowX
+  const longBowX = -16 + CARRIER_SPECS.shinano.lengthM * UNITS_PER_METER
   const diffMat = new T.MeshBasicMaterial({
     color: 0xffd166,
     transparent: true,
@@ -2031,18 +2196,23 @@ function buildCarrierComparisonRig(): CarrierComparisonRig {
   })
   ownedMaterials.add(diffMat)
   const diffBar = new T.Mesh(
-    new T.BoxGeometry(Math.max(0.12, diffSpan), 0.06, 0.12),
+    new T.BoxGeometry(longBowX - taihoBowX, 0.06, 0.12),
     diffMat,
   )
-  diffBar.position.set((taihoBowX + waspBowX) * 0.5, 0.34, 0)
+  diffBar.position.set((taihoBowX + longBowX) * 0.5, 0.15, CARRIER_RULER_Z)
   group.add(diffBar)
-  for (const bx of [taihoBowX, waspBowX]) {
-    const post = new T.Mesh(new T.BoxGeometry(0.08, 0.55, 8.8), diffMat)
-    post.position.set(bx, 0.26, 0)
+  // The Taiho post stops at the centre line so it never crosses the Shinano and Wasp rows
+  const endPosts: [number, number, number][] = [
+    [taihoBowX, 1.175, 0.5875],
+    [longBowX, 2.35, 0],
+  ]
+  for (const [bx, len, dz] of endPosts) {
+    const post = new T.Mesh(new T.BoxGeometry(0.06, 0.1, len), diffMat)
+    post.position.set(bx, 0.13, CARRIER_RULER_Z + dz)
     group.add(post)
   }
 
-  // 1.65m visitor silhouette on the ruler walkway near the bows
+  // 1.65m visitor on the ruler walkway near the bows
   const rulerHuman = buildHumanSilhouette(
     HUMAN_HEIGHT_U,
     0xffc41f,
@@ -2050,53 +2220,10 @@ function buildCarrierComparisonRig(): CarrierComparisonRig {
     ownedMaterials,
     true,
   )
-  rulerHuman.position.set(13.6, 0.08, 0.0)
+  rulerHuman.position.set(13.6, 0.08, CARRIER_RULER_Z)
   group.add(rulerHuman)
 
-  // Floating name plaques oriented upright toward the port (-Z) hero camera
-  const waspPlaqueMat = new T.MeshBasicMaterial({
-    map: createPlaqueTexture(
-      '와스프 CV-18 (265.8m)',
-      '목재 갑판 · 좌현 외측 승강기',
-      '#7be3ff',
-      ownedTextures,
-    ),
-  })
-  const taihoPlaqueMat = new T.MeshBasicMaterial({
-    map: createPlaqueTexture(
-      '다이호 1944 (260.6m)',
-      '강철 장갑 갑판 · 중앙 승강기',
-      '#ff9e7d',
-      ownedTextures,
-    ),
-  })
-  ownedMaterials.add(waspPlaqueMat)
-  ownedMaterials.add(taihoPlaqueMat)
-
-  const waspPlaqueGeo = new T.PlaneGeometry(7.2, 1.95)
-  waspPlaqueGeo.rotateX(-Math.PI / 2)
-  waspPlaqueGeo.rotateY(Math.PI)
-  const waspPlaque = new T.Mesh(waspPlaqueGeo, waspPlaqueMat)
-  waspPlaque.position.set(waspXOff, 0.06, CARRIER_WASP_Z - 5.2)
-  group.add(waspPlaque)
-
-  const taihoPlaqueGeo = new T.PlaneGeometry(7.2, 1.95)
-  taihoPlaqueGeo.rotateX(-Math.PI / 2)
-  taihoPlaqueGeo.rotateY(Math.PI)
-  const taihoPlaque = new T.Mesh(taihoPlaqueGeo, taihoPlaqueMat)
-  taihoPlaque.position.set(taihoXOff, 0.06, CARRIER_TAIHO_Z + 4.3)
-  group.add(taihoPlaque)
-
-  return {
-    group,
-    wasp,
-    taiho,
-    waspLiftPlane,
-    taihoLiftPlane,
-    deckPlanes: [waspDeckPlane, taihoDeckPlane],
-    ownedMaterials,
-    ownedTextures,
-  }
+  return { group, models, plaques, ownedMaterials, ownedTextures }
 }
 
 function disposeCarrierComparisonRig(rig: CarrierComparisonRig) {
@@ -2275,11 +2402,16 @@ function frameGoalForViewport(
 export default function Museum({
   ship,
   onClose,
-  initialExhibit = 'surface',
+  initialExhibit,
 }: MuseumProps) {
-  const [exhibit, setExhibit] = useState<ExhibitTab>(initialExhibit)
+  // Opening the museum from a carrier goes straight to the carrier hall
+  const [exhibit, setExhibit] = useState<ExhibitTab>(
+    initialExhibit ?? (isCarrierId(ship) ? 'carrier' : 'surface'),
+  )
   const [mode, setMode] = useState<MuseumMode>('scale')
-  const [activeShip, setActiveShip] = useState<ShipClass>(ship)
+  const [activeShip, setActiveShip] = useState<SurfaceShip>(
+    isSurfaceShip(ship) ? ship : 'iowa',
+  )
   const [scaleFocus, setScaleFocus] = useState<ScaleFocus>('overview')
   const [carrierFocus, setCarrierFocus] = useState<CarrierFocus>('overview')
   const [carrierCutaway, setCarrierCutaway] = useState<boolean>(false)
@@ -2436,7 +2568,8 @@ export default function Museum({
 
   const carrierLiftRef = useRef({
     cycleTime: 0,
-    liftY: CARRIER_DECKS.wasp.deckY,
+    // 0 = flight deck, 1 = hangar floor
+    depth: 0,
     status: 'deck' as CarrierLiftStatus,
   })
 
@@ -2509,18 +2642,18 @@ export default function Museum({
         if (nextScaleFocus === 'beam') {
           return frameGoalForViewport(
             {
-              pos: new T.Vector3(28.5, 6.8, 0.1),
-              target: new T.Vector3(2.0, 1.2, 0.0),
+              pos: new T.Vector3(39.0, 12.0, 0.1),
+              target: new T.Vector3(2.0, 0.6, -0.4),
             },
-            1.22,
-            2.4,
+            1.26,
+            2.6,
             free,
           )
         }
         return frameGoalForViewport(
           {
-            pos: new T.Vector3(5.5, 31.5, 27.5),
-            target: new T.Vector3(-0.8, -0.8, -2.8),
+            pos: new T.Vector3(8.6, 48.5, 29.5),
+            target: new T.Vector3(2.6, -0.8, -1.0),
           },
           1.22,
           3.75,
@@ -2625,7 +2758,7 @@ export default function Museum({
 
   const jumpToWalkStop = useCallback(
     (stopId: WalkStopId, nextShip: ShipClass = stateRef.current.activeShip) => {
-      const stops = getWalkStops(nextShip)
+      const stops = getWalkStops(detailShip(nextShip))
       const st = stops.find((item) => item.id === stopId) ?? stops[0]
       setWalkStop(st.id)
       setAutoWalk(false)
@@ -2642,7 +2775,8 @@ export default function Museum({
       setAutoWalk(false)
       isManualOrbitRef.current = false
       if (nextMode === 'walk') {
-        const stops = getWalkStops(stateRef.current.activeShip)
+        const curShip = stateRef.current.activeShip
+        const stops = getWalkStops(detailShip(curShip))
         const bow = stops[0]
         setWalkStop('bow')
         setWalkProgress(bow.t)
@@ -2652,7 +2786,10 @@ export default function Museum({
         walkRef.current.pitch = bow.lookPitch
         walkRef.current.targetYaw = null
         walkRef.current.targetPitch = null
-        camGoalRef.current = null
+        // Ships without a deck walk yet are shown from the outside instead
+        camGoalRef.current = hasDetailedInterior(curShip)
+          ? null
+          : computeOrbitGoal('walk', curShip, 'overview', 'full', 'armor')
       } else {
         if (nextMode === 'cutaway') {
           setCutawayOpen(100)
@@ -2673,12 +2810,12 @@ export default function Museum({
   )
 
   const handleShipChange = useCallback(
-    (nextShip: ShipClass) => {
+    (nextShip: SurfaceShip) => {
       setActiveShip(nextShip)
       setAutoWalk(false)
       const curMode = stateRef.current.mode
       if (curMode === 'walk') {
-        const stops = getWalkStops(nextShip)
+        const stops = getWalkStops(detailShip(nextShip))
         const match =
           stops.find((st) => st.id === stateRef.current.walkStop) ?? stops[0]
         walkRef.current.t = match.t
@@ -2688,6 +2825,16 @@ export default function Museum({
         walkRef.current.targetYaw = null
         walkRef.current.targetPitch = null
         setWalkProgress(match.t)
+        if (!hasDetailedInterior(nextShip)) {
+          isManualOrbitRef.current = false
+          camGoalRef.current = computeOrbitGoal(
+            'walk',
+            nextShip,
+            'overview',
+            'full',
+            'armor',
+          )
+        }
       } else {
         isManualOrbitRef.current = false
         camGoalRef.current = computeOrbitGoal(
@@ -2705,23 +2852,23 @@ export default function Museum({
   const computeCarrierGoal = useCallback(
     (nextFocus: CarrierFocus, freeOverride?: FreeRect): CameraGoal => {
       const free = freeOverride ?? measureFreeRect()
-      const waspS = carrierScale('wasp')
-      const waspXOff = carrierXOffset('wasp')
       if (nextFocus === 'elevators') {
         return frameGoalForViewport(
           {
-            pos: new T.Vector3(-12.6, 9.2, -17.2),
-            target: new T.Vector3(-4.2, 1.85, -1.6),
+            pos: new T.Vector3(-14.8, 16.8, -20.4),
+            target: new T.Vector3(-4.8, 1.7, -0.6),
           },
-          0.95,
-          1.85,
+          1.05,
+          2.3,
           free,
         )
       }
       if (nextFocus === 'human-plane') {
-        const hx = 1.35 * waspS + waspXOff
+        const waspS = carrierScale('wasp')
+        const [humanX, humanZ] = SCALE_HUMAN_XZ.wasp
+        const hx = humanX * waspS + carrierXOffset('wasp')
         const hy = CARRIER_DECKS.wasp.deckY * waspS
-        const hz = CARRIER_WASP_Z - 1.12 * waspS
+        const hz = SCALE_SHIP_Z.wasp + humanZ * waspS
         return frameGoalForViewport(
           {
             pos: new T.Vector3(hx - 1.55, hy + 0.88, hz - 1.92),
@@ -2735,23 +2882,23 @@ export default function Museum({
       if (nextFocus === 'hangars') {
         return frameGoalForViewport(
           {
-            pos: new T.Vector3(9.8, 13.8, 22.8),
-            target: new T.Vector3(-1.4, 1.5, 0.0),
+            pos: new T.Vector3(11.5, 26.0, 32.5),
+            target: new T.Vector3(2.2, 0.8, 0.6),
           },
-          1.32,
-          2.8,
+          1.42,
+          3.6,
           free,
         )
       }
       // Hero overview from port-elevated side so Wasp's port deck-edge elevator (-Z)
-      // AND Taiho's centerline elevator pit (+Z) are both unmistakably visible at once.
+      // and the centerline elevators of Shinano and Taiho are all visible at once.
       return frameGoalForViewport(
         {
-          pos: new T.Vector3(-11.5, 16.5, -26.5),
-          target: new T.Vector3(-1.5, 1.35, 0.5),
+          pos: new T.Vector3(-6.0, 35.0, -30.0),
+          target: new T.Vector3(3.0, 0.8, 0.4),
         },
-        1.56,
-        4.6,
+        1.5,
+        4.8,
         free,
       )
     },
@@ -2784,7 +2931,7 @@ export default function Museum({
         setCarrierLiftRunning(false)
         setCarrierLiftStatus('deck')
         carrierLiftRef.current.cycleTime = 0
-        carrierLiftRef.current.liftY = CARRIER_DECKS.wasp.deckY
+        carrierLiftRef.current.depth = 0
         carrierLiftRef.current.status = 'deck'
         camGoalRef.current = computeCarrierGoal('overview')
       } else {
@@ -2816,7 +2963,7 @@ export default function Museum({
       setCarrierLiftRunning(false)
       setCarrierLiftStatus('deck')
       carrierLiftRef.current.cycleTime = 0
-      carrierLiftRef.current.liftY = CARRIER_DECKS.wasp.deckY
+      carrierLiftRef.current.depth = 0
       carrierLiftRef.current.status = 'deck'
       camGoalRef.current = computeCarrierGoal('overview', free)
       return
@@ -2824,7 +2971,7 @@ export default function Museum({
     const curMode = stateRef.current.mode
     const curShip = stateRef.current.activeShip
     if (curMode === 'walk') {
-      const bow = getWalkStops(curShip)[0]
+      const bow = getWalkStops(detailShip(curShip))[0]
       setWalkStop('bow')
       setWalkProgress(bow.t)
       walkRef.current.t = bow.t
@@ -2928,45 +3075,36 @@ export default function Museum({
   // Sync projected 3D pin list whenever exhibit, mode, or ship changes
   useEffect(() => {
     if (exhibit === 'carrier') {
-      const waspS = carrierScale('wasp')
-      const waspXOff = carrierXOffset('wasp')
-      const taihoS = carrierScale('taiho')
-      const taihoXOff = carrierXOffset('taiho')
+      const deckPin = (id: CarrierId, x: number, z: number, lift: number) =>
+        new T.Vector3(
+          x * carrierScale(id) + carrierXOffset(id),
+          CARRIER_DECKS[id].deckY * carrierScale(id) + lift,
+          SCALE_SHIP_Z[id] + z * carrierScale(id),
+        )
+      const [humanX, humanZ] = SCALE_HUMAN_XZ.wasp
       setPinList([
-        {
-          id: 'wasp-lift',
-          label: '와스프 선측 승강기 (구멍 없는 갑판)',
-          worldPos: new T.Vector3(
-            CARRIER_DECKS.wasp.liftX * waspS + waspXOff,
-            CARRIER_DECKS.wasp.deckY * waspS + 0.65,
-            CARRIER_WASP_Z + CARRIER_DECKS.wasp.liftZ * waspS,
+        ...MUSEUM_CARRIERS.map((id) => ({
+          id: `${id}-lift`,
+          label: `${CARRIER_SPECS[id].name} ${id === 'wasp' ? '옆' : '중앙'} 승강기`,
+          // Wasp's label hangs outboard of the lift, clear of the crew label on deck
+          worldPos: deckPin(
+            id,
+            CARRIER_DECKS[id].liftX,
+            CARRIER_DECKS[id].liftZ - (id === 'wasp' ? 1.6 : 0),
+            id === 'wasp' ? -2 : 0.65,
           ),
-          kind: 'carrier',
-        },
-        {
-          id: 'taiho-lift',
-          label: '다이호 중앙 승강기',
-          worldPos: new T.Vector3(
-            CARRIER_DECKS.taiho.liftX * taihoS + taihoXOff,
-            CARRIER_DECKS.taiho.deckY * taihoS + 0.65,
-            CARRIER_TAIHO_Z + CARRIER_DECKS.taiho.liftZ * taihoS,
-          ),
-          kind: 'carrier',
-        },
+          kind: 'carrier' as const,
+        })),
         {
           id: 'human-plane',
           label: '1.65m 사람 vs 함재기',
-          worldPos: new T.Vector3(
-            1.35 * waspS + waspXOff,
-            CARRIER_DECKS.wasp.deckY * waspS + 0.55,
-            CARRIER_WASP_Z - 1.12 * waspS,
-          ),
+          worldPos: deckPin('wasp', humanX, humanZ, 1.9),
           kind: 'carrier',
         },
         {
           id: 'hangars',
-          label: '개방 vs 밀폐 격납고 단면',
-          worldPos: new T.Vector3(-0.6, 2.65, 0.0),
+          label: '격납고 단면',
+          worldPos: deckPin('shinano', 12.5, 0, 0.35),
           kind: 'carrier',
         },
       ])
@@ -3259,7 +3397,10 @@ export default function Museum({
       walkCurve: T.CatmullRomCurve3
     }
 
-    function createFullShipRig(kind: ShipClass, enableClip: boolean): ShipRig {
+    function createFullShipRig(
+      kind: SurfaceShip,
+      enableClip: boolean,
+    ): ShipRig {
       const wrapper = new T.Group()
       const s = shipScale(kind)
       const inner = new T.Group()
@@ -3271,7 +3412,7 @@ export default function Museum({
       }
       inner.add(model.root)
 
-      // Add scout seaplane on catapult only for ships with scout aircraft (Iowa, Washington & Bismarck)
+      // Add scout seaplane on catapult only for ships with scout aircraft (Iowa, Washington, Bismarck & Mizuho)
       if (SHIP_STATS[kind].hasScout) {
         const plane = aircraft()
         if (enableClip) {
@@ -3330,16 +3471,17 @@ export default function Museum({
       }
     }
 
-    // 1. Scale Comparison Group (All 5 ships aligned by stern at 0m + Meter Ruler + 1.65m Humans)
+    // 1. Scale Comparison Group (all 6 surface ships aligned by stern at 0m + Meter Ruler + 1.65m Humans)
     const scaleGroup = new T.Group()
-    const scaleRigs: Record<ShipClass, ShipRig> = {
+    const scaleRigs: Record<SurfaceShip, ShipRig> = {
       iowa: createFullShipRig('iowa', false),
       washington: createFullShipRig('washington', false),
       tiger: createFullShipRig('tiger', false),
       bismarck: createFullShipRig('bismarck', false),
+      mizuho: createFullShipRig('mizuho', false),
       asashio: createFullShipRig('asashio', false),
     }
-    for (const kind of PLAYABLE_SHIPS) {
+    for (const kind of MUSEUM_SURFACE_SHIPS) {
       scaleRigs[kind].wrapper.position.set(
         shipSternAlignX(kind),
         0,
@@ -3348,10 +3490,6 @@ export default function Museum({
       scaleGroup.add(scaleRigs[kind].wrapper)
     }
     const bisS = shipScale('bismarck')
-    const bisXOffset = shipSternAlignX('bismarck')
-    const washingtonXOffset = shipSternAlignX('washington')
-    const tigerXOffset = shipSternAlignX('tiger')
-    const asashioXOffset = shipSternAlignX('asashio')
 
     // Visual 3D Ruler Platform running between A-team (-Z) and B-team (+Z) from 0m (-16) to 270.4m (+16)
     const rulerTex = createRulerTexture(ownedTextures)
@@ -3383,147 +3521,99 @@ export default function Museum({
       scaleGroup.add(post)
     }
 
-    // Name plaques floating cleanly on the museum water plane with zero overlap
-    const plaqueSpecs: [ShipClass, string, string, string, [number, number]][] =
+    // Name plaques on the water just past each bow, each inside its own ship's lane
+    const plaqueSpecs: [
+      SurfaceShip,
+      string,
+      string,
+      string,
+      [number, number],
+    ][] = [
       [
-        [
-          'iowa',
-          '아이오와 (270.4m)',
-          'A팀 전함 · 16인치 9문',
-          '#7be3ff',
-          [16.6, -7.4],
-        ],
-        [
-          'washington',
-          '워싱턴 (222.1m)',
-          'A팀 전함 · SG 레이더 호위',
-          '#a9c8ff',
-          [12.4, -12.0],
-        ],
-        [
-          'tiger',
-          'HMS 타이거 (169.3m)',
-          'A팀 전후 경순양함 (1959)',
-          '#6cf0c2',
-          [7.9, -15.2],
-        ],
-        [
-          'bismarck',
-          '비스마르크 (251.0m)',
-          'B팀 전함 · 38cm 8문',
-          '#ff9e7d',
-          [4.8, 7.65],
-        ],
-        [
-          'asashio',
-          '아사시오 (118.0m)',
-          'B팀 구축함 · 35노트 고속',
-          '#ffd166',
-          [asashioXOffset, 10.2],
-        ],
-      ]
+        'iowa',
+        '아이오와 (270.4m)',
+        'A팀 전함 · 16인치 9문',
+        '#7be3ff',
+        [19.9, SCALE_SHIP_Z.iowa],
+      ],
+      [
+        'washington',
+        '워싱턴 (222.1m)',
+        'A팀 전함 · SG 레이더 호위',
+        '#a9c8ff',
+        [14.2, SCALE_SHIP_Z.washington],
+      ],
+      [
+        'tiger',
+        'HMS 타이거 (169.3m)',
+        'A팀 전후 경순양함 (1959)',
+        '#6cf0c2',
+        [8.0, SCALE_SHIP_Z.tiger],
+      ],
+      [
+        'bismarck',
+        '비스마르크 (251.0m)',
+        'B팀 전함 · 38cm 8문',
+        '#ff9e7d',
+        [17.6, SCALE_SHIP_Z.bismarck],
+      ],
+      [
+        'mizuho',
+        '미즈호 (192.5m)',
+        'B팀 수상기 모함 · 정찰기 3기',
+        '#ffb3d1',
+        [10.7, SCALE_SHIP_Z.mizuho],
+      ],
+      [
+        'asashio',
+        '아사시오 (118.0m)',
+        'B팀 구축함 · 35노트 고속',
+        '#ffd166',
+        [1.9, SCALE_SHIP_Z.asashio],
+      ],
+    ]
     for (const [, title, sub, accent, [px, pz]] of plaqueSpecs) {
       const pMat = new T.MeshBasicMaterial({
         map: createPlaqueTexture(title, sub, accent, ownedTextures),
       })
       ownedMaterials.add(pMat)
-      const plaque = new T.Mesh(new T.PlaneGeometry(6.4, 1.65), pMat)
+      const plaque = new T.Mesh(new T.PlaneGeometry(6.4, 1.8), pMat)
       plaque.rotation.x = -Math.PI / 2
       plaque.position.set(px, 0.06, pz)
       scaleGroup.add(plaque)
     }
 
-    // True-to-scale 1.65m human silhouettes on each ship's open foredeck & ruler walkway
-    const iowaDeckHuman1 = buildHumanSilhouette(
-      HUMAN_HEIGHT_U,
-      0xffc41f,
-      0xf59e0b,
-      ownedMaterials,
-      true,
-    )
-    iowaDeckHuman1.position.set(
-      9.6,
-      HULL_PROFILES.iowa.deckSheer(9.6),
-      SCALE_SHIP_Z.iowa + 1.18,
-    )
-    iowaDeckHuman1.rotation.y = -0.6
-    scaleGroup.add(iowaDeckHuman1)
-
-    const iowaDeckHuman2 = buildHumanSilhouette(
-      HUMAN_HEIGHT_U * 0.95,
-      0xffb319,
-      0xea8c00,
-      ownedMaterials,
-      false,
-    )
-    iowaDeckHuman2.position.set(
-      9.22,
-      HULL_PROFILES.iowa.deckSheer(9.22),
-      SCALE_SHIP_Z.iowa + 1.24,
-    )
-    iowaDeckHuman2.rotation.y = -0.95
-    scaleGroup.add(iowaDeckHuman2)
-
-    const bisDeckHuman1 = buildHumanSilhouette(
-      HUMAN_HEIGHT_U,
-      0xffc41f,
-      0xf59e0b,
-      ownedMaterials,
-      true,
-    )
-    bisDeckHuman1.position.set(
-      10.55 * bisS + bisXOffset,
-      HULL_PROFILES.bismarck.deckSheer(10.55) * bisS,
-      SCALE_SHIP_Z.bismarck + 1.2 * bisS,
-    )
-    bisDeckHuman1.rotation.y = -0.6
-    scaleGroup.add(bisDeckHuman1)
-
-    const washingtonDeckHuman = buildHumanSilhouette(
-      HUMAN_HEIGHT_U,
-      0xffc41f,
-      0xf59e0b,
-      ownedMaterials,
-      true,
-    )
-    const [washHumanX, washHumanZ] = SCALE_HUMAN_XZ.washington
-    washingtonDeckHuman.position.set(
-      washHumanX + washingtonXOffset,
-      HULL_PROFILES.washington.deckSheer(washHumanX),
-      SCALE_SHIP_Z.washington + washHumanZ,
-    )
-    washingtonDeckHuman.rotation.y = -0.6
-    scaleGroup.add(washingtonDeckHuman)
-
-    const tigerDeckHuman = buildHumanSilhouette(
-      HUMAN_HEIGHT_U,
-      0xffc41f,
-      0xf59e0b,
-      ownedMaterials,
-      true,
-    )
-    tigerDeckHuman.position.set(
-      5.6 + tigerXOffset,
-      HULL_PROFILES.tiger.deckSheer(5.6),
-      SCALE_SHIP_Z.tiger + 0.72,
-    )
-    tigerDeckHuman.rotation.y = -0.6
-    scaleGroup.add(tigerDeckHuman)
-
-    const asashioDeckHuman = buildHumanSilhouette(
-      HUMAN_HEIGHT_U,
-      0xffc41f,
-      0xf59e0b,
-      ownedMaterials,
-      true,
-    )
-    asashioDeckHuman.position.set(
-      3.8 + asashioXOffset,
-      HULL_PROFILES.asashio.deckSheer(3.8),
-      SCALE_SHIP_Z.asashio + 0.44,
-    )
-    asashioDeckHuman.rotation.y = -0.6
-    scaleGroup.add(asashioDeckHuman)
+    // True-to-scale 1.65m humans beside each ship's main turret, plus a second one on Iowa
+    const deckHumans: T.Object3D[] = []
+    const addDeckHuman = (
+      kind: SurfaceShip,
+      x: number,
+      z: number,
+      yaw: number,
+      lead: boolean,
+    ) => {
+      const s = shipScale(kind)
+      const human = buildHumanSilhouette(
+        lead ? HUMAN_HEIGHT_U : HUMAN_HEIGHT_U * 0.95,
+        lead ? 0xffc41f : 0xffb319,
+        lead ? 0xf59e0b : 0xea8c00,
+        ownedMaterials,
+        lead,
+      )
+      human.position.set(
+        x * s + shipSternAlignX(kind),
+        HULL_PROFILES[kind].deckSheer(x) * s,
+        SCALE_SHIP_Z[kind] + z * s,
+      )
+      human.rotation.y = yaw
+      scaleGroup.add(human)
+      deckHumans.push(human)
+    }
+    for (const kind of MUSEUM_SURFACE_SHIPS) {
+      const [x, z] = SCALE_HUMAN_XZ[kind]
+      addDeckHuman(kind, x, z, -0.6, true)
+    }
+    addDeckHuman('iowa', 9.22, 1.24, -0.95, false)
 
     const rulerHuman = buildHumanSilhouette(
       HUMAN_HEIGHT_U,
@@ -3536,30 +3626,22 @@ export default function Museum({
     scaleGroup.add(rulerHuman)
 
     const scalePickTargets: T.Object3D[] = [
-      scaleRigs.iowa.wrapper,
-      scaleRigs.washington.wrapper,
-      scaleRigs.tiger.wrapper,
-      scaleRigs.bismarck.wrapper,
-      scaleRigs.asashio.wrapper,
-      iowaDeckHuman1,
-      iowaDeckHuman2,
-      washingtonDeckHuman,
-      bisDeckHuman1,
-      tigerDeckHuman,
-      asashioDeckHuman,
+      ...MUSEUM_SURFACE_SHIPS.map((kind) => scaleRigs[kind].wrapper),
+      ...deckHumans,
     ]
 
     scene.add(scaleGroup)
 
-    // 2. Single-Ship Showcase Rigs (all 5 ships for Underwater; Iowa & Bismarck for Cutaway/Walk)
-    const soloRigs: Record<ShipClass, ShipRig> = {
+    // 2. Single-Ship Showcase Rigs (all 6 surface ships for Underwater; Iowa & Bismarck for Cutaway/Walk)
+    const soloRigs: Record<SurfaceShip, ShipRig> = {
       iowa: createFullShipRig('iowa', true),
       washington: createFullShipRig('washington', false),
       tiger: createFullShipRig('tiger', false),
       bismarck: createFullShipRig('bismarck', true),
+      mizuho: createFullShipRig('mizuho', false),
       asashio: createFullShipRig('asashio', false),
     }
-    for (const kind of PLAYABLE_SHIPS) {
+    for (const kind of MUSEUM_SURFACE_SHIPS) {
       soloRigs[kind].wrapper.visible = false
       scene.add(soloRigs[kind].wrapper)
     }
@@ -3620,7 +3702,8 @@ export default function Museum({
       let targets: T.Object3D[]
       if (st.exhibit === 'carrier') {
         if (!carrierRig) return
-        targets = [carrierRig.wasp.root, carrierRig.taiho.root]
+        const { models } = carrierRig
+        targets = MUSEUM_CARRIERS.map((id) => models[id].root)
       } else if (st.mode === 'scale') {
         targets = scalePickTargets
       } else {
@@ -3855,35 +3938,24 @@ export default function Museum({
         const cRig = ensureCarrierRig()
         cRig.group.visible = true
 
-        // Toggle both carriers' flight decks & starboard hangar walls simultaneously
-        const showRoofSide = !st.carrierCutaway
-        cRig.wasp.roof.visible = showRoofSide
-        cRig.wasp.side.visible = showRoofSide
-        cRig.taiho.roof.visible = showRoofSide
-        cRig.taiho.side.visible = showRoofSide
-
-        // Smooth synchronized elevator cycling (deckY = 2.3 <-> hangarY = 1.25)
+        // Smooth synchronized elevator cycling (each lift runs deckY <-> hangarY)
         const liftState = carrierLiftRef.current
-        const deckY = CARRIER_DECKS.wasp.deckY
-        const hangarY = CARRIER_DECKS.wasp.hangarY
         if (st.carrierLiftRunning) {
           liftState.cycleTime =
             (liftState.cycleTime + dt) % CARRIER_LIFT_CYCLE_S
           const ct = liftState.cycleTime
           let nextStatus: CarrierLiftStatus
           if (ct < 2.2) {
-            const k = smoothstep(0, 2.2, ct)
-            liftState.liftY = T.MathUtils.lerp(deckY, hangarY, k)
+            liftState.depth = smoothstep(0, 2.2, ct)
             nextStatus = 'moving-down'
           } else if (ct < 3.2) {
-            liftState.liftY = hangarY
+            liftState.depth = 1
             nextStatus = 'hangar'
           } else if (ct < 5.4) {
-            const k = smoothstep(3.2, 5.4, ct)
-            liftState.liftY = T.MathUtils.lerp(hangarY, deckY, k)
+            liftState.depth = 1 - smoothstep(3.2, 5.4, ct)
             nextStatus = 'moving-up'
           } else {
-            liftState.liftY = deckY
+            liftState.depth = 0
             nextStatus = 'deck'
           }
           if (nextStatus !== liftState.status) {
@@ -3891,12 +3963,27 @@ export default function Museum({
             setCarrierLiftStatus(nextStatus)
           }
         }
-        cRig.wasp.lift.position.y = liftState.liftY
-        cRig.taiho.lift.position.y = liftState.liftY
+        // All three carriers open their decks & starboard hangar walls and move lifts together
+        for (const id of MUSEUM_CARRIERS) {
+          const model = cRig.models[id]
+          model.roof.visible = !st.carrierCutaway
+          model.side.visible = !st.carrierCutaway
+          model.lift.position.y = T.MathUtils.lerp(
+            CARRIER_DECKS[id].deckY,
+            CARRIER_DECKS[id].hangarY,
+            liftState.depth,
+          )
+        }
+
+        // Keep the name plaques upright from either side of the carriers
+        const plaqueYaw = camera.position.z > 0 ? Math.PI : 0
+        for (const plaque of cRig.plaques.children) {
+          plaque.rotation.y = plaqueYaw
+        }
 
         // Hide all surface-ship exhibition meshes cleanly
         scaleGroup.visible = false
-        for (const kind of PLAYABLE_SHIPS) {
+        for (const kind of MUSEUM_SURFACE_SHIPS) {
           soloRigs[kind].wrapper.visible = false
         }
         drydock.visible = false
@@ -3910,7 +3997,7 @@ export default function Museum({
 
         // Visibility orchestration per surface-ship mode
         scaleGroup.visible = st.mode === 'scale'
-        for (const kind of PLAYABLE_SHIPS) {
+        for (const kind of MUSEUM_SURFACE_SHIPS) {
           const isCur = kind === st.activeShip
           soloRigs[kind].wrapper.visible = st.mode !== 'scale' && isCur
           soloRigs[kind].cutaway.group.visible =
@@ -4034,7 +4121,7 @@ export default function Museum({
         const spinSpeed = st.mode === 'underwater' ? 1.6 : 0.45
         for (const p of curRig.propellers) p.rotation.x += dt * spinSpeed
         if (st.mode === 'scale') {
-          for (const kind of PLAYABLE_SHIPS) {
+          for (const kind of MUSEUM_SURFACE_SHIPS) {
             for (const p of scaleRigs[kind].propellers) p.rotation.x += dt * 0.4
           }
         }
@@ -4314,10 +4401,10 @@ export default function Museum({
   })
 
   const spec = SHIP_SPECS[activeShip]
-  const cutawayZones = getCutawayZones(activeShip)
+  const cutawayZones = getCutawayZones(detailShip(activeShip))
   const activeCutawayMeta =
     cutawayZones.find((z) => z.id === cutawayZone) ?? cutawayZones[0]
-  const walkStops = getWalkStops(activeShip)
+  const walkStops = getWalkStops(detailShip(activeShip))
   const activeWalkMeta =
     walkStops.find((s) => s.id === walkStop) ?? walkStops[0]
 
@@ -4325,8 +4412,8 @@ export default function Museum({
   const beamDiffM = (SHIP_SPECS.bismarck.beamM - SHIP_SPECS.iowa.beamM).toFixed(
     1,
   )
-  const carrierLengthDiffM = (
-    CARRIER_SPECS.wasp.lengthM - CARRIER_SPECS.taiho.lengthM
+  const carrierBeamDiffM = (
+    CARRIER_SPECS.shinano.beamM - CARRIER_SPECS.taiho.beamM
   ).toFixed(1)
 
   const liftStatusLabel =
@@ -4377,7 +4464,7 @@ export default function Museum({
 
   const handlePinClick = (pin: PinItem) => {
     if (pin.kind === 'carrier') {
-      if (pin.id === 'wasp-lift' || pin.id === 'taiho-lift') {
+      if (pin.id.endsWith('-lift')) {
         handleCarrierFocus('elevators')
       } else if (pin.id === 'human-plane') {
         handleCarrierFocus('human-plane')
@@ -4428,8 +4515,7 @@ export default function Museum({
               (pin.kind === 'underwater' && underwaterFocus === pin.id) ||
               (pin.kind === 'scale' && scaleFocus === pin.id) ||
               (pin.kind === 'carrier' &&
-                ((carrierFocus === 'elevators' &&
-                  (pin.id === 'wasp-lift' || pin.id === 'taiho-lift')) ||
+                ((carrierFocus === 'elevators' && pin.id.endsWith('-lift')) ||
                   (carrierFocus === 'human-plane' &&
                     pin.id === 'human-plane') ||
                   (carrierFocus === 'hangars' && pin.id === 'hangars')))
@@ -4592,7 +4678,7 @@ export default function Museum({
           {exhibit === 'surface' ? (
             <>
               <div className="fleet-museum__ship-toggle" aria-label="함선 선택">
-                {PLAYABLE_SHIPS.map((id) => (
+                {MUSEUM_SURFACE_SHIPS.map((id) => (
                   <button
                     key={id}
                     type="button"
@@ -4662,7 +4748,7 @@ export default function Museum({
           <div className="fleet-museum__quickbar">
             {exhibit === 'carrier' ? (
               <span className="fleet-museum__dock-caption">
-                와스프 (CV-18) vs 다이호
+                시나노 · 와스프 CV-18 · 다이호
               </span>
             ) : mode === 'scale' ? (
               (
@@ -4812,13 +4898,13 @@ export default function Museum({
               <h2>
                 {exhibit === 'carrier' ? (
                   carrierFocus === 'elevators' ? (
-                    '갑판에 구멍이 없네? — 선측 vs 중앙 승강기'
+                    '갑판에 구멍이 없네? — 와스프의 옆 승강기'
                   ) : carrierFocus === 'human-plane' ? (
                     '1.65m 사람과 함재기로 느끼는 항모의 크기'
                   ) : carrierFocus === 'hangars' ? (
-                    '개방형 격납고(와스프) vs 밀폐형 장갑 격납고(다이호)'
+                    '나무 갑판과 강철 갑판 아래, 세 격납고 비교'
                   ) : (
-                    '와스프 (CV-18) vs 다이호 실물 비율 비교'
+                    '시나노 · 와스프 CV-18 · 다이호 실물 비율 비교'
                   )
                 ) : (
                   <>
@@ -4829,7 +4915,7 @@ export default function Museum({
                           ? `아이오와가 ${lengthDiffM}m 더 길어요!`
                           : scaleFocus === 'beam'
                             ? `비스마르크가 ${beamDiffM}m 더 넓어요!`
-                            : '5척 수상함 실제 비율 크기 비교')}
+                            : '6척 수상함 실제 비율 크기 비교')}
                     {mode === 'underwater' &&
                       (underwaterFocus === 'props'
                         ? PROPULSION_TEXT[activeShip].title
@@ -4864,25 +4950,27 @@ export default function Museum({
             <>
               <div className="fleet-museum__carrier-points">
                 <div className="fleet-museum__carrier-point">
-                  <strong>
-                    갑판에 구멍이 없네? — 선측 승강기(와스프) vs 중앙
-                    승강기(다이호)
-                  </strong>
+                  <strong>시나노는 왜 이렇게 넓을까요?</strong>
                   <p>
-                    와스프는 배 왼쪽 옆면에 매달린 데크-에지 승강기로 비행기를
-                    올려 활주로가 매끈하게 이어져요. 다이호는 비행갑판 한가운데
-                    승강기로 비행기를 올리고 내린답니다!
+                    야마토급 전함으로 짓던 배를 항공모함으로 바꿨기 때문이에요.
+                    길이는 와스프와 거의 같지만 폭은 36.3m로, 다이호보다{' '}
+                    {carrierBeamDiffM}m나 더 넓어요!
                   </p>
                 </div>
                 <div className="fleet-museum__carrier-point">
-                  <strong>
-                    나무 갑판 · 개방 격납고(와스프) vs 강철 장갑 갑판 · 밀폐
-                    격납고(다이호)
-                  </strong>
+                  <strong>옆 승강기(와스프) vs 중앙 승강기(시나노·다이호)</strong>
                   <p>
-                    와스프는 셔터가 열리는 통풍 좋은 개방형 격납고와 목재
-                    비행갑판을, 다이호는 폭탄을 막아 내는 75mm 강철 비행갑판과
-                    완전히 닫힌 밀폐형 격납고를 선택했어요.
+                    와스프는 배 왼쪽 옆면에 매달린 승강기로 비행기를 올려
+                    활주로가 매끈하게 이어져요. 시나노와 다이호는 비행갑판
+                    한가운데 승강기로 비행기를 올리고 내린답니다!
+                  </p>
+                </div>
+                <div className="fleet-museum__carrier-point">
+                  <strong>나무 갑판(와스프) vs 강철 장갑 갑판(시나노·다이호)</strong>
+                  <p>
+                    와스프는 가벼운 나무 비행갑판과 셔터가 열리는 통풍 좋은
+                    격납고를 썼어요. 시나노와 다이호는 폭탄을 견디도록 75mm 강철
+                    장갑을 비행갑판에 둘렀어요.
                   </p>
                 </div>
               </div>
@@ -4917,7 +5005,7 @@ export default function Museum({
               </div>
 
               <div className="fleet-museum__section-label">
-                추천 관찰 시점 (와스프가 {carrierLengthDiffM}m 더 길어요)
+                추천 관찰 시점
               </div>
               <div className="fleet-museum__chips">
                 {(
@@ -4940,8 +5028,9 @@ export default function Museum({
               </div>
 
               <div className="fleet-museum__carrier-grid">
-                {(['wasp', 'taiho'] as const).map((cid) => {
+                {MUSEUM_CARRIERS.map((cid) => {
                   const cSpec = CARRIER_SPECS[cid]
+                  const show = CARRIER_EXHIBIT[cid]
                   return (
                     <div
                       key={cid}
@@ -4956,13 +5045,46 @@ export default function Museum({
                         </span>
                       </div>
                       <div className="fleet-museum__carrier-dims">
-                        길이 <strong>{cSpec.lengthM}m</strong> · 선폭{' '}
-                        <strong>{cSpec.beamM}m</strong>
+                        <div>
+                          길이 <strong>{cSpec.lengthM.toFixed(1)}m</strong>
+                        </div>
+                        <div>
+                          선폭 <strong>{cSpec.beamM.toFixed(1)}m</strong>
+                        </div>
+                        <span
+                          className="fleet-museum__beam"
+                          aria-hidden="true"
+                          title="선폭 비교"
+                        >
+                          <i
+                            style={{
+                              width: `${(cSpec.beamM / CARRIER_SPECS.shinano.beamM) * 100}%`,
+                            }}
+                          />
+                        </span>
+                      </div>
+                      <div className="fleet-museum__carrier-tags">
+                        <span
+                          className={
+                            CARRIER_DECKS[cid].elevatorMode === 'deck-edge'
+                              ? 'is-edge'
+                              : 'is-center'
+                          }
+                        >
+                          {show.lift}
+                        </span>
+                        <span className={show.armored ? 'is-armor' : 'is-wood'}>
+                          {show.deck}
+                        </span>
                       </div>
                       <div className="fleet-museum__carrier-meta">
                         <span>{cSpec.flightDeckM}</span>
                         <span>{cSpec.deckType}</span>
                         <span>{cSpec.elevatorType}</span>
+                        <span>
+                          {PROPULSION_TEXT[cid].pin} · {SHIP_SPECS[cid].speedKn}
+                          노트
+                        </span>
                       </div>
                       <p className="fleet-museum__carrier-note">
                         {cSpec.compareNote}
@@ -4974,17 +5096,20 @@ export default function Museum({
 
               <div className="fleet-museum__history-box">
                 <strong>역사적 사실과 전시 단순화 안내</strong>
-                <p>{CARRIER_SPECS.wasp.historicalNote}</p>
-                <p>{CARRIER_SPECS.taiho.historicalNote}</p>
+                {MUSEUM_CARRIERS.map((cid) => (
+                  <p key={cid}>
+                    <b>{CARRIER_SPECS[cid].name}</b>{' '}
+                    {CARRIER_SPECS[cid].historicalNote}
+                  </p>
+                ))}
               </div>
 
               <div className="fleet-museum__sources">
                 <span className="fleet-museum__sources-label">참고 출처</span>
                 <div className="fleet-museum__sources-list">
-                  {[
-                    ...CARRIER_SPECS.wasp.sources,
-                    ...CARRIER_SPECS.taiho.sources,
-                  ].map((src) => (
+                  {MUSEUM_CARRIERS.flatMap(
+                    (cid) => CARRIER_SPECS[cid].sources,
+                  ).map((src) => (
                     <a
                       key={src.url}
                       href={src.url}
@@ -5004,16 +5129,16 @@ export default function Museum({
                 <>
                   <p className="fleet-museum__desc">
                     {scaleFocus === 'human-gun'
-                      ? '갑판 위에 서 있는 키 1.65m 사람과 주포탑을 가까이에서 비교해 보세요! 전함·순양함·구축함의 체급 차이를 한눈에 느낄 수 있어요.'
+                      ? '갑판 위에 서 있는 키 1.65m 사람과 주포탑을 가까이에서 비교해 보세요! 전함·순양함·수상기 모함·구축함의 체급 차이를 한눈에 느낄 수 있어요.'
                       : scaleFocus === 'bow-diff'
-                        ? `다섯 척의 배꼬리(함미)를 0m에 맞춰 나란히 세웠어요. 아이오와(270.4m)가 비스마르크(251.0m)보다 ${lengthDiffM}m 더 길고, 구축함 아사시오(118.0m)의 2.3배나 돼요!`
+                        ? `여섯 척의 배꼬리(함미)를 0m에 맞춰 나란히 세웠어요. 아이오와(270.4m)가 비스마르크(251.0m)보다 ${lengthDiffM}m 더 길고, 구축함 아사시오(118.0m)의 2.3배나 돼요!`
                         : scaleFocus === 'beam'
-                          ? `정면에서 보면 비스마르크의 선체 폭(36.0m)이 아이오와·워싱턴(33.0m)보다 ${beamDiffM}m 더 넓고, 순양함 타이거(19.5m)·구축함 아사시오(10.35m)는 훨씬 날렵해요.`
-                          : '전함 아이오와·워싱턴·비스마르크, 전후 경순양함 HMS 타이거(1959), 고속 구축함 아사시오까지 5척을 실제 제원 비율 그대로 0~270m 눈금자와 나란히 세웠어요!'}
+                          ? `정면에서 보면 비스마르크의 선체 폭(36.0m)이 아이오와·워싱턴(33.0m)보다 ${beamDiffM}m 더 넓고, 순양함 타이거(19.5m)·수상기 모함 미즈호(18.8m)·구축함 아사시오(10.35m)는 훨씬 날렵해요.`
+                          : '전함 아이오와·워싱턴·비스마르크, 전후 경순양함 HMS 타이거(1959), 수상기 모함 미즈호, 고속 구축함 아사시오까지 6척을 실제 제원 비율 그대로 0~270m 눈금자와 나란히 세웠어요!'}
                   </p>
 
                   <div className="fleet-museum__stats">
-                    {PLAYABLE_SHIPS.map((id) => {
+                    {MUSEUM_SURFACE_SHIPS.map((id) => {
                       const s = SHIP_SPECS[id]
                       return (
                         <div key={id} className="fleet-museum__stat">
@@ -5174,7 +5299,7 @@ export default function Museum({
                         className="fleet-museum__chip is-active"
                         onClick={() => handleModeChange('scale')}
                       >
-                        5척 크기 비교 보기
+                        6척 크기 비교 보기
                       </button>
                       <button
                         type="button"
@@ -5254,7 +5379,7 @@ export default function Museum({
                         className="fleet-museum__chip is-active"
                         onClick={() => handleModeChange('scale')}
                       >
-                        5척 크기 비교 보기
+                        6척 크기 비교 보기
                       </button>
                       <button
                         type="button"

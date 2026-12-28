@@ -8,16 +8,28 @@ import {
   type ShipModel,
   type PartId,
 } from './ship'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { sea, seaHeight, seaState, type Weather } from './sea'
-import { createRadarFx, effects } from './effects'
+import { createRadarFx, createTacticalFx, effects } from './effects'
+import {
+  createWarplane,
+  type WarplaneFaction,
+  type WarplaneKind,
+  type WarplaneModel,
+} from './taiho'
 import { createDestroyerFx } from './destroyer'
 import {
+  airstrikePosition,
+  CAP_DURATION,
   clamp,
   FULL_SPEED,
   HARBOR_ZONE,
+  isLand,
+  RECON_RADIUS,
   SHIP_STATS,
   TURRET_REST_ELEV,
   type World,
+  type AirStrike,
   type Boat,
   type Mode,
   type ShipClass,
@@ -68,6 +80,619 @@ const INSPECT_HULL_DIMS: Record<
   bismarck: { deckY: 1.5, topY: 6.8, pivotY: 1.88 },
   tiger: { deckY: 1.32, topY: 5.95, pivotY: 1.62 },
   asashio: { deckY: 1.05, topY: 3.85, pivotY: 1.15 },
+  mizuho: { deckY: 1.36, topY: 4.5, pivotY: 1.55 },
+  wasp: { deckY: 2.3, topY: 6.2, pivotY: 2.2 },
+  taiho: { deckY: 2.3, topY: 5.9, pivotY: 2.2 },
+  shinano: { deckY: 2.3, topY: 6.3, pivotY: 2.2 },
+}
+
+const smooth01 = (u: number) => {
+  const c = T.MathUtils.clamp(u, 0, 1)
+  return c * c * (3 - 2 * c)
+}
+const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+
+const PLANE_SCALE = 1.75
+const FLOATPLANE_SCALE = 1.6
+const FIGHTER_SCALE = 1.35
+const CAP_ORBIT = 26
+// Matches the comet arcs of the patrol ring, so each fighter leads one.
+const CAP_TURN = 0.55
+// The sim keeps a finished strike this long; planes fly off within it.
+const EGRESS_TIME = 1.15
+const DROP_RING = 6.6
+
+const RECON_GLOW_SEGS = 192
+// Units past the scan edge, units above the sea, alpha: a soft halo on the water,
+// a crisp line, then a glow fading upward. The edge is far off and seen almost
+// side-on, where a flat ring alone thins to a hairline.
+const RECON_GLOW_BANDS = [
+  [5, 0, 0],
+  [0.1, 0, 0.55],
+  [0.1, 0.15, 1],
+  [0.1, 0.95, 1],
+  [0.1, 1.1, 0.3],
+  [0.1, 3.4, 0],
+] as const
+
+// A bright outer edge for Mizuho's recon ring, so the scan area reads at normal
+// zoom. It sits just outside the dashed ring in effects.ts and leaves the water
+// inside clear. A pure function of the world, so it needs no reset.
+function createReconGlow(scene: T.Scene) {
+  const rows = RECON_GLOW_BANDS.length
+  const count = (RECON_GLOW_SEGS + 1) * rows
+  const index: number[] = []
+  for (let i = 0; i < RECON_GLOW_SEGS; i++)
+    for (let j = 0; j < rows - 1; j++) {
+      const a = i * rows + j,
+        b = a + rows
+      index.push(a, b, a + 1, a + 1, b, b + 1)
+    }
+  const make = () => {
+    const geo = new T.BufferGeometry()
+    const pos = new T.BufferAttribute(new Float32Array(count * 3), 3)
+    const col = new T.BufferAttribute(new Float32Array(count * 4).fill(1), 4)
+    geo.setAttribute('position', pos.setUsage(T.DynamicDrawUsage))
+    geo.setAttribute('color', col.setUsage(T.DynamicDrawUsage))
+    geo.setIndex(index)
+    const mat = new T.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      side: T.DoubleSide,
+      depthWrite: false,
+      fog: false,
+    })
+    const mesh = new T.Mesh(geo, mat)
+    mesh.frustumCulled = false
+    mesh.renderOrder = 3
+    scene.add(mesh)
+    return { mesh, mat, pos, col }
+  }
+  const rings: ReturnType<typeof make>[] = []
+
+  return function update(
+    w: World,
+    team: 0 | 1,
+    weather: Weather,
+    hidden: boolean,
+    reduceFx: boolean,
+  ) {
+    const planes = hidden || w.waiting ? [] : (w.reconPlanes ?? [])
+    planes.forEach((p, pi) => {
+      const ring = (rings[pi] ??= make())
+      const own = p.team === team
+      const fade =
+        T.MathUtils.clamp(p.age / 0.7, 0, 1) *
+        T.MathUtils.clamp((p.duration - p.age) / 0.9, 0, 1)
+      ring.mesh.visible = fade > 0.004
+      ring.mat.color.set(own ? 0x8ff2ff : 0xff9a80)
+      ring.mat.opacity = (own ? 0.6 : 0.34) * (reduceFx ? 0.65 : 1) * fade
+      for (let i = 0; i <= RECON_GLOW_SEGS; i++) {
+        const ang = ((i % RECON_GLOW_SEGS) / RECON_GLOW_SEGS) * Math.PI * 2
+        const c = Math.cos(ang),
+          s = Math.sin(ang)
+        const ex = p.x + c * RECON_RADIUS,
+          ez = p.z + s * RECON_RADIUS
+        // Planes of one team share an area: light only its outer outline.
+        const inside = planes.some(
+          (q, qi) =>
+            qi !== pi &&
+            q.team === p.team &&
+            Math.hypot(ex - q.x, ez - q.z) <
+              RECON_RADIUS + (qi < pi ? 0.05 : -0.05),
+        )
+        const y = seaHeight(ex, ez, w.time, weather, w.mode) + 0.62
+        RECON_GLOW_BANDS.forEach(([out, up, alpha], j) => {
+          const r = RECON_RADIUS + out
+          ring.pos.setXYZ(i * rows + j, p.x + c * r, y + up, p.z + s * r)
+          ring.col.setW(i * rows + j, inside ? 0 : alpha)
+        })
+      }
+      ring.pos.needsUpdate = ring.col.needsUpdate = true
+    })
+    for (let i = planes.length; i < rings.length; i++)
+      rings[i].mesh.visible = false
+  }
+}
+
+// Everything that flies: strike wings and their drop rings, Mizuho's
+// floatplanes and the fighter patrol. Models are built once and reused.
+function createAirGroup(scene: T.Scene) {
+  type Flyer = { key: string; model: WarplaneModel; payload?: T.Object3D }
+  type Wing = { flyers: [Flyer, Flyer] }
+  type ReconFlight = {
+    obj: T.Object3D
+    x: number
+    z: number
+    yaw: number
+    bank: number
+  }
+  const idle = new Map<string, Flyer[]>()
+  const wings = new Map<number, Wing>()
+  const patrols = new Map<number, [Flyer, Flyer]>()
+  const recon = new Map<number, ReconFlight>()
+  const idleFloatplanes: T.Object3D[] = []
+  let floatplane: T.Object3D | null = null
+  let lastTime = -1
+
+  function build(key: string): Flyer {
+    const [kind, faction] = key.split(':') as [WarplaneKind, WarplaneFaction]
+    const model = createWarplane(kind, faction)
+    model.fold(0)
+    model.gear(false)
+    // Small and high above the sea: their shadows would cost more than they show.
+    model.root.traverse((o) => (o.castShadow = false))
+    model.root.visible = false
+    scene.add(model.root)
+    return { key, model, payload: model.root.getObjectByName('payload') }
+  }
+  const take = (key: string) => idle.get(key)?.pop() ?? build(key)
+  function give(f: Flyer) {
+    f.model.root.visible = false
+    const list = idle.get(f.key)
+    if (list) list.push(f)
+    else idle.set(f.key, [f])
+  }
+
+  const dropRings: {
+    g: T.Group
+    fill: T.Mesh
+    marks: T.Group
+    lineMat: T.MeshBasicMaterial
+    fillMat: T.MeshBasicMaterial
+  }[] = []
+  function dropRing(i: number) {
+    if (dropRings[i]) return dropRings[i]
+    const mat = () =>
+      new T.MeshBasicMaterial({
+        transparent: true,
+        side: T.DoubleSide,
+        depthWrite: false,
+        fog: false,
+      })
+    const lineMat = mat(),
+      fillMat = mat()
+    const g = new T.Group()
+    const flat = new T.Group()
+    flat.rotation.x = -Math.PI / 2
+    const fill = new T.Mesh(new T.CircleGeometry(DROP_RING, 40), fillMat)
+    const line = new T.Mesh(
+      new T.RingGeometry(DROP_RING, DROP_RING + 0.55, 48),
+      lineMat,
+    )
+    // Four outer brackets set this apart from the shell warning circle.
+    const marks = new T.Group()
+    for (let k = 0; k < 4; k++)
+      marks.add(
+        new T.Mesh(
+          new T.RingGeometry(
+            DROP_RING + 1.2,
+            DROP_RING + 2,
+            10,
+            1,
+            (k * Math.PI) / 2 - 0.34,
+            0.68,
+          ),
+          lineMat,
+        ),
+      )
+    flat.add(fill, line, marks)
+    g.add(flat)
+    g.visible = false
+    scene.add(g)
+    return (dropRings[i] = { g, fill, marks, lineMat, fillMat })
+  }
+
+  const factionOf = (w: World, slot: number, team: 0 | 1): WarplaneFaction => {
+    const ship = w.boats.find((o) => o.slot === slot)?.ship
+    if (ship === 'wasp') return 'usn'
+    if (ship === 'taiho' || ship === 'shinano') return 'ijn'
+    return team === 0 ? 'usn' : 'ijn'
+  }
+
+  // Nose is +X, so yaw turns it, Z pitches it up and X rolls it to starboard.
+  const pose = (
+    o: T.Object3D,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    pitch: number,
+    bank: number,
+    scale: number,
+  ) => {
+    o.visible = true
+    o.position.set(x, y, z)
+    o.rotation.set(bank, yaw, pitch, 'YZX')
+    o.scale.setScalar(scale)
+  }
+
+  function drawWing(w: World, a: AirStrike, wing: Wing) {
+    const past = Math.max(0, a.age - a.duration)
+    const gone =
+      a.planesLeft <= 0 || a.result === 'shotdown' || past >= EGRESS_TIME
+    const pos = airstrikePosition(a)
+    const dx = a.tx - a.x,
+      dz = a.tz - a.z
+    const dist = Math.hypot(dx, dz)
+    const fx = dist > 0.01 ? dx / dist : 1,
+      fz = dist > 0.01 ? dz / dist : 0
+    const yaw = Math.atan2(-fz, fx)
+    const speed = dist / Math.max(0.1, a.duration)
+    // Average the climb over a short window: the flight profile has corners.
+    const win = a.duration * 0.05
+    const at = (age: number) => airstrikePosition({ ...a, age }).y
+    const rise = at(a.age + win) - at(a.age - win)
+    let pitch = Math.atan2(rise, Math.max(0.5, speed * win * 2)) * 0.7
+    let { x, y, z } = pos
+    if (a.resolved) {
+      // Bombs away: pull up and fly clear of the target.
+      x += fx * speed * past
+      z += fz * speed * past
+      y += 7 * past * past
+      pitch = T.MathUtils.lerp(pitch, 0.34, smooth01(past / 0.4))
+    }
+    pitch = T.MathUtils.clamp(pitch, -0.55, 0.34)
+    const spread = smooth01(a.age / Math.max(0.6, a.duration * 0.14))
+    const scale =
+      PLANE_SCALE *
+      (0.55 + 0.45 * smooth01(a.age / 0.6)) *
+      (1 - smooth01((past - 0.75) / (EGRESS_TIME - 0.75)))
+    wing.flyers.forEach((f, i) => {
+      const { root } = f.model
+      if (gone || i >= a.planesLeft || scale < 0.02) {
+        root.visible = false
+        return
+      }
+      // The wingman holds echelon: behind, to starboard and a little higher.
+      const back = i * 2.5,
+        side = i * 2.5 * spread
+      const bank =
+        Math.sin(a.age * 1.5 + a.id + i * 0.8) * 0.1 +
+        (a.resolved ? 0.4 * smooth01(past / 0.5) : 0)
+      pose(
+        root,
+        x - fx * back - fz * side,
+        y + i * 0.35,
+        z - fz * back + fx * side,
+        yaw,
+        pitch,
+        bank,
+        scale,
+      )
+      f.model.spin(a.age * 34 + i)
+      if (f.payload) f.payload.visible = !a.resolved
+    })
+  }
+
+  function hideAll() {
+    for (const wing of wings.values())
+      for (const f of wing.flyers) f.model.root.visible = false
+    for (const pair of patrols.values())
+      for (const f of pair) f.model.root.visible = false
+    for (const r of recon.values()) r.obj.visible = false
+    for (const d of dropRings) d.g.visible = false
+  }
+
+  function reset() {
+    for (const wing of wings.values()) wing.flyers.forEach(give)
+    for (const pair of patrols.values()) pair.forEach(give)
+    for (const r of recon.values()) {
+      r.obj.visible = false
+      idleFloatplanes.push(r.obj)
+    }
+    wings.clear()
+    patrols.clear()
+    recon.clear()
+    for (const d of dropRings) d.g.visible = false
+    lastTime = -1
+  }
+
+  function update(
+    w: World,
+    player: Boat,
+    hidden: boolean,
+    reduceFx: boolean,
+    ringY: (x: number, z: number, radius: number) => number,
+  ) {
+    const t = w.time
+    const dt = lastTime >= 0 ? Math.max(0, t - lastTime) : 0
+    lastTime = t
+    const strikes = w.airstrikes ?? []
+
+    // Build the planes with the fleet, not in the middle of the first launch.
+    for (const b of w.boats) {
+      if (!SHIP_STATS[b.ship].hasAirstrike) continue
+      const faction = factionOf(w, b.slot, b.team)
+      for (const kind of ['torpedo', 'dive']) {
+        const key = `${kind}:${faction}`
+        if (!idle.has(key)) idle.set(key, [build(key), build(key)])
+      }
+    }
+
+    const liveStrikes = new Set(strikes.map((a) => a.id))
+    for (const [id, wing] of wings) {
+      if (liveStrikes.has(id)) continue
+      wing.flyers.forEach(give)
+      wings.delete(id)
+    }
+    const planes = w.reconPlanes ?? []
+    const livePlanes = new Set(planes.map((p) => p.id))
+    for (const [id, r] of recon) {
+      if (livePlanes.has(id)) continue
+      r.obj.visible = false
+      idleFloatplanes.push(r.obj)
+      recon.delete(id)
+    }
+    for (const [slot, pair] of patrols) {
+      if (w.boats.some((b) => b.slot === slot && b.hp > 0 && b.cap > 0)) continue
+      pair.forEach(give)
+      patrols.delete(slot)
+    }
+    if (hidden) {
+      hideAll()
+      return
+    }
+
+    let used = 0
+    for (const a of strikes) {
+      let wing = wings.get(a.id)
+      if (!wing) {
+        const key = `${a.kind}:${factionOf(w, a.from, a.team)}`
+        wing = { flyers: [take(key), take(key)] }
+        wings.set(a.id, wing)
+      }
+      drawWing(w, a, wing)
+      if (a.resolved) continue
+      const ring = dropRing(used++)
+      const own = a.team === player.team
+      const color = own ? 0x59e6ff : 0xff6552
+      const beat = reduceFx ? 0 : Math.sin(t * 6)
+      ring.g.visible = true
+      ring.g.position.set(a.tx, ringY(a.tx, a.tz, DROP_RING + 2), a.tz)
+      ring.lineMat.color.set(color)
+      ring.fillMat.color.set(own ? color : 0xff3a26)
+      ring.lineMat.opacity = (own ? 0.72 : 0.86) + 0.12 * beat
+      ring.fillMat.opacity = own ? 0.14 : 0.34
+      ring.fill.scale.setScalar(
+        Math.max(0.05, Math.min(1, a.age / Math.max(0.1, a.duration))),
+      )
+      ring.marks.scale.setScalar(1 + 0.05 * beat)
+      ring.marks.rotation.z = reduceFx ? 0 : t * 0.6
+    }
+    for (let i = used; i < dropRings.length; i++) dropRings[i].g.visible = false
+
+    planes.forEach((p, i) => {
+      let r = recon.get(p.id)
+      if (!r) {
+        const obj =
+          idleFloatplanes.pop() ?? (floatplane ??= aircraft()).clone()
+        obj.traverse((o) => (o.castShadow = false))
+        if (!obj.parent) scene.add(obj)
+        r = { obj, x: p.x, z: p.z, yaw: -p.angle, bank: 0 }
+        recon.set(p.id, r)
+      }
+      const dx = p.x - r.x,
+        dz = p.z - r.z
+      if (dt > 0 && Math.hypot(dx, dz) > 0.002) {
+        const off = wrapPi(Math.atan2(-dz, dx) - r.yaw)
+        const turn = off * (1 - Math.exp(-dt * 3.6))
+        r.yaw = wrapPi(r.yaw + turn)
+        // Lean into the turn: a starboard turn lowers yaw and rolls to +X.
+        const lean = clamp(-off * 0.85, 0.55)
+        r.bank += (lean - r.bank) * (1 - Math.exp(-dt * 4))
+        r.x = p.x
+        r.z = p.z
+      }
+      const left = p.duration - p.age
+      const climb = smooth01(p.age / 2.2) * smooth01(left / 2)
+      const y = 2.2 + (6.9 + (i % 3) * 0.5) * climb + Math.sin(t * 1.3 + p.id) * 0.16 * climb
+      const pitch = 0.2 * (1 - smooth01(p.age / 2.2)) - 0.16 * (1 - smooth01(left / 2))
+      const scale = FLOATPLANE_SCALE * Math.min(smooth01(p.age / 0.4), smooth01(left / 0.4))
+      pose(r.obj, p.x, y, p.z, r.yaw, pitch, r.bank, Math.max(0.01, scale))
+    })
+
+    for (const b of w.boats) {
+      if (b.hp <= 0 || !(b.cap > 0)) continue
+      let pair = patrols.get(b.slot)
+      if (!pair) {
+        const key = `dive:${factionOf(w, b.slot, b.team)}`
+        pair = [take(key), take(key)]
+        patrols.set(b.slot, pair)
+      }
+      const up =
+        smooth01((CAP_DURATION - b.cap) / 1.2) * smooth01(b.cap / 1.2)
+      const radius = CAP_ORBIT * (0.35 + 0.65 * up)
+      const y = 4 + 11.5 * up
+      pair.forEach((f, i) => {
+        const ang = t * CAP_TURN + i * Math.PI
+        pose(
+          f.model.root,
+          b.x + Math.cos(ang) * radius,
+          y + Math.sin(t * 1.1 + i * 2) * 0.35,
+          b.z + Math.sin(ang) * radius,
+          -(ang + Math.PI / 2),
+          0,
+          0.42,
+          FIGHTER_SCALE * Math.max(0.01, up),
+        )
+        f.model.spin(t * 36 + i)
+        if (f.payload) f.payload.visible = false
+      })
+    }
+  }
+  return { update, reset }
+}
+
+const LIFEBOAT_START = 0.2
+const LIFEBOAT_GAP = 0.55
+const LIFEBOAT_MAX = 24
+
+// One compact lifeboat: tapered hull, gunwale trim and a rounded canopy.
+function lifeboatGeometry(hull: number, canopy: number): T.BufferGeometry {
+  const parts: T.BufferGeometry[] = []
+  const add = (g: T.BufferGeometry, hex: number) => {
+    const flat = g.index ? g.toNonIndexed() : g
+    flat.deleteAttribute('uv')
+    const c = new T.Color(hex)
+    const n = flat.attributes.position.count
+    const col = new Float32Array(n * 3)
+    for (let i = 0; i < n; i++) c.toArray(col, i * 3)
+    flat.setAttribute('color', new T.BufferAttribute(col, 3))
+    parts.push(flat)
+  }
+  add(
+    new T.SphereGeometry(1, 18, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2)
+      .scale(1.15, 0.5, 0.46)
+      .translate(0, 0.26, 0),
+    hull,
+  )
+  add(
+    new T.CircleGeometry(1, 18)
+      .rotateX(-Math.PI / 2)
+      .scale(1.15, 1, 0.46)
+      .translate(0, 0.27, 0),
+    hull,
+  )
+  add(
+    new T.TorusGeometry(1, 0.075, 6, 24)
+      .rotateX(Math.PI / 2)
+      .scale(1.15, 0.8, 0.46)
+      .translate(0, 0.27, 0),
+    canopy,
+  )
+  add(
+    new T.SphereGeometry(1, 16, 7, 0, Math.PI * 2, 0, Math.PI / 2)
+      .scale(0.84, 0.42, 0.38)
+      .translate(-0.06, 0.28, 0),
+    canopy,
+  )
+  add(new T.BoxGeometry(0.2, 0.1, 0.62).translate(-0.06, 0.62, 0), hull)
+  for (const s of [-1, 1])
+    add(new T.BoxGeometry(0.72, 0.1, 0.03).translate(0, 0.42, s * 0.36), 0x24516b)
+  add(new T.SphereGeometry(0.07, 8, 6).translate(-0.06, 0.74, 0), 0xfff2a8)
+  return mergeGeometries(parts)!
+}
+
+// Lifeboats leaving a knocked-out ship. Positions come only from sunkAge and
+// sim time, so they hold still on pause.
+function createLifeboats(scene: T.Scene) {
+  const material = new T.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.55,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.05,
+  })
+  const kinds = [
+    lifeboatGeometry(0xff7a1f, 0xfff6e6),
+    lifeboatGeometry(0xfff6e6, 0xff7a1f),
+  ].map((geo) => {
+    const mesh = new T.InstancedMesh(geo, material, LIFEBOAT_MAX)
+    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    mesh.frustumCulled = false
+    mesh.castShadow = true
+    mesh.visible = false
+    mesh.count = 0
+    scene.add(mesh)
+    return mesh
+  })
+  // Late-joining spectators also have hp 0. Only a ship this client saw afloat
+  // launches boats, and only near the place it was last seen.
+  const afloat = new Map<number, { ship: ShipClass; x: number; z: number }>()
+  const dummy = new T.Object3D()
+
+  function reset() {
+    afloat.clear()
+    for (const m of kinds) {
+      m.count = 0
+      m.visible = false
+    }
+  }
+
+  function update(
+    w: World,
+    weather: Weather,
+    hidden: boolean,
+    reduceFx: boolean,
+  ) {
+    for (const m of kinds) m.count = 0
+    if (w.waiting) afloat.clear()
+    else
+      for (const b of w.boats) {
+        if (b.hp > 0) {
+          const seen = afloat.get(b.slot)
+          if (seen) {
+            seen.ship = b.ship
+            seen.x = b.x
+            seen.z = b.z
+          } else afloat.set(b.slot, { ship: b.ship, x: b.x, z: b.z })
+          continue
+        }
+        const seen = afloat.get(b.slot)
+        if (
+          hidden ||
+          !(b.sunkAge > LIFEBOAT_START) ||
+          seen?.ship !== b.ship ||
+          Math.hypot(seen.x - b.x, seen.z - b.z) > 40
+        )
+          continue
+        const prof = HULL_PROFILES[b.ship]
+        const deckY = INSPECT_HULL_DIMS[b.ship].deckY
+        const cs = Math.cos(b.yaw),
+          sn = Math.sin(b.yaw)
+        const crew = prof.halfLength > 12 ? 3 : 2
+        for (let i = 0; i < crew; i++) {
+          const age = b.sunkAge - LIFEBOAT_START - i * LIFEBOAT_GAP
+          if (age <= 0) continue
+          const side = i % 2 ? -1 : 1
+          const lower = smooth01(age / 0.9)
+          // Ease away from the hull, curving gently toward the bow.
+          const away = smooth01((age - 0.6) / 1.2) * (1 - Math.exp(-age / 3.4))
+          const place = (reach: number): [number, number] => {
+            const lx =
+              (i - (crew - 1) / 2) * prof.halfLength * 0.5 +
+              reach * away * away * (4.5 - i * 1.6)
+            const lz =
+              side *
+              (prof.maxHalfBeam + 0.75 + reach * away * (8.5 + i * 1.3))
+            return [b.x + cs * lx - sn * lz, b.z + sn * lx + cs * lz]
+          }
+          let [x, z] = place(1)
+          for (const reach of [0.6, 0.25]) {
+            if (!isLand(w.mode, x, z, 1.5)) break
+            ;[x, z] = place(reach)
+          }
+          const st = seaState(x, z, w.time, weather, w.mode)
+          const tilt = reduceFx ? 0.25 : 0.6
+          const heading =
+            b.yaw + side * T.MathUtils.lerp(0.15, 0.95, away) + i * 0.12
+          const hc = Math.cos(heading),
+            hs = Math.sin(heading)
+          const bob = reduceFx ? 0 : Math.sin(b.sunkAge * 1.7 + i * 2.1) * 0.05
+          dummy.position.set(
+            x,
+            T.MathUtils.lerp(deckY + 0.2, st.y - 0.06 + bob, lower),
+            z,
+          )
+          dummy.rotation.set(
+            -clamp((-st.slopeX * hs + st.slopeZ * hc) * tilt, 0.35) * lower,
+            -heading,
+            clamp((st.slopeX * hc + st.slopeZ * hs) * tilt, 0.35) * lower,
+            'YXZ',
+          )
+          dummy.scale.setScalar(0.5 + 0.5 * smooth01(age / 0.5))
+          dummy.updateMatrix()
+          const mesh = kinds[(i + b.slot) % 2]
+          if (mesh.count < LIFEBOAT_MAX)
+            mesh.setMatrixAt(mesh.count++, dummy.matrix)
+        }
+      }
+    for (const m of kinds) {
+      m.visible = m.count > 0
+      if (m.count) m.instanceMatrix.needsUpdate = true
+    }
+  }
+  return { update, reset }
 }
 
 export function view(
@@ -568,6 +1193,12 @@ export function view(
   const water = sea(scene, renderer, fx)
   const destroyerFx = createDestroyerFx(scene)
   const radarFx = createRadarFx(scene)
+  const tacticalFx = createTacticalFx(scene)
+  const reconGlow = createReconGlow(scene)
+  const air = createAirGroup(scene)
+  const lifeboats = createLifeboats(scene)
+  let lastAirTime = -1
+  let lastAirMode: Mode | null = null
   const scoutTemplate = aircraft()
   const ships: (ShipEntry | null)[] = Array(8).fill(null)
 
@@ -969,17 +1600,6 @@ export function view(
         for (const bObj of rig.barrelObjs) bObj.position.x = 0
       }
 
-      if (p.hp <= 0) {
-        const sunkY =
-          seaHeight(p.x, p.z, t, weather, w.mode) * 0.25 * waveDamp - 0.65
-        root.position.set(p.x, sunkY, p.z)
-        root.rotation.set(0.22, -p.yaw, -0.05, 'YXZ')
-        root.updateMatrixWorld(true)
-        plane.visible = false
-        boatHeaves.set(p.slot, 0)
-        continue
-      }
-
       // 5-point hull buoyancy sampling scaled to each ship's real length & beam.
       const cs = Math.cos(p.yaw),
         sn = Math.sin(p.yaw)
@@ -1032,6 +1652,23 @@ export function view(
       )
       const heel = -0.12 * p.yawRate * (p.speed / FULL_SPEED)
       const totalRoll = clamp(waveRoll + heel, 0.24)
+
+      if (p.hp <= 0) {
+        // Ease from the living pose into a slight list, then stay afloat there.
+        const settle = smooth01((p.sunkAge ?? 0) / 5)
+        const calm = heave * (1 - 0.75 * settle)
+        root.position.set(p.x, calm - 0.65 * settle, p.z)
+        root.rotation.set(
+          T.MathUtils.lerp(totalRoll, 0.2 + waveRoll * 0.12, settle),
+          -p.yaw,
+          T.MathUtils.lerp(wavePitch, -0.05 + wavePitch * 0.12, settle),
+          'YXZ',
+        )
+        root.updateMatrixWorld(true)
+        plane.visible = false
+        boatHeaves.set(p.slot, calm)
+        continue
+      }
 
       root.position.set(p.x, heave, p.z)
       root.rotation.set(totalRoll, -p.yaw, wavePitch, 'YXZ')
@@ -1285,6 +1922,7 @@ export function view(
       weather,
       camera.position,
       reduceFx,
+      Boolean(inspect),
     )
     const ringSeaMax = (
       x: number,
@@ -1389,6 +2027,19 @@ export function view(
       flash,
     )
     radarFx.update(w, b.team, weather, Boolean(inspect), reduceFx)
+    tacticalFx.update(w, b, weather, Boolean(inspect), reduceFx)
+    reconGlow(w, b.team, weather, Boolean(inspect), reduceFx)
+    // A rewound clock or another mode means a new battle: drop the old one's props.
+    if (t < lastAirTime - 0.01 || (lastAirMode && lastAirMode !== w.mode)) {
+      air.reset()
+      lifeboats.reset()
+    }
+    lastAirTime = t
+    lastAirMode = w.mode
+    air.update(w, b, Boolean(inspect), reduceFx, (x, z, radius) =>
+      Math.max(0.5, ringSeaMax(x, z, radius, 8) + 0.55),
+    )
+    lifeboats.update(w, weather, Boolean(inspect), reduceFx)
     const advancing = lastDrawTime >= 0 && t > lastDrawTime
     if (advancing) {
       shakeAmt *= Math.exp(-(t - lastDrawTime) * 5.2)
@@ -1414,6 +2065,10 @@ export function view(
     clearFx: () => {
       fx.reset()
       destroyerFx.reset()
+      air.reset()
+      lifeboats.reset()
+      lastAirTime = -1
+      lastAirMode = null
       shakeAmt = 0
       lastDrawTime = -1
     },

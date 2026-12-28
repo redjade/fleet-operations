@@ -1,4 +1,4 @@
-// Standalone 3D Fleet Carrier Sortie & Steering Training Scenario (Taiho & USS Wasp CV-18) — MIT License
+// Standalone 3D Fleet Carrier Sortie & Steering Training Scenario (Taiho, USS Wasp CV-18 & Shinano) — MIT License
 import { useEffect, useRef, useState } from 'react'
 import * as T from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
@@ -260,6 +260,55 @@ function rivalShipForCarrier(id: CarrierId): ShipClass {
 function rivalShipLabel(id: CarrierId): string {
   return id === 'wasp' ? '표적 전함 (비스마르크)' : '표적 전함 (아이오와)'
 }
+
+// Shinano's support-deck identity: her maintenance cycle takes 0.74x the usual time.
+function maintenanceDurationScale(id: CarrierId): number {
+  return id === 'shinano' ? 0.74 : 1
+}
+
+function carrierSwitchNotice(id: CarrierId): string {
+  const spec = CARRIER_SPECS[id]
+  if (id === 'wasp') {
+    return `${spec.name}(${spec.code} · A팀) 전환 완료! 좌현 선측 승강기 · 위치 초기화`
+  }
+  return id === 'shinano'
+    ? `${spec.name}(B팀) 전환 완료! 야마토 선체 · 지원 갑판 · 위치 초기화`
+    : `${spec.name}(B팀) 전환 완료! 중앙 장갑 승강기 · 위치 초기화`
+}
+
+type CarrierUiText = {
+  title: string
+  subtitle: string
+  cutaway: string
+}
+
+const CARRIER_UI_TEXT: Record<CarrierId, CarrierUiText> = {
+  wasp: {
+    title: '와스프 항공모함 출격 훈련',
+    subtitle: 'USS Wasp (CV-18 · A팀) · 좌현 선측 승강기',
+    cutaway: '개방형 격납고 · 좌현 선측',
+  },
+  taiho: {
+    title: '다이호 항공모함 출격 훈련',
+    subtitle: '장갑항모 다이호 (B팀) · 중앙 승강기',
+    cutaway: '밀폐형 격납고 · 중앙',
+  },
+  shinano: {
+    title: '시나노 출격 훈련',
+    subtitle: '야마토 선체 · 지원 갑판 (B팀)',
+    cutaway: '야마토 선체 · 지원 갑판',
+  },
+}
+
+const CARRIER_SWITCH: readonly {
+  id: CarrierId
+  full: string
+  short: string
+}[] = [
+  { id: 'wasp', full: '와스프 (CV-18 · A)', short: '와스프 A' },
+  { id: 'taiho', full: '다이호 (B)', short: '다이호 B' },
+  { id: 'shinano', full: '시나노 (B)', short: '시나노 B' },
+]
 
 type CarrierAudio = {
   unlock: () => void
@@ -1350,7 +1399,7 @@ export default function Carrier({
       const r = Math.max(1, 1.55 / Math.max(0.5, camera.aspect))
       const isWasp = activeCarrierId === 'wasp'
       // Wasp overview frames the iconic port deck-edge elevator in foreground with starboard island silhouetted beyond.
-      // Taiho overview frames the outward-canting starboard island & centerline armored deck.
+      // Taiho & Shinano overviews frame the outward-canting starboard island & centerline armored deck.
       carrierHeadingToWorld(2.8, 1.5, 0, outTarget)
       carrierHeadingToWorld(
         2.8 + (isWasp ? 17.6 : 18.4) * r,
@@ -1660,14 +1709,7 @@ export default function Carrier({
       selectCamMode('overview', false)
       setInitialCamera()
 
-      const spec = CARRIER_SPECS[nextId]
-      setNotice(
-        nextId === 'wasp'
-          ? `${spec.name}(${spec.code} · A팀) 전환 완료! 좌현 선측 승강기 · 위치 초기화`
-          : `${spec.name}(B팀) 전환 완료! 중앙 장갑 승강기 · 위치 초기화`,
-        'perfect',
-        3.0,
-      )
+      setNotice(carrierSwitchNotice(nextId), 'perfect', 3.0)
     }
 
     function startSortie() {
@@ -2139,7 +2181,7 @@ export default function Carrier({
       }
       if (liftSoundCooldown > 0) liftSoundCooldown -= dt
 
-      // 1. Real Carrier Movement & Steering (Taiho & Wasp)
+      // 1. Real Carrier Movement & Steering (Taiho, Wasp & Shinano)
       const baseMaxSpeed = THROTTLE_SPEEDS[throttleStep] * wp.speedMult
       const speedRatio = clamp(carrierBoat.speed / 7.2, 0, 1)
       const turnLimit =
@@ -2676,7 +2718,7 @@ export default function Carrier({
           }
         } else {
           // =================================================================
-          // TAIHO — CENTERLINE ARMORED DECK ELEVATOR CHOREOGRAPHY
+          // TAIHO & SHINANO — CENTERLINE ARMORED DECK ELEVATOR CHOREOGRAPHY
           // =================================================================
           if (!launchCutawayAutoDone && t >= 2.1) {
             launchCutawayAutoDone = true
@@ -3629,10 +3671,18 @@ export default function Carrier({
           phase = 'maintenance'
           phaseTime = 0
           maintProgress = 0
-          setNotice('전 기체 착함 완료! 격납고 입고 및 정비 시작', 'good', 2.6)
+          setNotice(
+            activeCarrierId === 'shinano'
+              ? '전 기체 착함 완료! 격납고 입고 및 고속 정비 시작'
+              : '전 기체 착함 완료! 격납고 입고 및 정비 시작',
+            'good',
+            2.6,
+          )
         }
       } else if (phase === 'maintenance') {
-        phaseTime += dt
+        // Choreography clock: a support deck runs the same steps in less real time.
+        const maintDt = dt / maintenanceDurationScale(activeCarrierId)
+        phaseTime += maintDt
         const t = phaseTime
         const p0 = planes[0]
         const p1 = planes[1]
@@ -3680,7 +3730,7 @@ export default function Carrier({
             p1.status = '좌현 선측 승강기 진입'
             p0.status = '격납 대기 (갑판)'
           } else if (t < 3.5) {
-            if (t - dt < 1.8 && liftSoundCooldown <= 0) {
+            if (t - maintDt < 1.8 && liftSoundCooldown <= 0) {
               audio.liftHum()
               liftSoundCooldown = 1.4
             }
@@ -3789,7 +3839,7 @@ export default function Carrier({
             p1.status = '정비·재무장 진행'
             p0.status = '좌현 선측 승강기 진입'
           } else if (t < 10.0) {
-            if (t - dt < 8.3 && liftSoundCooldown <= 0) {
+            if (t - maintDt < 8.3 && liftSoundCooldown <= 0) {
               audio.liftHum()
               liftSoundCooldown = 1.4
             }
@@ -3860,7 +3910,7 @@ export default function Carrier({
           }
         } else {
           // =================================================================
-          // TAIHO — CENTERLINE ELEVATOR STOW CHOREOGRAPHY
+          // TAIHO & SHINANO — CENTERLINE ELEVATOR STOW CHOREOGRAPHY
           // =================================================================
           const totalDur = 11.4
           if (t < 1.5) {
@@ -3891,7 +3941,7 @@ export default function Carrier({
             p1.status = '중앙 승강기 진입 중'
             p0.status = '격납 대기 (갑판)'
           } else if (t < 3.3) {
-            if (t - dt < 1.5 && liftSoundCooldown <= 0) {
+            if (t - maintDt < 1.5 && liftSoundCooldown <= 0) {
               audio.liftHum()
               liftSoundCooldown = 1.4
             }
@@ -3992,7 +4042,7 @@ export default function Carrier({
             p1.status = '정비·재무장 진행'
             p0.status = '중앙 승강기 진입 중'
           } else if (t < 9.6) {
-            if (t - dt < 7.9 && liftSoundCooldown <= 0) {
+            if (t - maintDt < 7.9 && liftSoundCooldown <= 0) {
               audio.liftHum()
               liftSoundCooldown = 1.4
             }
@@ -4448,7 +4498,7 @@ export default function Carrier({
 
   const wr = WEATHER_RULES[hud.weather]
   const activeDeck = CARRIER_DECKS[hud.carrierId]
-  const activeSpec = CARRIER_SPECS[hud.carrierId]
+  const uiText = CARRIER_UI_TEXT[hud.carrierId]
   const isWasp = hud.carrierId === 'wasp'
   const liftPct = clamp(
     ((hud.liftY - activeDeck.hangarY) /
@@ -4458,6 +4508,8 @@ export default function Carrier({
     100,
   )
   const curPhaseRank = PHASE_ORDER[hud.phase]
+  const fastMaintenance =
+    hud.phase === 'maintenance' && maintenanceDurationScale(hud.carrierId) < 1
   const elevatorShortLabel = isWasp ? '선측 승강기' : '중앙 승강기'
   const headingStr = String(hud.headingDeg).padStart(3, '0')
   // Wind arrow icon starts pointing UP (+Y screen = bow forward); rotate clockwise by windRelDeg
@@ -4478,12 +4530,8 @@ export default function Carrier({
                 <Anchor size={24} />
               </div>
               <div className="carrier-title-text">
-                <h1>{activeSpec.name} 항공모함 출격 훈련</h1>
-                <span>
-                  {isWasp
-                    ? 'USS Wasp (CV-18 · A팀) · 좌현 선측 승강기'
-                    : '장갑항모 다이호 (B팀) · 중앙 승강기'}
-                </span>
+                <h1>{uiText.title}</h1>
+                <span>{uiText.subtitle}</span>
               </div>
             </div>
 
@@ -4492,22 +4540,25 @@ export default function Carrier({
               role="group"
               aria-label="항공모함 선택"
             >
-              <button
-                type="button"
-                className={isWasp ? 'is-active is-team-a' : ''}
-                onClick={() => ctrlRef.current?.setCarrier('wasp')}
-              >
-                <span className="sw-full">와스프 (CV-18 · A팀)</span>
-                <span className="sw-short">와스프 A</span>
-              </button>
-              <button
-                type="button"
-                className={!isWasp ? 'is-active is-team-b' : ''}
-                onClick={() => ctrlRef.current?.setCarrier('taiho')}
-              >
-                <span className="sw-full">다이호 (B팀)</span>
-                <span className="sw-short">다이호 B</span>
-              </button>
+              {CARRIER_SWITCH.map(({ id, full, short }) => {
+                const active = hud.carrierId === id
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className={
+                      active
+                        ? `is-active is-team-${CARRIER_SPECS[id].team.toLowerCase()}`
+                        : ''
+                    }
+                    aria-pressed={active}
+                    onClick={() => ctrlRef.current?.setCarrier(id)}
+                  >
+                    <span className="sw-full">{full}</span>
+                    <span className="sw-short">{short}</span>
+                  </button>
+                )
+              })}
             </div>
 
             <button
@@ -4628,7 +4679,7 @@ export default function Carrier({
 
             {hud.cutaway && (
               <div className="carrier-cutaway-badge">
-                {isWasp ? '개방형 격납고 · 좌현 선측' : '밀폐형 격납고 · 중앙'}
+                {uiText.cutaway}
                 <br />
                 {hud.liftMoving
                   ? `${elevatorShortLabel} 작동 중!`
@@ -4649,6 +4700,13 @@ export default function Carrier({
                 <Play size={18} />
                 <span>일시정지 · 3D 화면 자유 관찰 중 (눌러서 계속)</span>
               </button>
+            )}
+
+            {fastMaintenance && (
+              <div className="carrier-fast-maint">
+                <Wrench size={16} />
+                <span>지원 갑판 고속 정비!</span>
+              </div>
             )}
 
             {hud.noticeText && (
@@ -4775,7 +4833,9 @@ export default function Carrier({
                           size={14}
                           style={{ verticalAlign: '-2px', marginRight: 4 }}
                         />
-                        정비 · 재무장
+                        {fastMaintenance
+                          ? '고속 정비 · 재무장'
+                          : '정비 · 재무장'}
                       </span>
                       <em>{Math.round(hud.maintProgress * 100)}%</em>
                     </div>

@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { navalFinish } from './finish'
 import type { ShipClass } from './sim'
+import { CARRIER_DECKS, createCarrier, type CarrierId } from './taiho'
 
 export type PartId =
   | 'main'
@@ -40,6 +41,7 @@ export type ShipSpec = {
   armorNote: string
   gameRangeKm: number
   gameReloadS: number
+  // Knots the HUD shows at sim speed FULL_SPEED, not at this ship's own top speed.
   gameSpeedKn: number
   sources: { label: string; url: string }[]
 }
@@ -195,6 +197,130 @@ export const SHIP_SPECS: Record<ShipClass, ShipSpec> = {
       {
         label: 'Naval Encyclopedia — Asashio-class',
         url: 'https://naval-encyclopedia.com/ww2/japan/asashio-class-destroyers.php',
+      },
+    ],
+  },
+  mizuho: {
+    name: '미즈호',
+    en: 'MIZUHO',
+    year: '1939',
+    code: '1939',
+    role: '수상기 모함',
+    era: '1939년 취역 (수상기 모함)',
+    lengthM: 192.5,
+    beamM: 18.8,
+    displacementT: 11960,
+    speedKn: 22,
+    mainGuns: '12.7cm 2연장 × 3 (6문 · 게임 배치 앞 2·뒤 1)',
+    secondaryGuns: '별도 부포 없음 (12.7cm 양용포가 주포)',
+    aaGuns: '25mm 2연장 대공기관포 다수',
+    aircraft: '수상기 약 24기 (게임에서는 정찰기 3기)',
+    armorNote:
+      '바다에 뜨는 비행기인 수상기를 싣고 다니며 멀리 살피는 배예요. 게임에서는 수상기 3기 광역 정찰로 넓은 바다를 16초 동안 밝혀, 비바람이나 연막 속에서도 우리 편이 더 정확히 겨눌 수 있어요. 정찰 시간과 조준 효과는 함께 놀기 위해 만든 게임 규칙이에요',
+    gameRangeKm: 20.5,
+    gameReloadS: 2.1,
+    gameSpeedKn: 28.4,
+    sources: [
+      {
+        label: 'CombinedFleet — Mizuho (항해 기록)',
+        url: 'https://www.combinedfleet.com/mizuho.htm',
+      },
+      {
+        label: 'Naval Encyclopedia — Mizuho-class',
+        url: 'https://naval-encyclopedia.com/ww2/japan/mizuho-class-seaplane-carriers.php',
+      },
+    ],
+  },
+  wasp: {
+    name: '와스프',
+    en: 'USS WASP',
+    year: '1943',
+    code: 'CV-18',
+    role: '항공모함',
+    era: '1943년 취역 (에식스급 · CV-18)',
+    lengthM: 265.8,
+    beamM: 28.3,
+    displacementT: 36380,
+    speedKn: 33,
+    mainGuns: '함재기 편대 (어뢰 공격기·급강하 폭격기)',
+    secondaryGuns: '5인치(12.7cm) 양용포 12문 (2연장 × 4 · 단장 × 4)',
+    aaGuns: '40mm 보포스 · 20mm 기관포 다수',
+    aircraft: '실제 약 80~100기 (게임에서는 편대 출격)',
+    armorNote:
+      '승강기 하나가 배 왼쪽 바깥에 달려 있어 활주로 한가운데가 매끈하고, 격납고 옆면이 열려 바람이 잘 통해요. 두꺼운 강철 갑판과 닫힌 격납고를 쓴 다이호와 정반대 생각으로 만든 항공모함이에요',
+    gameRangeKm: 29.0,
+    gameReloadS: 9.5,
+    gameSpeedKn: 33.4,
+    sources: [
+      {
+        label: 'US Navy DANFS (USS Wasp CV-18)',
+        url: 'https://www.history.navy.mil/research/histories/ship-histories/danfs/w/wasp-ix.html',
+      },
+      {
+        label: 'HyperWar — DANFS 사본 (Wasp CV-18)',
+        url: 'https://ibiblio.org/hyperwar/USN/ships/dafs/CV/cv18.html',
+      },
+    ],
+  },
+  taiho: {
+    name: '다이호',
+    en: 'TAIHO',
+    year: '1944',
+    code: '1944',
+    role: '장갑 항공모함',
+    era: '1944년 취역 (장갑 항모)',
+    lengthM: 260.6,
+    beamM: 27.7,
+    displacementT: 37270,
+    speedKn: 33,
+    mainGuns: '함재기 편대 (어뢰 공격기·급강하 폭격기)',
+    secondaryGuns: '10cm 2연장 고각포 × 6 (12문)',
+    aaGuns: '25mm 대공기관포 다수',
+    aircraft: '실제 약 60기 (게임에서는 편대 출격)',
+    armorNote:
+      '폭탄을 견디도록 비행갑판에 두꺼운 강철을 깔고 격납고를 뱃머리까지 닫은 항공모함이에요. 승강기는 갑판 한가운데 줄을 따라 앞뒤에 하나씩 있었고, 게임 모형에서는 뒤쪽 하나만 보여 줘요',
+    gameRangeKm: 29.0,
+    gameReloadS: 11.0,
+    gameSpeedKn: 33.8,
+    sources: [
+      {
+        label: 'CombinedFleet — Taiho (제원)',
+        url: 'https://www.combinedfleet.com/ships/taiho',
+      },
+      {
+        label: 'Naval Encyclopedia — Taiho',
+        url: 'https://naval-encyclopedia.com/ww2/japan/taiho.php',
+      },
+    ],
+  },
+  shinano: {
+    name: '시나노',
+    en: 'SHINANO',
+    year: '1944',
+    code: '1944',
+    role: '지원 항공모함',
+    era: '1944년 취역 (야마토 선체 대형 지원 항모)',
+    lengthM: 266.0,
+    beamM: 36.3,
+    displacementT: 71890,
+    speedKn: 27,
+    mainGuns: '함재기 편대 (어뢰 공격기·급강하 폭격기)',
+    secondaryGuns: '12.7cm 2연장 고각포 × 8 (16문)',
+    aaGuns: '25mm 대공기관포 약 145문',
+    aircraft: '계획 약 47기 (게임에서는 편대 출격)',
+    armorNote:
+      '야마토급 전함으로 짓던 넓은 선체를 항공모함으로 바꾼 배예요. 실제로도 다른 항공모함에 연료와 탄약을 나눠 주는 지원 역할로 계획됐지만, 취역하고 열흘 만에 가라앉아 그 일을 해 보지는 못했어요. 8.5 km 안의 우리 편이 35% 더 빨리 재장전하는 효과는 그 계획에서 떠올린 게임 규칙이에요',
+    gameRangeKm: 27.5,
+    gameReloadS: 11.5,
+    gameSpeedKn: 32.2,
+    sources: [
+      {
+        label: 'CombinedFleet — Shinano (제원)',
+        url: 'https://www.combinedfleet.com/ships/shinano',
+      },
+      {
+        label: 'Naval Encyclopedia — Shinano',
+        url: 'https://naval-encyclopedia.com/ww2/japan/shinano.php',
       },
     ],
   },
@@ -481,6 +607,230 @@ export const SHIP_PARTS: Record<ShipClass, ShipPart[]> = {
       cam: [-3.2, 2.2, 4.8],
     },
   ],
+  mizuho: [
+    {
+      id: 'main',
+      label: '주포',
+      title: '12.7cm 2연장 주포',
+      spec: '게임 배치 앞 2·뒤 1 · 게임 사거리 20.5 km',
+      desc: '배와 비행기를 모두 겨눌 수 있는 포예요. 포신 두 개가 따로따로 뒤로 밀리며 발사돼요. 세 번째 포의 실제 위치는 자료마다 달라서 게임에서는 격납고 지붕에 두었어요.',
+      pos: [7.45, 1.75, 0],
+      cam: [4.2, 3.0, 6.2],
+    },
+    {
+      id: 'secondary',
+      label: '수상기 갑판',
+      title: '수상기 운반 레일과 회전판',
+      spec: '실제 수상기 약 24기 · 게임 정찰기 3기',
+      desc: '바다에 뜨는 비행기를 작은 수레에 얹어 레일로 옮기는 넓은 갑판이에요. 둥근 회전판에서 방향을 바꾸면 양옆 사출기로 갈 수 있어요.',
+      pos: [-5.9, 1.62, 0],
+      cam: [-3.2, 4.4, 6.0],
+    },
+    {
+      id: 'aa',
+      label: '대공포',
+      title: '25mm 2연장 대공기관포',
+      spec: '격납고 지붕·크레인 위 배치 · 게임 자동 사격 7.5 km',
+      desc: '다가오는 비행기를 막으려고 높은 곳과 갑판 양옆에 나눠 놓은 작은 포예요. 게임에서는 가까이 온 배에도 자동으로 쏴요.',
+      pos: [0.7, 2.08, 0.62],
+      cam: [2.4, 2.8, 5.4],
+    },
+    {
+      id: 'bridge',
+      label: '함교',
+      title: '앞쪽에 모은 작은 함교',
+      spec: '여러 층 구조 · 지붕 위 거리 측정기',
+      desc: '갑판 뒤쪽을 비행기에게 내주려고 함교를 앞쪽에 작고 높게 쌓았어요. 맨 위 창문에서 사방을 살피며 배를 움직여요.',
+      pos: [4.4, 2.6, 0],
+      cam: [3.6, 2.6, 5.8],
+    },
+    {
+      id: 'radar',
+      label: '마스트',
+      title: '세 발 마스트와 망루',
+      spec: '신호 가로대 · 눈으로 살피는 망루 (게임 레이더 없음)',
+      desc: '다리 세 개로 버티는 높은 기둥이에요. 망루에 오른 사람이 먼바다를 살펴요. 더 먼 곳은 수상 정찰기 세 대가 날아가서 알려 줘요.',
+      pos: [3.28, 3.6, 0],
+      cam: [2.8, 1.8, 5.6],
+    },
+    {
+      id: 'catapult',
+      label: '사출기·크레인',
+      title: '양옆 사출기와 함미 크레인',
+      spec: '모형 사출기 2기 (4기라는 기록도 있음) · 함미 크레인',
+      desc: '사출기는 짧은 거리에서 수상기를 힘껏 밀어 띄워요. 임무를 마치고 바다에 내린 수상기는 뒤쪽 크레인이 갑판으로 끌어올려요.',
+      pos: [-4.3, 1.42, 1.16],
+      cam: [-3.0, 3.0, 6.2],
+    },
+  ],
+  wasp: [
+    {
+      id: 'main',
+      label: '비행갑판',
+      title: '나무를 깐 긴 비행갑판과 함재기',
+      spec: '게임 공습 거리 29.0 km · 어뢰 공격기와 급강하 폭격기',
+      desc: '항공모함은 큰 대포 대신 비행기로 싸워요. 긴 갑판을 달려 날아오른 함재기가 멀리 있는 표적까지 다녀와요.',
+      pos: [8.0, 2.45, 0],
+      cam: [4.4, 5.6, 9.2],
+    },
+    {
+      id: 'secondary',
+      label: '5인치 포',
+      title: '5인치(12.7cm) 양용포',
+      spec: '실제 12문 · 게임 자동 사격 9.0 km',
+      desc: '함교 앞뒤에 계단처럼 놓인 2연장 포예요. 하늘의 비행기도, 가까이 온 배도 겨눌 수 있어요.',
+      pos: [6.3, 2.85, 2.0],
+      cam: [3.6, 2.8, 6.4],
+    },
+    {
+      id: 'aa',
+      label: '대공포',
+      title: '40mm 보포스 4연장 대공포',
+      spec: '갑판 양옆 돌출 포좌 배치',
+      desc: '포신 네 개를 한데 묶은 빠른 포예요. 갑판 옆으로 튀어나온 자리에 있어서 비행기가 달리는 길을 막지 않아요.',
+      pos: [10.0, 2.12, 2.06],
+      cam: [4.0, 2.6, 6.2],
+    },
+    {
+      id: 'bridge',
+      label: '아일랜드',
+      title: '오른쪽에 솟은 함교와 굴뚝',
+      spec: '함교·비행 지휘소·굴뚝 일체 구조',
+      desc: '갑판 오른쪽 끝에 섬처럼 서 있어서 아일랜드라고 불러요. 배를 움직이는 사람과 비행기 순서를 정하는 사람이 함께 일해요.',
+      pos: [4.0, 3.95, 2.0],
+      cam: [3.8, 2.8, 8.0],
+    },
+    {
+      id: 'radar',
+      label: '레이더',
+      title: '침대 틀 모양 대공 레이더',
+      spec: '마스트 중간 SK 레이더 · 꼭대기 수상 탐색 레이더',
+      desc: '네모난 철망에서 전파를 보내 멀리서 오는 비행기를 먼저 찾아내요. 일찍 알아야 전투기를 제때 띄울 수 있어요.',
+      pos: [2.95, 5.42, 2.02],
+      cam: [3.2, 1.8, 6.8],
+    },
+    {
+      id: 'catapult',
+      label: '승강기',
+      title: '왼쪽 바깥 승강기와 열린 격납고',
+      spec: '실제 승강기 3기 (가운데 2·왼쪽 바깥 1) · 모형 1기',
+      desc: '승강기가 배 옆에 매달려 있어 오르내리는 동안에도 활주로에 구멍이 생기지 않아요. 옆이 열린 격납고는 바람이 잘 통해요.',
+      pos: [-2.2, 2.4, -2.79],
+      cam: [-3.4, 3.6, -7.4],
+    },
+  ],
+  taiho: [
+    {
+      id: 'main',
+      label: '비행갑판',
+      title: '강철 장갑 비행갑판과 함재기',
+      spec: '게임 공습 거리 29.0 km · 75mm 장갑판',
+      desc: '폭탄을 견디려고 갑판에 두꺼운 강철을 넣었어요. 이 갑판에서 어뢰 공격기와 급강하 폭격기가 날아올라요.',
+      pos: [0, 2.45, -0.5],
+      cam: [4.4, 5.6, 9.2],
+    },
+    {
+      id: 'secondary',
+      label: '고각포',
+      title: '10cm 2연장 고각포',
+      spec: '실제 6기 12문 · 게임 자동 사격 9.0 km',
+      desc: '긴 포신으로 높은 하늘까지 쏘는 포예요. 갑판보다 낮은 양옆 자리에 세 기씩 놓았어요.',
+      pos: [11.4, 2.2, 2.04],
+      cam: [4.0, 2.6, 6.4],
+    },
+    {
+      id: 'aa',
+      label: '대공포',
+      title: '25mm 3연장 대공기관포',
+      spec: '뱃머리·양옆·함미 배치',
+      desc: '가까이 내려오는 비행기를 막는 작은 포예요. 둥근 포좌에 포신 세 개가 나란히 서 있어요.',
+      pos: [8.0, 2.15, 2.14],
+      cam: [3.2, 2.6, 6.0],
+    },
+    {
+      id: 'bridge',
+      label: '아일랜드',
+      title: '기울어진 굴뚝과 하나로 된 함교',
+      spec: '오른쪽 배치 · 굴뚝을 바깥으로 기울인 구조',
+      desc: '굴뚝을 바깥쪽으로 기울여 연기가 활주로를 가리지 않게 했어요. 함교와 굴뚝을 한 덩어리로 지은 점이 특징이에요.',
+      pos: [5.6, 3.76, 1.98],
+      cam: [3.8, 2.8, 8.0],
+    },
+    {
+      id: 'radar',
+      label: '레이더',
+      title: '21호 대공 레이더와 마스트',
+      spec: '함교 위 격자형 안테나',
+      desc: '침대 매트리스처럼 생긴 안테나로 전파를 보내 다가오는 비행기를 찾아요.',
+      pos: [5.12, 4.62, 1.98],
+      cam: [3.2, 1.8, 6.4],
+    },
+    {
+      id: 'catapult',
+      label: '승강기',
+      title: '갑판 한가운데 승강기와 닫힌 격납고',
+      spec: '실제 앞뒤 2기 · 모형 뒤쪽 1기 · 2층 밀폐 격납고',
+      desc: '아래층 격납고의 비행기를 갑판으로 올려 주는 커다란 엘리베이터예요. 배 한가운데 줄에 있어서 와스프의 옆면 승강기와 비교해 보세요.',
+      pos: [-6.0, 2.4, 0],
+      cam: [-3.6, 5.2, 7.6],
+    },
+  ],
+  shinano: [
+    {
+      id: 'main',
+      label: '비행갑판',
+      title: '넓은 장갑 비행갑판과 지원 갑판',
+      spec: '게임 공습 거리 27.5 km · 우리 편 재장전 지원 8.5 km',
+      desc: '전함 선체 위에 넓고 두꺼운 갑판을 얹었어요. 게임에서는 가까운 우리 편이 더 빨리 재장전하게 도와줘요. 실제 배는 비행기를 띄워 싸워 보기 전에 가라앉았어요.',
+      pos: [0, 2.45, -0.5],
+      cam: [4.4, 5.8, 9.6],
+    },
+    {
+      id: 'secondary',
+      label: '고각포',
+      title: '12.7cm 2연장 고각포',
+      spec: '실제 8기 16문 · 게임 자동 사격 10.0 km',
+      desc: '비행기와 배를 모두 겨눌 수 있는 포예요. 갑판 네 모서리 쪽에 두 기씩 모아 놓았어요.',
+      pos: [9.4, 2.2, 2.6],
+      cam: [4.0, 2.8, 6.8],
+    },
+    {
+      id: 'aa',
+      label: '대공포',
+      title: '25mm 3연장 대공기관포',
+      spec: '실제 약 145문 · 갑판 양옆 배치',
+      desc: '낮게 다가오는 비행기를 막는 작은 포예요. 커다란 배를 지키려고 갑판 둘레에 아주 많이 달았어요.',
+      pos: [8.4, 2.15, 2.52],
+      cam: [3.4, 2.8, 6.4],
+    },
+    {
+      id: 'bridge',
+      label: '아일랜드',
+      title: '오른쪽 함교와 기울어진 굴뚝',
+      spec: '함교·굴뚝 일체 구조 · 다이호와 닮은 모양',
+      desc: '다이호처럼 굴뚝을 바깥으로 기울여 연기를 활주로에서 멀리 보내요. 넓은 갑판 오른쪽 끝에 서 있어요.',
+      pos: [6.4, 4.0, 2.54],
+      cam: [3.8, 3.0, 8.4],
+    },
+    {
+      id: 'radar',
+      label: '레이더',
+      title: '대공 레이더와 마스트',
+      spec: '함교 위 격자형 안테나',
+      desc: '전파를 보내 멀리서 다가오는 비행기를 찾아요. 함교 위 높은 곳에 달아 더 멀리 살필 수 있어요.',
+      pos: [5.52, 4.98, 2.54],
+      cam: [3.2, 1.8, 6.8],
+    },
+    {
+      id: 'catapult',
+      label: '승강기',
+      title: '승강기와 보급용 격납고',
+      spec: '실제 승강기 앞뒤 2기 · 계획 함재기 약 47기',
+      desc: '격납고의 비행기를 갑판으로 올리는 엘리베이터예요. 다른 항공모함에 나눠 줄 비행기와 물자까지 실을 계획이었어요.',
+      pos: [-6.0, 2.4, 0],
+      cam: [-3.6, 5.4, 7.8],
+    },
+  ],
 }
 
 export type HullProfile = {
@@ -540,7 +890,8 @@ const ijnHull = 0x68727a,
   ijnMid = 0x4e575f,
   ijnDark = 0x252b30,
   ijnLight = 0xb8c0c4,
-  ijnLino = 0x6d4c3b
+  ijnLino = 0x6d4c3b,
+  seaplaneGreen = 0x54685a
 
 type Pt = [number, number, number]
 const sides = [-1, 1]
@@ -566,6 +917,10 @@ const asashioSheer = (x: number) => {
   const base = T.MathUtils.lerp(0.64 + sternRise, 0.88, fcastle)
   return base + 0.24 * Math.pow(Math.max(0, (x - 2.55) / 4.43), 1.85)
 }
+// Flush deck: level over the seaplane deck and hangar, rising only toward the bow.
+const mizuhoSheer = (x: number) =>
+  1.02 + 0.34 * Math.pow(Math.max(0, (x - 5) / 6.39), 2)
+const carrierDeck = () => 2.3
 
 export const HULL_PROFILES: Record<ShipClass, HullProfile> = {
   iowa: {
@@ -714,6 +1069,120 @@ export const HULL_PROFILES: Record<ShipClass, HullProfile> = {
     rakeFactor: 0.38,
     rakeTop: 1.12,
     rakePow: 3.8,
+  },
+  mizuho: {
+    stations: [
+      [-11.39, 0.74],
+      [-11.2, 0.88],
+      [-10.4, 0.99],
+      [-8.8, 1.07],
+      [-6.0, 1.12],
+      [-2.4, 1.13],
+      [3.0, 1.13],
+      [5.0, 1.09],
+      [6.7, 0.95],
+      [8.3, 0.67],
+      [9.7, 0.37],
+      [10.8, 0.13],
+      [11.39, 0.012],
+    ],
+    deckSheer: mizuhoSheer,
+    halfLength: 11.39,
+    maxHalfBeam: 1.13,
+    maxBeam: 2.26,
+    waterlineHalfBeam: 1.06,
+    maxKeelDepth: -1.06,
+    sternCutStart: -7.4,
+    bowRiseStart: 9.4,
+    bottomY: -0.7,
+    bottomBeamMult: 0.74,
+    rakeFactor: 0.36,
+    rakeTop: 1.36,
+    rakePow: 4.2,
+  },
+  // Carriers are lofted in taiho.ts. These stations follow the hull and flight-deck edge there,
+  // and deckSheer is the flat flight deck, so waves, wakes and cameras fit the visible ship.
+  wasp: {
+    stations: [
+      [-15.73, 0.62],
+      [-15.1, 1.02],
+      [-14.2, 1.42],
+      [-13.0, 1.72],
+      [-11.6, 1.88],
+      [11.8, 1.88],
+      [13.2, 1.56],
+      [14.2, 1.02],
+      [14.95, 0.48],
+      [15.73, 0.03],
+    ],
+    deckSheer: carrierDeck,
+    halfLength: 15.73,
+    maxHalfBeam: 1.88,
+    maxBeam: 3.76,
+    waterlineHalfBeam: 1.68,
+    maxKeelDepth: -0.85,
+    sternCutStart: -11.6,
+    bowRiseStart: 13.9,
+    bottomY: -0.85,
+    bottomBeamMult: 0.26,
+    rakeFactor: 0,
+    rakeTop: 2.3,
+    rakePow: 4.5,
+  },
+  taiho: {
+    stations: [
+      [-16, 0.42],
+      [-15.4, 0.86],
+      [-14.6, 1.36],
+      [-13.6, 1.74],
+      [-12.4, 1.9],
+      [12.4, 1.9],
+      [13.4, 1.62],
+      [14.4, 1.06],
+      [15.1, 0.52],
+      [16, 0.04],
+    ],
+    deckSheer: carrierDeck,
+    halfLength: 16,
+    maxHalfBeam: 1.9,
+    maxBeam: 3.8,
+    waterlineHalfBeam: 1.72,
+    maxKeelDepth: -0.85,
+    sternCutStart: -12.4,
+    bowRiseStart: 14.2,
+    bottomY: -0.85,
+    bottomBeamMult: 0.26,
+    rakeFactor: 0,
+    rakeTop: 2.3,
+    rakePow: 4.5,
+  },
+  shinano: {
+    stations: [
+      [-15.74, 0.7],
+      [-15.1, 1.2],
+      [-14.2, 1.68],
+      [-13.0, 2.06],
+      [-11.4, 2.3],
+      [8.4, 2.3],
+      [10.6, 2.1],
+      [12.4, 1.66],
+      [13.8, 1.1],
+      [14.9, 0.52],
+      [15.74, 0.04],
+    ],
+    deckSheer: carrierDeck,
+    halfLength: 15.74,
+    maxHalfBeam: 2.3,
+    maxBeam: 4.6,
+    waterlineHalfBeam: 2.15,
+    maxKeelDepth: -0.85,
+    sternCutStart: -11.4,
+    bowRiseStart: 13.8,
+    bottomY: -0.85,
+    bottomBeamMult: 0.26,
+    rakeFactor: 0,
+    rakeTop: 2.3,
+    rakePow: 4.5,
   },
 }
 
@@ -3549,6 +4018,437 @@ export function asashio(): ShipModel {
   return { root, turrets, scoutPos: [0, 1.8, 0] }
 }
 
+// ---------------------------------------------------------------------------
+// IJN Mizuho (1939 seaplane tender)
+// True scale: 192.5m -> 22.78u (x in [-11.39, +11.39]), maxHalfBeam 1.13u
+// ---------------------------------------------------------------------------
+const MIZ_DECK = 1.02
+const MIZ_ROOF = 1.77
+
+function buildMizuhoHull(p: Parts) {
+  const prof = HULL_PROFILES.mizuho
+  const st = prof.stations
+  const hull: number[] = [],
+    deck: number[] = []
+  function quad(out: number[], a: Pt, b: Pt, c: Pt, d: Pt) {
+    out.push(...a, ...b, ...c, ...a, ...c, ...d)
+  }
+  function point(x: number, s: number, j: number): Pt {
+    const sy = mizuhoSheer(x)
+    const y = [prof.bottomY, -0.02, sy * 0.48, sy - 0.05, sy][j]
+    const bowT = Math.max(0, x / prof.halfLength)
+    const rake = (prof.rakeTop - y) * Math.pow(bowT, prof.rakePow)
+    const flare =
+      1 + 0.06 * Math.pow(Math.max(0, (x - 5) / 6.39), 2) * (j >= 3 ? 1 : 0)
+    const beam =
+      width(x, st) * [prof.bottomBeamMult, 0.938, 0.985, 1, 0.985][j] * flare
+    return [x - prof.rakeFactor * rake, y, s * beam]
+  }
+  for (const s of sides) {
+    for (let i = 1; i < st.length; i++) {
+      const a = st[i - 1][0],
+        b = st[i][0]
+      const count = Math.max(2, Math.ceil((b - a) / 0.42))
+      for (let k = 0; k < count; k++) {
+        const x = T.MathUtils.lerp(a, b, k / count),
+          X = T.MathUtils.lerp(a, b, (k + 1) / count)
+        for (let j = 0; j < 4; j++)
+          quad(
+            hull,
+            point(x, s, j),
+            point(X, s, j),
+            point(X, s, j + 1),
+            point(x, s, j + 1),
+          )
+        quad(
+          deck,
+          point(x, s, 4),
+          point(X, s, 4),
+          [X, mizuhoSheer(X), 0],
+          [x, mizuhoSheer(x), 0],
+        )
+        const rail = (u: number, h: number): Pt => [
+          u,
+          mizuhoSheer(u) + h,
+          width(u, st) * s * 0.965,
+        ]
+        p.rod(ijnMid, rail(x, 0.008), rail(X, 0.008), 0.018)
+        // The seaplane deck stays open at the sides, so guard rails stop at the hangar door.
+        if (x >= -2.41) {
+          p.rod(ijnMid, rail(x, -0.03), rail(x, 0.1), 0.008)
+          p.rod(ijnLight, rail(x, 0.095), rail(X, 0.095), 0.007)
+        }
+      }
+    }
+    for (const x of [-10.9, -8.3, 1.8, 6.6, 9.3]) {
+      const z = s * (width(x, st) - 0.11)
+      const sy = mizuhoSheer(x)
+      p.box(ijnDark, x, sy + 0.02, z, 0.18, 0.04, 0.09)
+      for (const dx of [-0.045, 0.045])
+        p.tube(ijnDark, x + dx, sy + 0.065, z, 0.024, 0.07)
+    }
+    // Bow anchors, chains and breakwater.
+    const az = width(9.8, st) * s
+    p.rod(ijnDark, [9.62, 1.02, az], [9.98, 0.72, az - 0.06 * s], 0.03)
+    p.rod(
+      ijnMid,
+      [9.72, 0.7, az + 0.012 * s],
+      [10.06, 0.8, az - 0.1 * s],
+      0.034,
+    )
+    p.rod(
+      ijnDark,
+      [9.05, mizuhoSheer(9.05) + 0.03, s * 0.18],
+      [10.2, mizuhoSheer(10.2) + 0.03, s * 0.12],
+      0.024,
+    )
+    p.rod(
+      ijnMid,
+      [9.25, mizuhoSheer(9.25) + 0.06, 0],
+      [8.75, mizuhoSheer(8.75) + 0.06, s * 0.52],
+      0.045,
+    )
+  }
+  p.tube(ijnDark, 9.55, mizuhoSheer(9.55) + 0.06, 0, 0.1, 0.12)
+  p.tube(ijnHull, 9.55, mizuhoSheer(9.55) + 0.13, 0, 0.11, 0.025)
+  for (const x of [-prof.halfLength, prof.halfLength])
+    for (let j = 0; j < 4; j++)
+      quad(
+        hull,
+        point(x, 1, j),
+        point(x, -1, j),
+        point(x, -1, j + 1),
+        point(x, 1, j + 1),
+      )
+  p.surface(hull, 1, 0xffffff)
+  p.surface(deck, 2, 0xffffff)
+}
+
+// Twin 25mm mount in a low splinter tub, trained outboard.
+function mizuhoTwin25(p: Parts, x: number, y: number, z: number) {
+  const s = Math.sign(z)
+  p.tube(ijnMid, x, y + 0.05, z, 0.16, 0.1)
+  p.tube(ijnDark, x, y + 0.11, z, 0.05, 0.12)
+  p.box(ijnHull, x, y + 0.18, z, 0.16, 0.1, 0.12)
+  for (const dx of [-0.032, 0.032])
+    p.rod(
+      ijnDark,
+      [x + dx, y + 0.2, z],
+      [x + dx, y + 0.38, z + s * 0.24],
+      0.013,
+    )
+}
+
+// Simplified twin-float reconnaissance seaplane on its deck trolley, nose toward the bow.
+function mizuhoFloatplane(p: Parts, x: number, z: number, folded: boolean) {
+  const { box, tube, rod } = p
+  const y = MIZ_DECK + 0.38
+  tube(seaplaneGreen, x - 0.06, y, z, 0.035, 0.94, -Math.PI / 2, 0.088)
+  tube(ijnDark, x + 0.45, y, z, 0.092, 0.1, -Math.PI / 2)
+  box(ijnLight, x + 0.52, y, z, 0.014, 0.34, 0.03)
+  box(glass, x + 0.06, y + 0.09, z, 0.38, 0.075, 0.09)
+  box(seaplaneGreen, x - 0.47, y + 0.02, z, 0.15, 0.022, 0.42)
+  box(seaplaneGreen, x - 0.48, y + 0.12, z, 0.15, 0.2, 0.024)
+  if (folded) {
+    box(seaplaneGreen, x + 0.1, y - 0.02, z, 0.29, 0.032, 0.42)
+    for (const s of sides)
+      box(
+        seaplaneGreen,
+        x + 0.1,
+        y + 0.17,
+        z + s * 0.17,
+        0.27,
+        0.4,
+        0.026,
+        -s * 0.2,
+      )
+  } else {
+    box(seaplaneGreen, x + 0.1, y - 0.02, z, 0.29, 0.032, 1.3)
+    for (const s of sides)
+      box(0xc9a13b, x + 0.23, y - 0.018, z + s * 0.32, 0.03, 0.036, 0.4)
+  }
+  for (const s of sides) {
+    const fz = z + s * 0.16
+    tube(ijnLight, x + 0.05, y - 0.22, fz, 0.03, 0.9, -Math.PI / 2, 0.055)
+    for (const dx of [-0.12, 0.22])
+      rod(ijnMid, [x + dx, y - 0.18, fz], [x + dx, y - 0.02, z + s * 0.1], 0.011)
+  }
+  box(ijnDark, x + 0.04, MIZ_DECK + 0.075, z, 0.5, 0.045, 0.42)
+}
+
+function mizuhoSuperstructure(p: Parts) {
+  const { box, tube, slab, rod } = p
+  const d = MIZ_DECK
+
+  // Forward deckhouse carrying the superfiring mount, then the compact four-level bridge.
+  slab(ijnHull, 4.75, d + 0.23, 0, 3.5, 0.46, 1.22, 0.2)
+  slab(ijnLino, 4.75, d + 0.475, 0, 3.56, 0.03, 1.28, 0.2)
+  slab(ijnHull, 4.3, 1.68, 0, 1.5, 0.38, 0.88, 0.15)
+  slab(ijnMid, 4.3, 1.885, 0, 1.58, 0.035, 0.98, 0.15)
+  slab(ijnHull, 4.34, 2.07, 0, 1.24, 0.36, 0.76, 0.14)
+  slab(ijnMid, 4.36, 2.26, 0, 1.32, 0.035, 0.86, 0.14)
+  slab(ijnHull, 4.4, 2.43, 0, 0.94, 0.32, 0.66, 0.13)
+  slab(glass, 4.42, 2.49, 0, 0.95, 0.1, 0.67, 0.13)
+  slab(ijnMid, 4.4, 2.61, 0, 1.02, 0.035, 0.74, 0.13)
+  box(ijnMid, 4.46, 2.27, 0, 0.44, 0.07, 1.2)
+  tube(ijnMid, 4.26, 2.7, 0, 0.16, 0.16)
+  slab(ijnHull, 4.26, 2.85, 0, 0.34, 0.17, 0.36, 0.06)
+  rod(ijnLight, [4.28, 2.87, -0.34], [4.28, 2.87, 0.34], 0.028)
+  for (const s of sides) {
+    box(ijnLight, 4.46, 2.35, s * 0.58, 0.42, 0.11, 0.04)
+    tube(ijnDark, 4.5, 2.42, s * 0.5, 0.035, 0.12)
+    for (const x of [3.85, 4.2, 4.55, 4.9])
+      box(glass, x, 1.72, s * 0.447, 0.09, 0.09, 0.02)
+    for (const x of [3.7, 4.5]) box(ijnDark, x, d + 0.2, s * 0.62, 0.15, 0.3, 0.02)
+    mizuhoTwin25(p, 3.2, d, s * 0.88)
+  }
+
+  // Tripod foremast behind the bridge.
+  tube(ijnMid, 3.28, 3.0, 0, 0.055, 3.0, 0, 0.026)
+  for (const s of sides) {
+    rod(ijnMid, [2.8, MIZ_ROOF, s * 0.32], [3.27, 3.5, 0], 0.026)
+    rod(ijnDark, [3.28, 3.85, s * 0.58], [3.28, 4.35, 0], 0.008)
+  }
+  tube(ijnHull, 3.28, 3.42, 0, 0.14, 0.14)
+  box(ijnDark, 3.28, 3.85, 0, 0.04, 0.032, 1.18)
+
+  // Low midships hangar with a wide door opening aft onto the seaplane deck.
+  slab(ijnHull, 0.2, d + 0.36, 0, 5.4, 0.72, 1.58, 0.16)
+  slab(ijnMid, 0.2, MIZ_ROOF - 0.015, 0, 5.46, 0.03, 1.64, 0.16)
+  box(0x0e1318, -2.53, d + 0.3, 0, 0.03, 0.56, 1.06)
+  box(ijnMid, -2.55, d + 0.6, 0, 0.07, 0.06, 1.2)
+  for (const s of sides) {
+    box(ijnMid, -2.55, d + 0.3, s * 0.56, 0.07, 0.6, 0.06)
+    // Partly rolled door panels and overhead track lamps.
+    box(ijnLight, -2.555, d + 0.52, s * 0.27, 0.03, 0.1, 0.44)
+    for (const x of [-2.0, -1.2, -0.4, 0.4]) {
+      box(ijnMid, x, d + 0.42, s * 0.8, 0.42, 0.2, 0.03)
+      for (const dy of [-0.05, 0, 0.05])
+        box(ijnDark, x, d + 0.42 + dy, s * 0.82, 0.38, 0.018, 0.02)
+    }
+
+    // Compact diesel exhausts tucked against the hangar sides, leaning outboard.
+    const tilt = s * 0.3
+    const stack = (color: number, along: number, r: number, h: number) => {
+      const g = new T.CylinderGeometry(r * 0.94, r, h, 20)
+      g.scale(1.7, 1, 0.9)
+      p.add(
+        g,
+        color,
+        1.95,
+        2.08 + along * Math.cos(tilt),
+        s * 0.6 + along * Math.sin(tilt),
+        tilt,
+      )
+    }
+    stack(ijnHull, 0, 0.14, 0.86)
+    stack(ijnMid, 0.18, 0.147, 0.05)
+    stack(ijnDark, 0.42, 0.147, 0.14)
+    stack(0x0c1014, 0.495, 0.12, 0.02)
+    slab(ijnMid, 1.95, MIZ_ROOF + 0.05, s * 0.52, 0.66, 0.12, 0.4, 0.08)
+
+    mizuhoTwin25(p, 0.3, MIZ_ROOF, s * 0.6)
+    mizuhoTwin25(p, 1.1, MIZ_ROOF, s * 0.6)
+
+    // Ship's boats on davits beside the hangar.
+    for (const x of [-0.9, 0.55]) {
+      const z = s * 0.96
+      for (const dx of [-0.26, 0.26])
+        rod(ijnMid, [x + dx, d, z - s * 0.08], [x + dx, d + 0.34, z], 0.014)
+      slab(ijnHull, x, d + 0.17, z, 0.74, 0.11, 0.17, 0.07)
+      slab(ijnLight, x, d + 0.24, z, 0.5, 0.035, 0.12, 0.04)
+    }
+  }
+
+  // Trolley rails from the hangar door over two turntables, with a cross track to the catapults.
+  for (const x of [-5.9, -9.3]) {
+    tube(ijnMid, x, d + 0.008, 0, 0.55, 0.026)
+    tube(ijnDark, x, d + 0.014, 0, 0.5, 0.026)
+  }
+  for (const s of sides) {
+    box(ijnLight, -6.45, d + 0.026, s * 0.16, 7.8, 0.028, 0.026)
+    box(ijnLight, -5.9 + s * 0.16, d + 0.026, 0, 0.026, 0.028, 1.96)
+  }
+  box(ijnDark, -9.3, d + 0.05, 0, 0.56, 0.04, 0.24)
+
+  // Side catapults on sponsons, angled outboard toward the bow.
+  for (const s of sides) {
+    const aft: Pt = [-5.5, d + 0.2, s * 1.06],
+      fore: Pt = [-3.1, d + 0.2, s * 1.26]
+    const at = (t: number, lift: number, dz: number): Pt => [
+      T.MathUtils.lerp(aft[0], fore[0], t),
+      aft[1] + lift,
+      T.MathUtils.lerp(aft[2], fore[2], t) + dz,
+    ]
+    slab(ijnHull, -4.3, d - 0.07, s * 1.08, 1.2, 0.14, 0.54, 0.16)
+    tube(ijnMid, -4.3, d + 0.08, s * 1.16, 0.17, 0.18)
+    for (const dz of [-0.07, 0.07]) {
+      rod(ijnMid, at(0, 0, dz), at(1, 0, dz), 0.016)
+      rod(ijnLight, at(0, 0.11, dz), at(1, 0.11, dz), 0.018)
+      for (let i = 0; i < 10; i++)
+        rod(
+          ijnMid,
+          at(i / 10, i % 2 ? 0 : 0.11, dz),
+          at((i + 1) / 10, i % 2 ? 0.11 : 0, dz),
+          0.01,
+        )
+    }
+    for (let i = 0; i <= 8; i++)
+      rod(ijnDark, at(i / 8, 0.11, -0.07), at(i / 8, 0.11, 0.07), 0.013)
+    const [cx, cy, cz] = at(0.14, 0.16, 0)
+    box(ijnDark, cx, cy, cz, 0.3, 0.05, 0.13)
+  }
+
+  // Stern crane gantry astride the rails: derrick aft, goosenecks for hoisting over each side.
+  const gx = -7.5
+  for (const s of sides) {
+    box(ijnHull, gx, d + 0.8, s * 0.84, 0.22, 1.6, 0.17)
+    rod(ijnMid, [gx - 0.5, d, s * 0.84], [gx, d + 1.2, s * 0.84], 0.034)
+    rod(ijnMid, [gx, d + 1.2, s * 0.8], [gx, d + 1.6, s * 0.4], 0.03)
+    rod(ijnHull, [gx, d + 1.0, s * 0.92], [gx + 0.5, d + 1.72, s * 1.24], 0.034)
+    rod(ijnHull, [gx + 0.5, d + 1.72, s * 1.24], [gx + 0.9, d + 1.68, s * 1.5], 0.026)
+    rod(ijnDark, [gx + 0.9, d + 1.68, s * 1.5], [gx + 0.9, d + 1.2, s * 1.5], 0.008)
+    tube(ijnDark, gx + 0.9, d + 1.18, s * 1.5, 0.035, 0.05)
+    mizuhoTwin25(p, gx, d + 1.72, s * 0.72)
+    mizuhoTwin25(p, -10.7, d, s * 0.72)
+  }
+  slab(ijnMid, gx, d + 1.66, 0, 0.46, 0.12, 1.94, 0.12)
+  tube(ijnMid, gx, d + 2.4, 0, 0.045, 1.4, 0, 0.022)
+  box(ijnDark, gx, d + 2.85, 0, 0.03, 0.028, 0.8)
+  tube(ijnLight, gx + 0.1, d + 1.84, 0, 0.09, 0.14, Math.PI / 2)
+  const boom: Pt = [gx - 0.14, d + 1.78, 0],
+    tip: Pt = [-11.0, d + 2.38, 0]
+  for (const s of sides) {
+    const foot: Pt = [boom[0], boom[1], s * 0.13]
+    rod(ijnHull, foot, tip, 0.028)
+    for (let i = 0; i < 9; i++) {
+      const cut = (t: number, z: number): Pt => [
+        T.MathUtils.lerp(boom[0], tip[0], t),
+        T.MathUtils.lerp(boom[1], tip[1], t),
+        z * (1 - t),
+      ]
+      rod(ijnMid, cut(i / 9, s * 0.13), cut((i + 1) / 9, -s * 0.13), 0.011)
+    }
+  }
+  rod(ijnDark, [gx, d + 2.95, 0], tip, 0.01)
+  rod(ijnDark, tip, [tip[0], tip[1] - 0.5, 0], 0.009)
+  tube(ijnMid, tip[0], tip[1] - 0.53, 0, 0.045, 0.07)
+
+  mizuhoFloatplane(p, -3.95, -0.42, true)
+  mizuhoFloatplane(p, -3.95, 0.42, true)
+  mizuhoFloatplane(p, -5.9, 0, false)
+}
+
+export function mizuho(): ShipModel {
+  const mat = navalFinish('mizuho')
+  const root = new T.Group()
+  const p = pieces(mat, 2.36, mizuhoSheer, 22.78, 0.24)
+  buildMizuhoHull(p)
+  mizuhoSuperstructure(p)
+  // Plain blue-and-white naval ensign, no emblems.
+  p.tube(ijnMid, -11.24, 1.5, 0, 0.018, 0.96)
+  p.box(0x214a7a, -11.47, 1.84, 0, 0.44, 0.25, 0.016)
+  p.box(ijnLight, -11.47, 1.84, 0, 0.442, 0.075, 0.019)
+  root.add(p.build())
+
+  // 3 twin 12.7cm mounts: 2 superfiring forward, 1 on the hangar roof over the seaplane deck.
+  const specs: [number, number, boolean][] = [
+    [7.45, 1.05, true],
+    [5.85, 1.5, true],
+    [-1.55, MIZ_ROOF - 0.01, false],
+  ]
+  const turrets: TurretRig[] = specs.map(([x, y, fore]) => {
+    const built = buildTwinTurret({
+      mat,
+      beamSpan: 2.36,
+      sheerFn: mizuhoSheer,
+      lengthSpan: 22.78,
+      waterlineOffset: 0.24,
+      hullCol: ijnHull,
+      midCol: ijnMid,
+      roofCol: ijnDark,
+      darkCol: ijnDark,
+      accentCol: ijnLight,
+      baseRadius: 0.41,
+      baseHeight: 0.14,
+      profile: [
+        [-0.54, 0.26],
+        [-0.4, 0.38],
+        [0.26, 0.38],
+        [0.45, 0.28],
+        [0.45, -0.28],
+        [0.26, -0.38],
+        [-0.4, -0.38],
+        [-0.54, -0.26],
+      ],
+      topScaleX: 0.86,
+      topOffsetX: -0.05,
+      topScaleZ: 0.86,
+      houseBaseY: 0.16,
+      houseTopY: 0.5,
+      roofL: 0.8,
+      roofW: 0.64,
+      roofX: -0.08,
+      roofCorner: 0.13,
+      postwarRoundCap: false,
+      pivotX: 0.41,
+      pivotY: 0.31,
+      barrelSpread: 0.15,
+      mantletW: 0.15,
+      mantletH: 0.22,
+      bagCenterX: 0.04,
+      bagLen: 0.18,
+      bagR: 0.08,
+      bagTip: 0.06,
+      // The breech runs back to -0.14, so a -0.42 recoil never opens a gap at the blast bag.
+      barrelSegments: [
+        [0.2, 0.68, 0.055, 0.047, ijnMid],
+        [0.54, 0.034, 0.053, 0.053, ijnDark],
+        [0.82, 0.56, 0.043, 0.034, ijnHull],
+        [1.1, 0.028, 0.038, 0.038, ijnLight],
+        [1.115, 0.008, 0.026, 0.026, 0x0e1215],
+      ],
+      muzzleX: 1.1,
+    })
+    built.group.position.set(x, y, 0)
+    const restYaw = fore ? 0 : Math.PI
+    built.group.rotation.y = restYaw
+    root.add(built.group)
+    return {
+      obj: built.group,
+      guns: built.guns,
+      barrelObjs: built.barrelObjs,
+      restYaw,
+      arcLimit: 2.1,
+      muzzle: built.muzzle,
+      barrels: built.barrels,
+      fore,
+    }
+  })
+
+  // The player's scout waits on the stern turntable, clear of the gantry.
+  return { root, turrets, scoutPos: [-9.3, 1.45, 0] }
+}
+
+function carrier(kind: CarrierId): ShipModel {
+  const model = createCarrier(kind)
+  model.lift.position.y = CARRIER_DECKS[kind].deckY
+  // Hangar lamps are for the cutaway view. At sea the deck is closed over them, and several
+  // carriers' worth of point lights would slow every lit material in the scene.
+  for (const child of [...model.root.children]) {
+    if (child instanceof T.PointLight) child.removeFromParent()
+    else if (
+      child instanceof T.Group &&
+      child !== model.lift &&
+      child !== model.roof &&
+      child !== model.side
+    )
+      // Planes parked below deck are already in shade, so skip their shadow passes.
+      child.traverse((o) => (o.castShadow = false))
+  }
+  return { root: model.root, turrets: [], scoutPos: [0, 2.5, 0] }
+}
+
 export function createShip(kind: ShipClass, tint = 0): ShipModel {
   switch (kind) {
     case 'washington':
@@ -3559,6 +4459,12 @@ export function createShip(kind: ShipClass, tint = 0): ShipModel {
       return tiger()
     case 'asashio':
       return asashio()
+    case 'mizuho':
+      return mizuho()
+    case 'wasp':
+    case 'taiho':
+    case 'shinano':
+      return carrier(kind)
     default:
       return battleship(tint)
   }

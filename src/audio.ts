@@ -32,6 +32,11 @@ export type AudioController = {
   thunder: () => void
   repairTick: () => void
   outcome: (result: 'win' | 'lose' | 'draw') => void
+  aaFlak: () => void
+  airstrikeLaunch: () => void
+  airstrikeAlarm: () => void
+  reconPing: () => void
+  rescueChime: () => void
   updateAmbience: (state: AmbienceState) => void
 }
 
@@ -370,6 +375,68 @@ export function createAudio(): AudioController {
     }
   }
 
+  // Distant high-angle guns: a short pop, then a softer thump rolling in.
+  function aaFlak() {
+    const c = ensure()
+    if (!c) return
+    const t = c.currentTime
+    for (const [delay, level] of [
+      [0, 1],
+      [0.09, 0.62],
+    ]) {
+      burst(c, t + delay, 0.09, 1900, 620, 0.17 * level, 'bandpass', 1.2)
+      tone(c, t + delay, 0.17, 165, 58, 0.2 * level, 'sine')
+      burst(c, t + delay + 0.03, 0.3, 460, 120, 0.15 * level, 'lowpass', 0.6)
+    }
+  }
+
+  // Propeller buzz climbing away from the deck, with a rush of air.
+  function airstrikeLaunch() {
+    const c = ensure()
+    if (!c) return
+    const t = c.currentTime
+    tone(c, t, 0.95, 88, 205, 0.1, 'sawtooth')
+    tone(c, t + 0.04, 0.95, 93, 214, 0.08, 'sawtooth')
+    burst(c, t, 0.9, 380, 1500, 0.2, 'bandpass', 0.8)
+  }
+
+  // Two-tone klaxon, high then low, twice. The shell warning only rises.
+  function airstrikeAlarm() {
+    const c = ensure()
+    if (!c) return
+    const t = c.currentTime
+    for (let i = 0; i < 2; i++) {
+      const at = t + i * 0.4
+      tone(c, at, 0.2, 932.33, 932.33, 0.13, 'square')
+      tone(c, at + 0.19, 0.22, 698.46, 698.46, 0.13, 'square')
+    }
+    tone(c, t + 0.78, 0.42, 1500, 820, 0.07, 'sine')
+  }
+
+  // Radio chirp with two fading echoes.
+  function reconPing() {
+    const c = ensure()
+    if (!c) return
+    const t = c.currentTime
+    tone(c, t, 0.5, 1174.66, 1174.66, 0.13, 'sine')
+    tone(c, t + 0.13, 0.62, 1567.98, 1567.98, 0.11, 'sine')
+    tone(c, t + 0.46, 0.5, 1567.98, 1567.98, 0.045, 'sine')
+    tone(c, t + 0.78, 0.45, 1567.98, 1567.98, 0.02, 'sine')
+  }
+
+  // Warm rising major chord that ends held: everyone is safe.
+  function rescueChime() {
+    const c = ensure()
+    if (!c) return
+    const t = c.currentTime + 0.05
+    const notes = [261.63, 329.63, 392, 523.25]
+    notes.forEach((f, i) => {
+      const at = t + i * 0.15
+      tone(c, at, 1.5 - i * 0.15, f, f, 0.12, 'triangle')
+      tone(c, at, 1.1 - i * 0.12, f * 2, f * 2, 0.03, 'sine')
+    })
+  }
+
   function updateAmbience(state: AmbienceState) {
     if (!ctx || ctx.state !== 'running' || !engineOsc || !engineGain || !surfFilter || !surfGain || !planeGain)
       return
@@ -422,6 +489,11 @@ export function createAudio(): AudioController {
     thunder,
     repairTick,
     outcome,
+    aaFlak,
+    airstrikeLaunch,
+    airstrikeAlarm,
+    reconPing,
+    rescueChime,
     updateAmbience,
   }
 }

@@ -184,6 +184,15 @@ body.photo-mode #root {
   .more-audio {
     padding-top: 6px;
   }
+  .ship-pop {
+    top: calc(100% + 6px);
+    padding: 8px;
+    gap: 6px;
+  }
+  .ship-group button {
+    min-height: 40px;
+    padding: 4px 8px;
+  }
 }
 
 @media (max-width: 540px) {

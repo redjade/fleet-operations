@@ -374,9 +374,16 @@
   box-shadow: var(--fm-shadow);
   backdrop-filter: blur(10px);
   max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.fleet-museum__ship-toggle::-webkit-scrollbar {
+  display: none;
 }
 
 .fleet-museum__ship-btn {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -653,7 +660,7 @@
 }
 
 .fleet-museum__card--carrier {
-  width: min(388px, 40vw);
+  width: min(468px, 44vw);
   max-height: calc(100vh - 116px);
 }
 
@@ -690,8 +697,8 @@
 
 .fleet-museum__carrier-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
   margin-top: 12px;
 }
 
@@ -699,7 +706,8 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 11px;
+  min-width: 0;
+  padding: 9px;
   border-radius: 13px;
   background: rgba(255, 255, 255, 0.055);
   border: 1px solid rgba(196, 236, 255, 0.2);
@@ -713,6 +721,11 @@
 .fleet-museum__carrier-card.is-taiho {
   border-color: rgba(255, 158, 125, 0.42);
   background: rgba(102, 46, 36, 0.28);
+}
+
+.fleet-museum__carrier-card.is-shinano {
+  border-color: rgba(255, 209, 102, 0.46);
+  background: rgba(92, 68, 18, 0.3);
 }
 
 .fleet-museum__carrier-card-head {
@@ -735,6 +748,10 @@
   color: #ffb198;
 }
 
+.fleet-museum__carrier-card.is-shinano .fleet-museum__carrier-name {
+  color: var(--fm-gold);
+}
+
 .fleet-museum__carrier-era {
   font-size: 10.5px;
   font-weight: 700;
@@ -749,8 +766,58 @@
   background: rgba(4, 18, 32, 0.42);
 }
 
-.fleet-museum__carrier-dims strong {
+.fleet-museum .fleet-museum__carrier-dims strong {
+  display: inline;
+  margin: 0;
+  font-size: 12.5px;
   color: var(--fm-gold);
+}
+
+.fleet-museum__carrier-dims > div {
+  white-space: nowrap;
+}
+
+/* Beam bar: full width = Shinano's 36.3m */
+.fleet-museum__beam {
+  display: block;
+  height: 5px;
+  margin: 5px 0 2px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.fleet-museum__beam i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--fm-gold);
+}
+
+.fleet-museum__carrier-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.fleet-museum__carrier-tags span {
+  padding: 2px 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(196, 236, 255, 0.3);
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #e6f5fd;
+  word-break: keep-all;
+}
+
+.fleet-museum__carrier-tags .is-edge {
+  border-color: rgba(92, 230, 184, 0.6);
+  color: #a8f5da;
+}
+
+.fleet-museum__carrier-tags .is-wood {
+  border-color: rgba(222, 170, 110, 0.6);
+  color: #f1cfa2;
 }
 
 .fleet-museum__carrier-meta {
@@ -1318,8 +1385,8 @@
     justify-content: space-between;
   }
   .fleet-museum__ship-btn {
-    flex: 1;
-    padding: 5px 4px;
+    flex: 1 0 auto;
+    padding: 5px 7px;
     font-size: 11px;
     min-height: 28px;
   }

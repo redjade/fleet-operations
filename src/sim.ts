@@ -1,21 +1,47 @@
 export type Mode = 'training' | 'duel'
 export type Difficulty = 'easy' | 'normal'
-export type ShipClass = 'iowa' | 'washington' | 'bismarck' | 'tiger' | 'asashio'
+export type ShipClass =
+  | 'iowa'
+  | 'washington'
+  | 'tiger'
+  | 'wasp'
+  | 'bismarck'
+  | 'mizuho'
+  | 'asashio'
+  | 'taiho'
+  | 'shinano'
+export type ShipRole =
+  | 'battleship'
+  | 'cruiser'
+  | 'destroyer'
+  | 'seaplane'
+  | 'carrier'
+export type StrikeKind = 'torpedo' | 'dive'
 export const PLAYABLE_SHIPS: readonly ShipClass[] = [
   'iowa',
   'washington',
   'tiger',
+  'wasp',
   'bismarck',
+  'mizuho',
+  'asashio',
+  'taiho',
+  'shinano',
+]
+export const SURFACE_SHIPS: readonly ShipClass[] = [
+  'iowa',
+  'washington',
+  'tiger',
+  'bismarck',
+  'mizuho',
   'asashio',
 ]
+export const CARRIER_SHIPS: readonly ShipClass[] = ['wasp', 'taiho', 'shinano']
 export function isShipClass(v: unknown): v is ShipClass {
-  return (
-    v === 'iowa' ||
-    v === 'washington' ||
-    v === 'bismarck' ||
-    v === 'tiger' ||
-    v === 'asashio'
-  )
+  return PLAYABLE_SHIPS.includes(v as ShipClass)
+}
+export function isCarrierClass(ship: ShipClass): boolean {
+  return SHIP_STATS[ship].role === 'carrier'
 }
 export type Outcome = 'playing' | 'win' | 'lose' | 'draw'
 export type ShotResult = 'flying' | 'hit' | 'glance' | 'miss' | 'terrain'
@@ -69,6 +95,15 @@ export const RADAR_DURATION = 10
 export const RADAR_RELOAD = 24
 export const RADAR_RANGE = 240
 export const ESCORT_RADAR_RADIUS = 75
+export const RECON_DURATION = 16
+export const RECON_RELOAD = 26
+export const RECON_RADIUS = 135
+export const CAP_DURATION = 12
+export const CAP_RELOAD = 24
+export const CAP_RADIUS = 95
+export const SUPPORT_DECK_RADIUS = 85
+export const SUPPORT_RELOAD_BOOST = 0.35
+export const AIRSTRIKE_SPEED = 24
 
 const TORP_MAX_AGE = TORP_RANGE / TORP_SPEED
 const TORP_RESOLVED_TTL = 0.65
@@ -82,9 +117,30 @@ const SMOKE_END_RADIUS = 24
 // Share of the extra spread that remains while a radar lock is held.
 const RADAR_WEATHER_KEEP = 0.3
 const RADAR_SMOKE_KEEP = 0.25
+// Recon planes report from above: helpful, but never sharper than a radar lock.
+const RECON_WEATHER_KEEP = 0.4
+const RECON_SMOKE_KEEP = 0.4
+const RECON_CRUISE = 120
+const RECON_ARC = 0.9
+const RECON_AI_RANGE = 140
+const STRIKE_MIN_TIME = 2.2
+const STRIKE_MAX_TIME = 11
+// Pilots stop correcting here, so a late turn can still dodge the drop.
+const STRIKE_TRACK_END = 0.72
+const STRIKE_TRACK_RATE = 3
+const STRIKE_RESOLVED_TTL = 1.2
+// Orbit goals sit a little wider, because ships cut the corner between them.
+const STRIKE_AI_STANDOFF = 210
+const STRIKE_AI_ORBIT = STRIKE_AI_STANDOFF * 1.18
+const AA_INTERVAL = 0.42
+const AA_DAMAGE = 4.6
+const CAP_AA_MULT = 2.4
+const AA_BURST_TTL = 0.55
+const MAX_SUNK_AGE = 120
 
 export type ShipSimStat = {
   team: 0 | 1
+  role: ShipRole
   maxHp: number
   topSpeed: number
   turnMult: number
@@ -109,12 +165,21 @@ export type ShipSimStat = {
   aftSalvoMult: number
   hasScout: boolean
   hasRadar: boolean
+  hasRecon: boolean
+  hasAirstrike: boolean
+  hasCap: boolean
+  hasSupportAura: boolean
+  aaRange: number
+  aaPower: number
+  strikeReload: number
+  strikeDmg: number
   turrets: readonly TurretSpec[]
 }
 
 export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
   iowa: {
     team: 0,
+    role: 'battleship',
     maxHp: 100,
     topSpeed: 8.0,
     turnMult: 1.0,
@@ -139,6 +204,14 @@ export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
     aftSalvoMult: 0.85,
     hasScout: true,
     hasRadar: false,
+    hasRecon: false,
+    hasAirstrike: false,
+    hasCap: false,
+    hasSupportAura: false,
+    aaRange: 80,
+    aaPower: 1.7,
+    strikeReload: 0,
+    strikeDmg: 0,
     turrets: [
       { fore: true, restYaw: 0, arcLimit: 1.92, traverseRate: 1.05 },
       { fore: true, restYaw: 0, arcLimit: 1.92, traverseRate: 1.05 },
@@ -147,6 +220,7 @@ export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
   },
   washington: {
     team: 0,
+    role: 'battleship',
     maxHp: 108,
     topSpeed: 7.05,
     turnMult: 1.14,
@@ -171,6 +245,14 @@ export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
     aftSalvoMult: 0.9,
     hasScout: true,
     hasRadar: true,
+    hasRecon: false,
+    hasAirstrike: false,
+    hasCap: false,
+    hasSupportAura: false,
+    aaRange: 86,
+    aaPower: 2.0,
+    strikeReload: 0,
+    strikeDmg: 0,
     turrets: [
       { fore: true, restYaw: 0, arcLimit: 1.96, traverseRate: 1.14 },
       { fore: true, restYaw: 0, arcLimit: 1.96, traverseRate: 1.14 },
@@ -179,6 +261,7 @@ export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
   },
   bismarck: {
     team: 1,
+    role: 'battleship',
     maxHp: 100,
     topSpeed: 7.35,
     turnMult: 1.0,
@@ -203,6 +286,14 @@ export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
     aftSalvoMult: 1.0,
     hasScout: true,
     hasRadar: false,
+    hasRecon: false,
+    hasAirstrike: false,
+    hasCap: false,
+    hasSupportAura: false,
+    aaRange: 70,
+    aaPower: 1.2,
+    strikeReload: 0,
+    strikeDmg: 0,
     turrets: [
       { fore: true, restYaw: 0, arcLimit: 2.05, traverseRate: 1.1 },
       { fore: true, restYaw: 0, arcLimit: 2.05, traverseRate: 1.1 },
@@ -212,6 +303,7 @@ export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
   },
   tiger: {
     team: 0,
+    role: 'cruiser',
     maxHp: 78,
     topSpeed: 8.6,
     turnMult: 1.28,
@@ -236,6 +328,14 @@ export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
     aftSalvoMult: 1.0,
     hasScout: false,
     hasRadar: false,
+    hasRecon: false,
+    hasAirstrike: false,
+    hasCap: false,
+    hasSupportAura: false,
+    aaRange: 92,
+    aaPower: 2.3,
+    strikeReload: 0,
+    strikeDmg: 0,
     turrets: [
       { fore: true, restYaw: 0, arcLimit: 2.15, traverseRate: 1.65 },
       { fore: false, restYaw: Math.PI, arcLimit: 2.15, traverseRate: 1.65 },
@@ -243,6 +343,7 @@ export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
   },
   asashio: {
     team: 1,
+    role: 'destroyer',
     maxHp: 62,
     topSpeed: 9.4,
     turnMult: 1.52,
@@ -267,11 +368,171 @@ export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
     aftSalvoMult: 1.0,
     hasScout: false,
     hasRadar: false,
+    hasRecon: false,
+    hasAirstrike: false,
+    hasCap: false,
+    hasSupportAura: false,
+    aaRange: 52,
+    aaPower: 0.6,
+    strikeReload: 0,
+    strikeDmg: 0,
     turrets: [
       { fore: true, restYaw: 0, arcLimit: 2.2, traverseRate: 1.95 },
       { fore: false, restYaw: Math.PI, arcLimit: 2.2, traverseRate: 1.95 },
       { fore: false, restYaw: Math.PI, arcLimit: 2.2, traverseRate: 1.95 },
     ],
+  },
+  mizuho: {
+    team: 1,
+    role: 'seaplane',
+    maxHp: 74,
+    topSpeed: 6.2,
+    turnMult: 1.18,
+    mainRange: 205,
+    minMainRange: 25,
+    mainReload: 2.1,
+    mainDmg: 12,
+    aiEasyReload: 3.85,
+    aiNormalReload: 2.6,
+    aiEasyDmg: 8,
+    aiNormalDmg: 10,
+    secRange: 75,
+    secReload: 2.2,
+    secDmg: 4,
+    aiEasySecDmg: 3,
+    aiNormalSecDmg: 3,
+    halfL: 11.4,
+    halfB: 2.25,
+    beamWater: 1.5,
+    beltMult: 1.06,
+    ramArmorMult: 1.15,
+    aftSalvoMult: 1.0,
+    hasScout: true,
+    hasRadar: false,
+    hasRecon: true,
+    hasAirstrike: false,
+    hasCap: false,
+    hasSupportAura: false,
+    aaRange: 60,
+    aaPower: 0.8,
+    strikeReload: 0,
+    strikeDmg: 0,
+    turrets: [
+      { fore: true, restYaw: 0, arcLimit: 2.1, traverseRate: 1.65 },
+      { fore: true, restYaw: 0, arcLimit: 2.1, traverseRate: 1.65 },
+      { fore: false, restYaw: Math.PI, arcLimit: 2.1, traverseRate: 1.65 },
+    ],
+  },
+  wasp: {
+    team: 0,
+    role: 'carrier',
+    maxHp: 92,
+    topSpeed: 7.9,
+    turnMult: 0.92,
+    mainRange: 290,
+    minMainRange: 0,
+    mainReload: 0,
+    mainDmg: 0,
+    aiEasyReload: 0,
+    aiNormalReload: 0,
+    aiEasyDmg: 0,
+    aiNormalDmg: 0,
+    secRange: 90,
+    secReload: 2.1,
+    secDmg: 4,
+    aiEasySecDmg: 3,
+    aiNormalSecDmg: 3,
+    halfL: 15.73,
+    halfB: 2.8,
+    beamWater: 1.68,
+    beltMult: 1.04,
+    ramArmorMult: 1.1,
+    aftSalvoMult: 1.0,
+    hasScout: false,
+    hasRadar: false,
+    hasRecon: false,
+    hasAirstrike: true,
+    hasCap: true,
+    hasSupportAura: false,
+    aaRange: 74,
+    aaPower: 1.3,
+    strikeReload: 9.5,
+    strikeDmg: 16,
+    turrets: [],
+  },
+  taiho: {
+    team: 1,
+    role: 'carrier',
+    maxHp: 110,
+    topSpeed: 7.8,
+    turnMult: 0.9,
+    mainRange: 290,
+    minMainRange: 0,
+    mainReload: 0,
+    mainDmg: 0,
+    aiEasyReload: 0,
+    aiNormalReload: 0,
+    aiEasyDmg: 0,
+    aiNormalDmg: 0,
+    secRange: 90,
+    secReload: 2.2,
+    secDmg: 4,
+    aiEasySecDmg: 3,
+    aiNormalSecDmg: 3,
+    halfL: 16.0,
+    halfB: 2.9,
+    beamWater: 1.72,
+    beltMult: 0.9,
+    ramArmorMult: 0.95,
+    aftSalvoMult: 1.0,
+    hasScout: false,
+    hasRadar: false,
+    hasRecon: false,
+    hasAirstrike: true,
+    hasCap: true,
+    hasSupportAura: false,
+    aaRange: 70,
+    aaPower: 1.1,
+    strikeReload: 11.0,
+    strikeDmg: 18,
+    turrets: [],
+  },
+  shinano: {
+    team: 1,
+    role: 'carrier',
+    maxHp: 132,
+    topSpeed: 6.7,
+    turnMult: 0.82,
+    mainRange: 275,
+    minMainRange: 0,
+    mainReload: 0,
+    mainDmg: 0,
+    aiEasyReload: 0,
+    aiNormalReload: 0,
+    aiEasyDmg: 0,
+    aiNormalDmg: 0,
+    secRange: 100,
+    secReload: 2.0,
+    secDmg: 5,
+    aiEasySecDmg: 3,
+    aiNormalSecDmg: 4,
+    halfL: 15.74,
+    halfB: 3.6,
+    beamWater: 2.15,
+    beltMult: 0.84,
+    ramArmorMult: 0.85,
+    aftSalvoMult: 1.0,
+    hasScout: false,
+    hasRadar: false,
+    hasRecon: false,
+    hasAirstrike: true,
+    hasCap: true,
+    hasSupportAura: true,
+    aaRange: 78,
+    aaPower: 1.4,
+    strikeReload: 11.5,
+    strikeDmg: 15,
+    turrets: [],
   },
 }
 
@@ -281,6 +542,10 @@ export const TURRET_SPECS: Record<ShipClass, readonly TurretSpec[]> = {
   bismarck: SHIP_STATS.bismarck.turrets,
   tiger: SHIP_STATS.tiger.turrets,
   asashio: SHIP_STATS.asashio.turrets,
+  mizuho: SHIP_STATS.mizuho.turrets,
+  wasp: SHIP_STATS.wasp.turrets,
+  taiho: SHIP_STATS.taiho.turrets,
+  shinano: SHIP_STATS.shinano.turrets,
 }
 
 export function weatherParams(weather: Weather) {
@@ -502,6 +767,13 @@ export type Boat = {
   smokeReload: number
   radar: number
   radarCd: number
+  recon: number
+  reconCd: number
+  cap: number
+  capCd: number
+  strikeKind: StrikeKind
+  // Seconds since hp reached 0; drives the lifeboat rescue scene.
+  sunkAge: number
   ramCd: number
   flight: number
   score: number
@@ -561,6 +833,52 @@ export type Smoke = {
   from: number
   team: 0 | 1
 }
+export type ReconPlane = {
+  id: number
+  from: number
+  team: 0 | 1
+  x: number
+  z: number
+  // Radial heading assigned at launch; the flight path is derived from it.
+  angle: number
+  // Follows the launching ship while it lives, then stays where it was lost.
+  originX: number
+  originZ: number
+  age: number
+  duration: number
+}
+export type AirStrike = {
+  id: number
+  from: number
+  team: 0 | 1
+  kind: StrikeKind
+  // Launch origin. Use airstrikePosition() for the live position.
+  x: number
+  z: number
+  // Drop point; for a wing shot down it becomes the place where it fell.
+  tx: number
+  tz: number
+  // Enemy slot, training buoy index, or -1 for a chart coordinate.
+  targetSlot: number
+  age: number
+  duration: number
+  planesLeft: number
+  aaHp: number
+  aaTick: number
+  resolved: boolean
+  result: 'flying' | 'hit' | 'miss' | 'shotdown'
+  damage: number
+  hitSlot: number
+}
+export type AaBurst = {
+  x: number
+  z: number
+  y: number
+  from: number
+  team: 0 | 1
+  hit: boolean
+  age: number
+}
 export type World = {
   time: number
   mode: Mode
@@ -576,6 +894,10 @@ export type World = {
   torpedoes: Torpedo[]
   smokes: Smoke[]
   crashes: CrashEvent[]
+  reconPlanes: ReconPlane[]
+  airstrikes: AirStrike[]
+  aaBursts: AaBurst[]
+  nextAirId: number
   targets: { x: number; z: number; hp: number }[]
   win: boolean
 }
@@ -597,6 +919,10 @@ export const start = (
   torpedoes: [],
   smokes: [],
   crashes: [],
+  reconPlanes: [],
+  airstrikes: [],
+  aaBursts: [],
+  nextAirId: 1,
   win: false,
   targets:
     mode === 'duel'
@@ -634,6 +960,12 @@ export const spawn = (
     smokeReload: 0,
     radar: 0,
     radarCd: 0,
+    recon: 0,
+    reconCd: 0,
+    cap: 0,
+    capCd: 0,
+    strikeKind: 'torpedo',
+    sunkAge: 0,
     ramCd: 0,
     flight: 0,
     score: 0,
@@ -659,6 +991,10 @@ const DEFAULT_RIVAL: Record<ShipClass, ShipClass> = {
   bismarck: 'iowa',
   tiger: 'asashio',
   asashio: 'tiger',
+  mizuho: 'tiger',
+  wasp: 'taiho',
+  taiho: 'wasp',
+  shinano: 'wasp',
 }
 
 export const duel = (
@@ -721,7 +1057,7 @@ export function pvpFormation(
       : difficulty === 'normal'
         ? -130
         : -80
-  const offsets = [0, 42, -42, 84]
+  const offsets = [0, 42, -42, 84, -84]
   const offset = offsets[Math.max(0, Math.min(offsets.length - 1, indexInTeam))]
   const rawX = baseX - Math.sin(yaw) * offset
   const rawZ = baseZ + Math.cos(yaw) * offset
@@ -958,6 +1294,69 @@ export function hasRadarLock(w: World, b: Boat): boolean {
   return radarShareSource(w, b) !== null
 }
 
+// The support deck serving b: itself, or the nearest living allied one.
+export function supportAuraSource(w: World, b: Boat): Boat | null {
+  if (b.hp <= 0) return null
+  if (SHIP_STATS[b.ship].hasSupportAura) return b
+  let best: Boat | null = null
+  let bestDist = Infinity
+  for (const o of w.boats) {
+    if (o === b || o.team !== b.team || o.hp <= 0) continue
+    if (!SHIP_STATS[o.ship].hasSupportAura) continue
+    const d = Math.hypot(o.x - b.x, o.z - b.z)
+    if (d <= SUPPORT_DECK_RADIUS && d < bestDist) {
+      bestDist = d
+      best = o
+    }
+  }
+  return best
+}
+
+export function isReconSpotted(
+  w: World,
+  team: 0 | 1,
+  x: number,
+  z: number,
+): boolean {
+  return w.reconPlanes.some(
+    (p) =>
+      p.team === team &&
+      p.age < p.duration &&
+      Math.hypot(p.x - x, p.z - z) <= RECON_RADIUS,
+  )
+}
+
+export function hasReconBonus(
+  w: World,
+  shooter: Boat,
+  tx: number,
+  tz: number,
+): boolean {
+  return isReconSpotted(w, shooter.team, tx, tz)
+}
+
+// Live position of a wing between its carrier (x, z) and its drop point.
+export function airstrikePosition(a: AirStrike): {
+  x: number
+  y: number
+  z: number
+} {
+  const u =
+    a.duration > 0 ? Math.max(0, Math.min(1, a.age / a.duration)) : 1
+  const climb = Math.min(1, u / 0.12)
+  const drop =
+    a.kind === 'dive'
+      ? Math.max(0, (u - 0.8) / 0.2)
+      : Math.min(1, Math.max(0, (u - 0.6) / 0.3))
+  const cruise = a.kind === 'dive' ? 30 : 20
+  const low = a.kind === 'dive' ? 7 : 4
+  return {
+    x: a.x + (a.tx - a.x) * u,
+    y: 3 + (cruise - 3) * climb + (low - cruise) * drop,
+    z: a.z + (a.tz - a.z) * u,
+  }
+}
+
 function navigate(
   b: Boat,
   dt: number,
@@ -1094,6 +1493,7 @@ function stepAi(w: World, b: Boat, dt: number) {
   b.aiTimer = Math.max(0, b.aiTimer - dt)
   const distToFoe = Math.hypot(foe.x - b.x, foe.z - b.z)
   const safeLim = arenaLimit(w.mode) - 26
+  const carrier = isCarrierClass(b.ship)
 
   let dodging = false
   if (b.ai === 'normal') {
@@ -1139,27 +1539,39 @@ function stepAi(w: World, b: Boat, dt: number) {
         vz = b.z - foe.z
       const angle = distToFoe > 1 ? Math.atan2(vz, vx) : b.yaw
       const nextAngle = angle + (b.ai === 'easy' ? 0.55 : 0.65)
-      const desiredRadius =
-        b.ai === 'easy'
+      const desiredRadius = carrier
+        ? STRIKE_AI_ORBIT
+        : b.ai === 'easy'
           ? Math.min(125, mainRange(b.ship) * 0.65)
           : Math.min(205, mainRange(b.ship) * 0.75)
       const radius =
         distToFoe < 80 ? Math.max(desiredRadius, distToFoe + 50) : desiredRadius
-      b.goal = steerAround(
-        w.mode,
-        b,
-        foe.x + Math.cos(nextAngle) * radius,
-        foe.z + Math.sin(nextAngle) * radius,
-      )
+      const orbit = (heading: number) =>
+        steerAround(
+          w.mode,
+          b,
+          foe.x + Math.cos(heading) * radius,
+          foe.z + Math.sin(heading) * radius,
+        )
+      b.goal = orbit(nextAngle)
+      if (carrier) {
+        // Turn back rather than be squeezed between the foe and the sea's edge.
+        const other = orbit(2 * angle - nextAngle)
+        const gap = (g: [number, number]) =>
+          Math.hypot(g[0] - foe.x, g[1] - foe.z)
+        if (gap(other) > gap(b.goal) + 1) b.goal = other
+      }
     }
   }
 
   const grace = b.ai === 'easy' ? 2.0 : 1.2
   const inRange =
-    w.difficulty === 'easy' ||
+    (w.difficulty === 'easy' && !carrier) ||
     (distToFoe <= mainRange(b.ship) && distToFoe >= minMainRange(b.ship))
+  // Planes fly over the islands that stop shells.
   const blocked =
     b.ai === 'normal' &&
+    !carrier &&
     isShotBlockedByTerrain(
       w.mode,
       b.x,
@@ -1192,6 +1604,34 @@ function stepAi(w: World, b: Boat, dt: number) {
     )
   ) {
     command(w, b, 'radar')
+  }
+  if (
+    b.ai === 'normal' &&
+    SHIP_STATS[b.ship].hasRecon &&
+    b.recon <= 0 &&
+    b.reconCd <= 0 &&
+    (w.weather !== 'clear' ||
+      w.smokes.length > 0 ||
+      distToFoe > RECON_AI_RANGE)
+  ) {
+    command(w, b, 'recon')
+  }
+  // Fighters only reach CAP_RADIUS, so scramble for wings that will cross it.
+  if (
+    b.ai === 'normal' &&
+    SHIP_STATS[b.ship].hasCap &&
+    b.cap <= 0 &&
+    b.capCd <= 0 &&
+    w.airstrikes.some((a) => {
+      if (a.resolved || a.team === b.team) return false
+      const p = airstrikePosition(a)
+      return (
+        pointToSegmentDistSq(b.x, b.z, p.x, p.z, a.tx, a.tz) <=
+        CAP_RADIUS * CAP_RADIUS
+      )
+    })
+  ) {
+    command(w, b, 'cap')
   }
   if (w.time >= grace && b.reload <= 0 && inRange && !blocked) {
     command(w, b, 'fire', foe.slot)
@@ -1283,8 +1723,24 @@ export function smokeBetween(
   return smokeCoverCount(w, x, z, tx, tz) > 0
 }
 
-// Radar only shrinks these spreads and never zeroes a penalty, so every shot
-// draws the same number of random values with or without a lock.
+// Share of a spread penalty left after radar and recon. The better one counts
+// and they never stack.
+function spreadKeep(
+  w: World,
+  b: Boat,
+  tx: number,
+  tz: number,
+  radarKeep: number,
+  reconKeep: number,
+): number {
+  return Math.min(
+    hasRadarLock(w, b) ? radarKeep : 1,
+    hasReconBonus(w, b, tx, tz) ? reconKeep : 1,
+  )
+}
+
+// Radar and recon only shrink these spreads and never zero a penalty, so every
+// shot draws the same number of random values with or without them.
 function smokeGunSpread(
   w: World,
   b: Boat,
@@ -1298,14 +1754,22 @@ function smokeGunSpread(
     caliber === 'secondary'
       ? Math.min(9.5, 6.0 + (count - 1) * 2.5)
       : Math.min(9.0, 5.5 + (count - 1) * 2.5)
-  return hasRadarLock(w, b) ? spread * RADAR_SMOKE_KEEP : spread
+  return spread * spreadKeep(w, b, tx, tz, RADAR_SMOKE_KEEP, RECON_SMOKE_KEEP)
 }
 
-function weatherSpreadMult(w: World, b: Boat): number {
+function weatherKeep(w: World, b: Boat, tx: number, tz: number): number {
+  return spreadKeep(w, b, tx, tz, RADAR_WEATHER_KEEP, RECON_WEATHER_KEEP)
+}
+
+function weatherSpreadMult(
+  w: World,
+  b: Boat,
+  tx: number,
+  tz: number,
+): number {
   const { spreadMult } = weatherParams(w.weather)
-  return hasRadarLock(w, b)
-    ? 1 + (spreadMult - 1) * RADAR_WEATHER_KEEP
-    : spreadMult
+  const keep = weatherKeep(w, b, tx, tz)
+  return keep < 1 ? 1 + (spreadMult - 1) * keep : spreadMult
 }
 
 function torpedoAngles(w: World, b: Boat, target: unknown): number[] {
@@ -1607,6 +2071,157 @@ function stepTorpedoes(w: World, dt: number) {
   )
 }
 
+function stepReconPlanes(w: World, dt: number) {
+  for (const p of w.reconPlanes) {
+    p.age += dt
+    const ship = w.boats.find(
+      (b) => b.slot === p.from && b.team === p.team && b.hp > 0,
+    )
+    if (ship) {
+      p.originX = ship.x
+      p.originZ = ship.z
+    }
+    const u = Math.min(1, p.age / p.duration)
+    // Fly out, sweep an arc at the edge, then come home.
+    const arc = Math.max(0, Math.min(1, (u - 0.45) / 0.3))
+    const r =
+      u < 0.45
+        ? (RECON_CRUISE * u) / 0.45
+        : u > 0.75
+          ? (RECON_CRUISE * (1 - u)) / 0.25
+          : RECON_CRUISE
+    const heading = p.angle + RECON_ARC * arc
+    p.x = p.originX + Math.cos(heading) * r
+    p.z = p.originZ + Math.sin(heading) * r
+  }
+  w.reconPlanes = w.reconPlanes.filter((p) => p.age < p.duration - 1e-9)
+}
+
+function interceptAirstrike(w: World, a: AirStrike) {
+  const p = airstrikePosition(a)
+  let power = 0
+  for (const o of w.boats) {
+    if (o.team === a.team || o.hp <= 0) continue
+    const stat = SHIP_STATS[o.ship]
+    const d = Math.hypot(o.x - p.x, o.z - p.z)
+    const guns = d <= stat.aaRange
+    const fighters = o.cap > 0 && d <= CAP_RADIUS
+    if (!guns && !fighters) continue
+    if (guns) power += stat.aaPower
+    if (fighters) power += stat.aaPower * CAP_AA_MULT
+    // Scatter from the event itself, leaving the gunnery random stream alone.
+    const jitter = a.id * 2.4 + o.slot * 1.7 + a.age * 5
+    w.aaBursts.push({
+      x: p.x + Math.cos(jitter) * 3,
+      z: p.z + Math.sin(jitter) * 3,
+      y: p.y + Math.sin(jitter * 1.3) * 2,
+      from: o.slot,
+      team: o.team,
+      hit: true,
+      age: 0,
+    })
+  }
+  if (power <= 0) return
+  a.aaHp = Math.max(0, a.aaHp - power * AA_DAMAGE)
+  if (a.aaHp <= 0) {
+    a.planesLeft = 0
+    a.resolved = true
+    a.result = 'shotdown'
+    a.damage = 0
+    a.tx = p.x
+    a.tz = p.z
+    a.duration = a.age
+  } else if (a.aaHp <= 50 && a.planesLeft > 1) {
+    a.planesLeft = 1
+  }
+}
+
+function resolveAirstrike(w: World, a: AirStrike) {
+  a.resolved = true
+  a.result = 'miss'
+  const shooter = w.boats.find((b) => b.slot === a.from)
+  if (w.mode === 'training') {
+    const t = w.targets[a.targetSlot]
+    if (!t || t.hp <= 0) return
+    a.damage = Math.min(t.hp, a.planesLeft)
+    t.hp -= a.damage
+    a.result = 'hit'
+    if (shooter) shooter.score++
+    return
+  }
+  // Dive bombs need a tighter drop; torpedoes forgive more on the beam.
+  const padL = a.kind === 'dive' ? 3 : 4
+  const padB = a.kind === 'dive' ? 3 : 5
+  for (const o of w.boats) {
+    if (o.team === a.team || o.hp <= 0) continue
+    const stat = SHIP_STATS[o.ship]
+    const dx = a.tx - o.x,
+      dz = a.tz - o.z
+    const c = Math.cos(o.yaw),
+      sn = Math.sin(o.yaw)
+    if (
+      Math.abs(dx * c + dz * sn) > stat.halfL + padL ||
+      Math.abs(-dx * sn + dz * c) > stat.halfB + padB
+    )
+      continue
+    const from = shooter ? SHIP_STATS[shooter.ship] : SHIP_STATS.wasp
+    const kindMult = a.kind === 'dive' ? 1.15 : 1.0
+    a.damage = Math.round(
+      from.strikeDmg *
+        kindMult *
+        a.planesLeft *
+        (w.weather === 'typhoon' ? 0.85 : 1.0) *
+        stat.beltMult,
+    )
+    a.hitSlot = o.slot
+    a.result = 'hit'
+    o.hp = Math.max(0, o.hp - a.damage)
+    if (o.hp <= 0) o.queued = null
+    if (shooter) shooter.score++
+    return
+  }
+}
+
+function strikeAimPoint(w: World, foe: Boat, time: number): [number, number] {
+  const lim = arenaLimit(w.mode)
+  return [
+    clamp(foe.x + Math.cos(foe.yaw) * foe.speed * time, lim),
+    clamp(foe.z + Math.sin(foe.yaw) * foe.speed * time, lim),
+  ]
+}
+
+function stepAirstrikes(w: World, dt: number) {
+  for (const burst of w.aaBursts) burst.age += dt
+  w.aaBursts = w.aaBursts.filter((burst) => burst.age < AA_BURST_TTL - 1e-9)
+  for (const a of w.airstrikes) {
+    a.age += dt
+    if (a.resolved) continue
+    const u = a.age / a.duration
+    if (w.mode === 'duel' && a.targetSlot >= 0 && u <= STRIKE_TRACK_END) {
+      const foe = w.boats.find(
+        (o) => o.slot === a.targetSlot && o.team !== a.team && o.hp > 0,
+      )
+      if (foe) {
+        const [ax, az] = strikeAimPoint(w, foe, a.duration - a.age)
+        const pull = 1 - Math.exp(-dt * STRIKE_TRACK_RATE)
+        a.tx += (ax - a.tx) * pull
+        a.tz += (az - a.tz) * pull
+      }
+    }
+    if (u > 0.12 && u < 0.96) {
+      a.aaTick += dt
+      while (!a.resolved && a.aaTick >= AA_INTERVAL - 1e-9) {
+        a.aaTick -= AA_INTERVAL
+        interceptAirstrike(w, a)
+      }
+    }
+    if (!a.resolved && a.age >= a.duration) resolveAirstrike(w, a)
+  }
+  w.airstrikes = w.airstrikes.filter(
+    (a) => !a.resolved || a.age < a.duration + STRIKE_RESOLVED_TTL - 1e-9,
+  )
+}
+
 function wrapAngle(a: number): number {
   return Math.atan2(Math.sin(a), Math.cos(a))
 }
@@ -1810,7 +2425,7 @@ function launchMainShot(
     const waveScatter =
       w.weather === 'typhoon' ? 2.4 : w.weather === 'storm' ? 1.1 : 0
     const totalScatter =
-      waveScatter * (hasRadarLock(w, b) ? RADAR_WEATHER_KEEP : 1) +
+      waveScatter * weatherKeep(w, b, target[0], target[1]) +
       smokeGunSpread(w, b, target[0], target[1], 'main')
     const tx = totalScatter
       ? clamp(target[0] + (nextRand(w) * 2 - 1) * totalScatter, lim)
@@ -1865,7 +2480,7 @@ function launchMainShot(
   const extraRangeSpread =
     w.difficulty === 'normal' && dist > 210 ? (dist - 210) * 0.012 : 0
   const spread =
-    (baseSpread + extraRangeSpread) * weatherSpreadMult(w, b) +
+    (baseSpread + extraRangeSpread) * weatherSpreadMult(w, b, foe.x, foe.z) +
     smokeGunSpread(w, b, foe.x, foe.z, 'main')
   const tx = clamp(
     foe.x +
@@ -1909,6 +2524,49 @@ function launchMainShot(
   return true
 }
 
+function launchAirstrike(
+  w: World,
+  b: Boat,
+  target: AimTarget,
+  pt: { x: number; z: number },
+) {
+  const stat = SHIP_STATS[b.ship]
+  const dist = Math.hypot(pt.x - b.x, pt.z - b.z)
+  const aKind = b.strikeKind
+  const speed = aKind === 'dive' ? AIRSTRIKE_SPEED * 1.15 : AIRSTRIKE_SPEED
+  const duration = Math.min(
+    STRIKE_MAX_TIME,
+    Math.max(STRIKE_MIN_TIME, dist / speed),
+  )
+  const foe =
+    w.mode === 'duel' && typeof target === 'number'
+      ? w.boats.find((o) => o.slot === target)
+      : undefined
+  const [tx, tz] = foe ? strikeAimPoint(w, foe, duration) : [pt.x, pt.z]
+  b.reload =
+    stat.strikeReload + (b.ai === 'easy' ? 4.5 : b.ai === 'normal' ? 2 : 0)
+  w.airstrikes.push({
+    id: w.nextAirId++,
+    from: b.slot,
+    team: b.team,
+    kind: aKind,
+    x: b.x,
+    z: b.z,
+    tx,
+    tz,
+    targetSlot: typeof target === 'number' ? target : -1,
+    age: 0,
+    duration,
+    planesLeft: 2,
+    aaHp: 100,
+    aaTick: 0,
+    resolved: false,
+    result: 'flying',
+    damage: 0,
+    hitSlot: -1,
+  })
+}
+
 export function command(w: World, b: Boat, kind: string, v?: unknown) {
   if (
     w.outcome !== 'playing' ||
@@ -1937,6 +2595,37 @@ export function command(w: World, b: Boat, kind: string, v?: unknown) {
     if (!SHIP_STATS[b.ship].hasRadar || b.radar > 0 || b.radarCd > 0) return
     b.radar = RADAR_DURATION
     b.radarCd = RADAR_RELOAD
+    return
+  }
+  if (kind === 'recon') {
+    if (!SHIP_STATS[b.ship].hasRecon || b.recon > 0 || b.reconCd > 0) return
+    b.recon = RECON_DURATION
+    b.reconCd = RECON_RELOAD
+    for (const turn of [0, (2 * Math.PI) / 3, (-2 * Math.PI) / 3]) {
+      w.reconPlanes.push({
+        id: w.nextAirId++,
+        from: b.slot,
+        team: b.team,
+        x: b.x,
+        z: b.z,
+        angle: b.yaw + turn,
+        originX: b.x,
+        originZ: b.z,
+        age: 0,
+        duration: RECON_DURATION,
+      })
+    }
+    return
+  }
+  if (kind === 'cap') {
+    if (!SHIP_STATS[b.ship].hasCap || b.cap > 0 || b.capCd > 0) return
+    b.cap = CAP_DURATION
+    b.capCd = CAP_RELOAD
+    return
+  }
+  if (kind === 'strikeKind') {
+    if (!SHIP_STATS[b.ship].hasAirstrike) return
+    if (v === 'torpedo' || v === 'dive') b.strikeKind = v
     return
   }
   if (kind === 'torpedo') {
@@ -2016,6 +2705,10 @@ export function command(w: World, b: Boat, kind: string, v?: unknown) {
     b.cancelNote = { reason: 'changed', age: 0 }
   }
   b.aim = cloneTarget(resolvedTarget)
+  if (isCarrierClass(b.ship)) {
+    launchAirstrike(w, b, resolvedTarget, pt)
+    return
+  }
 
   const { reachable, ready } = evaluateTurrets(b, pt.x, pt.z)
   if (reachable.length === 0) return
@@ -2029,8 +2722,25 @@ export function command(w: World, b: Boat, kind: string, v?: unknown) {
   }
 }
 
+function stepSunk(b: Boat, dt: number) {
+  b.sunkAge = Math.min(MAX_SUNK_AGE, b.sunkAge + dt)
+}
+
+function clearActiveSupport(b: Boat) {
+  b.radar = 0
+  b.radarCd = 0
+  b.recon = 0
+  b.reconCd = 0
+  b.cap = 0
+  b.capCd = 0
+}
+
 export function step(w: World, dt: number) {
-  if (w.outcome !== 'playing') return
+  if (w.outcome !== 'playing') {
+    // The battle is over, but the last crew still gets its lifeboats.
+    for (const b of w.boats) if (b.hp <= 0) stepSunk(b, dt)
+    return
+  }
   w.time += dt
   if (w.waiting) return
   const lim = arenaLimit(w.mode)
@@ -2041,16 +2751,22 @@ export function step(w: World, dt: number) {
       b.yawRate = 0
       b.queued = null
       b.cancelNote = null
-      b.radar = 0
-      b.radarCd = 0
+      clearActiveSupport(b)
+      stepSunk(b, dt)
       continue
     }
-    b.reload = Math.max(0, b.reload - dt)
-    b.secReload = Math.max(0, b.secReload - dt)
+    b.sunkAge = 0
+    const loadDt = supportAuraSource(w, b) ? dt * (1 + SUPPORT_RELOAD_BOOST) : dt
+    b.reload = Math.max(0, b.reload - loadDt)
+    b.secReload = Math.max(0, b.secReload - loadDt)
     b.torpReload = Math.max(0, b.torpReload - dt)
     b.smokeReload = Math.max(0, b.smokeReload - dt)
     b.radar = Math.max(0, b.radar - dt)
     b.radarCd = Math.max(0, b.radarCd - dt)
+    b.recon = Math.max(0, b.recon - dt)
+    b.reconCd = Math.max(0, b.reconCd - dt)
+    b.cap = Math.max(0, b.cap - dt)
+    b.capCd = Math.max(0, b.capCd - dt)
     b.ramCd = Math.max(0, b.ramCd - dt)
     b.flight = Math.max(0, b.flight - dt)
     if (b.cancelNote) {
@@ -2072,7 +2788,7 @@ export function step(w: World, dt: number) {
           b.secReload = stat.secReload
           const duration = Math.min(1.8, Math.max(1.0, 1.0 + dist / 110))
           const secSpread =
-            3.6 * weatherSpreadMult(w, b) +
+            3.6 * weatherSpreadMult(w, b, foe.x, foe.z) +
             smokeGunSpread(w, b, foe.x, foe.z, 'secondary')
           const tx = clamp(
             foe.x +
@@ -2245,6 +2961,7 @@ export function step(w: World, dt: number) {
   for (const c of w.crashes) c.age += dt
   w.crashes = w.crashes.filter((c) => c.age < 1.5)
   stepSmokes(w, dt)
+  stepReconPlanes(w, dt)
   for (const s of w.shots) {
     const prevAge = s.age
     s.age += dt
@@ -2345,7 +3062,8 @@ export function step(w: World, dt: number) {
             zone = 'turret'
             zoneMult = 1.0
             if (s.caliber === 'main' && core) {
-              o.reload = Math.min(5.5, o.reload + 0.6)
+              // A carrier's longer strike cooldown must not be cut to the cap.
+              o.reload = Math.max(o.reload, Math.min(5.5, o.reload + 0.6))
             }
           } else if (lx > turretLim) {
             zone = 'bow'
@@ -2386,9 +3104,13 @@ export function step(w: World, dt: number) {
   }
   w.shots = w.shots.filter((s) => s.age < s.duration + 1.2)
   stepTorpedoes(w, dt)
+  stepAirstrikes(w, dt)
   if (w.mode === 'training') {
     const won =
-      w.targets.length > 0 && w.targets.every((t) => !t.hp) && !w.shots.length
+      w.targets.length > 0 &&
+      w.targets.every((t) => !t.hp) &&
+      !w.shots.length &&
+      !w.airstrikes.some((a) => !a.resolved)
     w.win = won
     w.outcome = won ? 'win' : 'playing'
     w.winner = won ? 0 : -1
@@ -2413,7 +3135,7 @@ export function step(w: World, dt: number) {
     for (const b of w.boats) {
       b.queued = null
       // The next step returns early, so a ship sunk this tick is cleared here.
-      if (b.hp <= 0) b.radar = b.radarCd = 0
+      if (b.hp <= 0) clearActiveSupport(b)
     }
   }
 }

@@ -264,6 +264,75 @@ function hullPaint(kind: ShipClass) {
       }
     })
   }
+  if (kind === 'mizuho') {
+    // 1939 IJN Kure gray seaplane tender: two porthole rows, plate seams, dark boot-topping.
+    return surface(4096, 256, 1938, (ctx, r) => {
+      const gradient = ctx.createLinearGradient(0, 0, 0, 256)
+      for (const [offset, c] of [
+        [0, '#727c83'],
+        [0.08, '#6d777e'],
+        [0.38, '#667077'],
+        [0.62, '#566067'],
+        [0.725, '#444d54'],
+        [0.74, '#1b2126'],
+        [0.9, '#14191d'],
+        [0.915, '#642a24'],
+        [1, '#52201b'],
+      ] as const)
+        gradient.addColorStop(offset, c)
+      ctx.fillStyle = gradient
+      ctx.fillRect(0, 0, 4096, 256)
+      ctx.save()
+      ctx.globalAlpha = 0.46
+      plates(ctx, r, 38, 152)
+      ctx.restore()
+      for (let x = 0; x < 4096; x += 2 + r() * 6) {
+        runoff(
+          ctx,
+          x,
+          0,
+          26 + r() * 112,
+          1 + r() * 3.2,
+          r() < 0.5 ? '#18212a10' : '#dce4e80d',
+        )
+        runoff(
+          ctx,
+          x,
+          182 + r() * 32,
+          22,
+          r() * 5.2,
+          r() < 0.5 ? '#15242b38' : '#8ea2a622',
+        )
+      }
+      for (const [row, from, to] of [
+        [50, 340, 3720],
+        [104, 620, 3460],
+      ]) {
+        for (let x = from; x < to; x += 92) {
+          ctx.fillStyle = '#181f25'
+          ctx.beginPath()
+          ctx.arc(x, row, 4.6, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.strokeStyle = '#97a2aa88'
+          ctx.lineWidth = 1.3
+          ctx.stroke()
+          runoff(ctx, x, row + 5, 12 + r() * 16, 2, '#28313930')
+        }
+      }
+      for (const [ox, oy, olen] of [
+        [890, 76, 22],
+        [2140, 38, 24],
+        [3390, 76, 20],
+      ]) {
+        runoff(ctx, ox, oy, olen, 4.5, '#663a243a')
+        runoff(ctx, ox - 1, oy, olen * 0.78, 1.8, '#8a4a2474')
+      }
+      for (let j = 0; j < 540; j++) {
+        ctx.fillStyle = r() < 0.5 ? '#262f3740' : '#b4bdc232'
+        ctx.fillRect(r() * 4096, r() * 198, r() * 3.2, 1)
+      }
+    })
+  }
   if (kind === 'bismarck') {
     return surface(4096, 256, 1941, (ctx, r) => {
       const gradient = ctx.createLinearGradient(0, 0, 0, 256)
@@ -539,6 +608,80 @@ function timber(kind: ShipClass) {
       ctx.shadowBlur = 28
       ctx.fillStyle = '#2d211b'
       ctx.fillRect(-1.95, -0.46, 4.95, 0.92)
+      ctx.restore()
+    })
+  }
+  if (kind === 'mizuho') {
+    // Linoleum foredeck with brass strips, then a dark steel seaplane deck with trolley tracks.
+    // Laid out in ship units, so the tracks line up with the rails built in ship.ts.
+    return surface(4096, 512, 2539, (ctx, r) => {
+      const toX = (x: number) => (0.5 + x / 22.78) * 4096
+      const aftEdge = toX(-2.56)
+      for (let x = Math.floor(aftEdge); x < 4096; x += 36) {
+        const shade = Math.floor((r() - 0.5) * 14)
+        ctx.fillStyle = `rgb(${116 + shade},${82 + Math.round(shade * 0.72)},${62 + Math.round(shade * 0.56)})`
+        ctx.fillRect(x, 0, 36, 512)
+        ctx.fillStyle = '#3b292080'
+        ctx.fillRect(x, 0, 2, 512)
+        ctx.fillStyle = '#bda066b8'
+        ctx.fillRect(x + 2, 0, 2.2, 512)
+      }
+      for (let z = 0; z < 512; z += 64) {
+        ctx.fillStyle = '#402c2248'
+        ctx.fillRect(aftEdge, z, 4096 - aftEdge, 1.5)
+      }
+      // Steel chain deck at the bow and the seaplane deck aft of the hangar door.
+      ctx.fillStyle = '#464f56'
+      ctx.fillRect(toX(8.7), 0, 4096 - toX(8.7), 512)
+      ctx.fillStyle = '#414a51'
+      ctx.fillRect(0, 0, aftEdge, 512)
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(0, 0, aftEdge, 512)
+      ctx.clip()
+      ctx.globalAlpha = 0.4
+      plates(ctx, r, 64, 128)
+      ctx.restore()
+      ctx.fillStyle = '#464f56'
+      ctx.fillRect(0, 0, 4096, 22)
+      ctx.fillRect(0, 490, 4096, 22)
+
+      ctx.save()
+      ctx.scale(4096 / 22.78, 512 / 2.36)
+      ctx.translate(11.39, 1.18)
+      ctx.fillStyle = '#2a3137'
+      ctx.fillRect(-10.35, -0.24, 7.8, 0.48)
+      ctx.fillRect(-6.14, -0.98, 0.48, 1.96)
+      // Cross ties, then the bright worn tracks the trolleys run on.
+      ctx.fillStyle = '#566068'
+      for (let x = -10.3; x < -2.6; x += 0.24)
+        ctx.fillRect(x, -0.22, 0.05, 0.44)
+      ctx.fillStyle = '#a5afb4'
+      for (const z of [-0.16, 0.16]) {
+        ctx.fillRect(-10.35, z - 0.015, 7.8, 0.03)
+        ctx.fillRect(-5.9 + z - 0.015, -0.98, 0.03, 1.96)
+      }
+      for (const x of [-5.9, -9.3]) {
+        ctx.fillStyle = '#323a40'
+        ctx.beginPath()
+        ctx.arc(x, 0, 0.56, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.strokeStyle = '#d0c9a4'
+        ctx.lineWidth = 0.03
+        ctx.stroke()
+      }
+      // Contact shadows under the forward turret, deckhouses and crane gantry.
+      const g = ctx.createRadialGradient(7.45, 0, 0.34, 7.45, 0, 0.7)
+      g.addColorStop(0, '#1e1612dd')
+      g.addColorStop(1, '#3b292000')
+      ctx.fillStyle = g
+      ctx.fillRect(6.7, -0.75, 1.5, 1.5)
+      ctx.shadowColor = '#17130f'
+      ctx.shadowBlur = 26
+      ctx.fillStyle = '#261d18'
+      ctx.fillRect(-2.5, -0.78, 5.4, 1.56)
+      ctx.fillRect(3.0, -0.6, 3.5, 1.2)
+      for (const z of [-0.84, 0.84]) ctx.fillRect(-7.62, z - 0.1, 0.24, 0.2)
       ctx.restore()
     })
   }

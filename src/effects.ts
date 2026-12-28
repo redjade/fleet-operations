@@ -1,9 +1,17 @@
 import * as T from 'three'
 import {
+  airstrikePosition,
+  CAP_DURATION,
+  CAP_RADIUS,
   ESCORT_RADAR_RADIUS,
   FULL_SPEED,
   RADAR_DURATION,
+  RECON_RADIUS,
+  SHIP_STATS,
   shellArcHeight,
+  SUPPORT_DECK_RADIUS,
+  supportAuraSource,
+  type AirStrike,
   type Boat,
   type World,
 } from './sim'
@@ -82,6 +90,7 @@ function puffs(scene: T.Scene, capacity: number, hot = false) {
       c=mix(vec3(.12,.135,.15),vec3(.93,.94,.93),shine);
       c*=mix(vec3(1.),vec3(.95,.75,.66),dusk);
       c+=vec3(.65,.23,.045)*max(.0,-type);
+      c*=1.-1.7*max(0.,type);
       alpha*=smoothstep(.02,.69,density);
     }
     gl_FragColor=vec4(c,alpha);
@@ -144,6 +153,38 @@ type LaunchState = {
   shellOrigin: T.Vector3
 }
 
+// Flak and strike effects outlive their simulation events, so each one is
+// remembered with the sim time it began at and replayed purely from w.time.
+type FlakPuff = {
+  born: number
+  x: number
+  y: number
+  z: number
+  from: number
+  hit: boolean
+  seed: number
+}
+type StrikeFx = {
+  born: number
+  x: number
+  z: number
+  // Last flying altitude; a wing shot down falls from here.
+  y: number
+  // Unit direction across the attack run, to space out the two drops.
+  acrossX: number
+  acrossZ: number
+  planes: number
+  kind: AirStrike['kind']
+  result: AirStrike['result']
+}
+const FLAK_LIFE = 1.7
+const FLAK_MAX = 40
+const FLAK_TRACER = 0.15
+const STRIKE_FX_LIFE = 2.4
+const STRIKE_FALL = 0.55
+// Positive cloud kinds up to 0.5 darken the smoke.
+const DARK_SMOKE = 0.38
+
 const WIND_X = -0.917
 const WIND_Z = 0.4
 
@@ -161,13 +202,23 @@ export function effects(scene: T.Scene) {
   scene.add(light)
   const launches = new Map<string, LaunchState>()
   const activeKeys = new Set<string>()
+  const flak = new Map<string, FlakPuff>()
+  const strikeAlt = new Map<number, number>()
+  const strikeFx = new Map<number, StrikeFx>()
   const glare = new T.Vector4(),
     impact = new T.Vector4()
   let lastWorldTime = -1
   let lastWorldMode = ''
 
-  function reset() {
+  function clearEvents() {
     launches.clear()
+    flak.clear()
+    strikeAlt.clear()
+    strikeFx.clear()
+  }
+
+  function reset() {
+    clearEvents()
     activeKeys.clear()
     lastWorldTime = -1
     lastWorldMode = ''
@@ -184,9 +235,10 @@ export function effects(scene: T.Scene) {
     weather: Weather = 'clear',
     camPos?: T.Vector3,
     reduceFx = false,
+    hideAir = false,
   ) {
     if (w.time < lastWorldTime - 0.01 || (lastWorldMode && w.mode !== lastWorldMode)) {
-      launches.clear()
+      clearEvents()
     }
     lastWorldTime = w.time
     lastWorldMode = w.mode
@@ -201,6 +253,97 @@ export function effects(scene: T.Scene) {
     const windVz = WIND_Z * windSpeed
     const glareScale = reduceFx ? 0.28 : 1.0
     const flashScale = reduceFx ? 0.45 : 1.0
+
+    const hullBlast = (
+      ix: number,
+      iz: number,
+      a: number,
+      scale: number,
+      isSec: boolean,
+      seed: number,
+    ) => {
+      const boom = sat(1 - a / 0.55)
+      const hitSeaY = seaHeight(ix, iz, w.time, weather, w.mode) * (reduceFx ? 0.25 : 0.7)
+      if (boom > 0) {
+        const fc = isSec ? 7 : 14
+        for (let i = 0; i < fc; i++) {
+          const angle = i * 2.39,
+            rad = random(i + 7) * 2.9 * scale * (0.4 + a * 2.2)
+          fire.add(
+            ix + Math.cos(angle) * rad,
+            hitSeaY + 2.0 + (0.6 + random(i + 3) * 3.4) * scale + a * 3.5,
+            iz + Math.sin(angle) * rad,
+            (1.1 + random(i + 19) * 1.4) * scale * (0.65 + boom * 0.55),
+            boom * 0.95 * flashScale,
+            2,
+            i * 11 + a * 3,
+          )
+        }
+        fire.add(ix, hitSeaY + 2.6, iz, 4.8 * scale, boom * 0.85 * glareScale, 4, 0)
+      }
+      const sc = isSec ? 10 : 20
+      for (let i = 0; i < sc; i++) {
+        const k = i + 211 + seed
+        const angle = i * 2.4
+        const radial = (0.8 + random(k) * 3.6) * scale * (0.3 + a * 1.4)
+        const y = hitSeaY + 2.0 + a * (3.8 + random(k + 5) * 4.5)
+        const alpha = sat((a + 0.05) * 4) * sat(1 - a / 1.2)
+        cloud.add(
+          ix + Math.cos(angle) * radial + windVx * a * 0.7,
+          y,
+          iz + Math.sin(angle) * radial + windVz * a * 0.7,
+          (1.0 + a * 2.0) * scale * (0.7 + random(k + 9) * 0.6),
+          alpha * 0.72,
+          -sat(1 - a / 0.4) * flashScale,
+          k + 0.4 * a,
+        )
+      }
+    }
+    const splash = (
+      ix: number,
+      iz: number,
+      a: number,
+      spScale: number,
+      isSec: boolean,
+    ) => {
+      const splashSeaY = seaHeight(ix, iz, w.time, weather, w.mode)
+      if (!isSec && a < bestSplashAge) {
+        bestSplashAge = a
+        impact.set(ix, a, iz, 1)
+      }
+      const ringCount = isSec ? 6 : 12
+      for (let i = 0; i < ringCount; i++) {
+        const angle = i * 2.4
+        cloud.add(
+          ix + 5 * spScale * a * Math.cos(angle),
+          splashSeaY + 1 + a * 1.65 * spScale,
+          iz + 5 * spScale * a * Math.sin(angle),
+          (1.4 + 2.4 * a) * spScale,
+          0.65 * sat(1 - a / 1.2),
+          1,
+          i + 0.45 * a,
+          0.74,
+        )
+      }
+      const dropCount = isSec ? 30 : 85
+      for (let i = 0; i < dropCount; i++) {
+        const angle = i * 2.4,
+          k = random(i + 12),
+          radial = (1.4 + 11 * k) * a * spScale
+        const y = ((38 - 20 * k + random(i) * 6) * a - 34 * a * a) * spScale
+        if (y < 0) continue
+        cloud.add(
+          ix + radial * Math.cos(angle),
+          splashSeaY + y,
+          iz + radial * Math.sin(angle),
+          (i < 24 * spScale ? 1.36 + a * 1.59 : 0.079 + k * 0.18) * spScale,
+          sat(1 - a / 1.2),
+          i < 24 * spScale ? 1 : 3,
+          i - a,
+          i < 24 * spScale ? 1.85 : 2.3,
+        )
+      }
+    }
 
     for (const s of w.shots) {
       const firedList = Array.isArray(s.turrets) ? s.turrets : []
@@ -451,87 +594,183 @@ export function effects(scene: T.Scene) {
             )
           }
         } else if (isShipHit) {
-          const scale = (isSec ? 0.52 : 1.0) * (s.result === 'hit' ? 1.0 : 0.68)
-          const boom = sat(1 - a / 0.55)
-          const hitSeaY = seaHeight(ix, iz, w.time, weather, w.mode) * (reduceFx ? 0.25 : 0.7)
-          if (boom > 0) {
-            const fc = isSec ? 7 : 14
-            for (let i = 0; i < fc; i++) {
-              const angle = i * 2.39,
-                rad = random(i + 7) * 2.9 * scale * (0.4 + a * 2.2)
-              fire.add(
-                ix + Math.cos(angle) * rad,
-                hitSeaY + 2.0 + (0.6 + random(i + 3) * 3.4) * scale + a * 3.5,
-                iz + Math.sin(angle) * rad,
-                (1.1 + random(i + 19) * 1.4) * scale * (0.65 + boom * 0.55),
-                boom * 0.95 * flashScale,
-                2,
-                i * 11 + a * 3,
-              )
-            }
-            fire.add(ix, hitSeaY + 2.6, iz, 4.8 * scale, boom * 0.85 * glareScale, 4, 0)
-          }
-          const sc = isSec ? 10 : 20
-          for (let i = 0; i < sc; i++) {
-            const k = i + 211 + s.from * 17
-            const angle = i * 2.4
-            const radial = (0.8 + random(k) * 3.6) * scale * (0.3 + a * 1.4)
-            const y = hitSeaY + 2.0 + a * (3.8 + random(k + 5) * 4.5)
-            const alpha = sat((a + 0.05) * 4) * sat(1 - a / 1.2)
-            cloud.add(
-              ix + Math.cos(angle) * radial + windVx * a * 0.7,
-              y,
-              iz + Math.sin(angle) * radial + windVz * a * 0.7,
-              (1.0 + a * 2.0) * scale * (0.7 + random(k + 9) * 0.6),
-              alpha * 0.72,
-              -sat(1 - a / 0.4) * flashScale,
-              k + 0.4 * a,
-            )
-          }
+          hullBlast(
+            ix,
+            iz,
+            a,
+            (isSec ? 0.52 : 1.0) * (s.result === 'hit' ? 1.0 : 0.68),
+            isSec,
+            s.from * 17,
+          )
         } else {
           const spScale = isSec ? 0.5 : 1.0
-          const splashSeaY = seaHeight(ix, iz, w.time, weather, w.mode)
-          if (!isSec && a < bestSplashAge) {
-            bestSplashAge = a
-            impact.set(ix, a, iz, 1)
-          }
-          const ringCount = isSec ? 6 : 12
-          for (let i = 0; i < ringCount; i++) {
-            const angle = i * 2.4
-            cloud.add(
-              ix + 5 * spScale * a * Math.cos(angle),
-              splashSeaY + 1 + a * 1.65 * spScale,
-              iz + 5 * spScale * a * Math.sin(angle),
-              (1.4 + 2.4 * a) * spScale,
-              0.65 * sat(1 - a / 1.2),
-              1,
-              i + 0.45 * a,
-              0.74,
-            )
-          }
-          const dropCount = isSec ? 30 : 85
-          for (let i = 0; i < dropCount; i++) {
-            const angle = i * 2.4,
-              k = random(i + 12),
-              radial = (1.4 + 11 * k) * a * spScale
-            const y = ((38 - 20 * k + random(i) * 6) * a - 34 * a * a) * spScale
-            if (y < 0) continue
-            cloud.add(
-              ix + radial * Math.cos(angle),
-              splashSeaY + y,
-              iz + radial * Math.sin(angle),
-              (i < 24 * spScale ? 1.36 + a * 1.59 : 0.079 + k * 0.18) * spScale,
-              sat(1 - a / 1.2),
-              i < 24 * spScale ? 1 : 3,
-              i - a,
-              i < 24 * spScale ? 1.85 : 2.3,
-            )
-          }
+          splash(ix, iz, a, spScale, isSec)
         }
       }
     }
     for (const key of launches.keys()) {
       if (!activeKeys.has(key)) launches.delete(key)
+    }
+
+    // Anti-aircraft fire: tracers climb from the ship, then a dark puff opens.
+    for (const e of w.aaBursts ?? []) {
+      const key = `${e.from}:${e.x.toFixed(2)}:${e.y.toFixed(2)}:${e.z.toFixed(2)}`
+      if (flak.has(key)) continue
+      if (flak.size >= FLAK_MAX) flak.delete(flak.keys().next().value!)
+      flak.set(key, {
+        born: w.time - e.age,
+        x: e.x,
+        y: e.y,
+        z: e.z,
+        from: e.from,
+        hit: e.hit,
+        seed: fract(e.x * 0.317 + e.z * 0.713) * 400,
+      })
+    }
+    for (const [key, f] of flak) {
+      const age = w.time - f.born
+      if (age > FLAK_LIFE) {
+        flak.delete(key)
+        continue
+      }
+      if (hideAir) continue
+      const gun = w.boats.find((o) => o.slot === f.from)
+      if (gun && age < FLAK_TRACER + 0.1) {
+        const streaks = reduceFx ? 1 : 3
+        const cs = Math.cos(gun.yaw),
+          sn = Math.sin(gun.yaw)
+        const spacing = HULL_PROFILES[gun.ship].halfLength * 0.32
+        for (let j = 0; j < streaks; j++) {
+          const off = (j - (streaks - 1) / 2) * spacing
+          const gx = gun.x + cs * off,
+            gz = gun.z + sn * off
+          const head = (age - j * 0.03) / FLAK_TRACER
+          // Overlapping sparks, spaced in world units, read as one streak.
+          const gap = 0.3 / Math.max(1, Math.hypot(f.x - gx, f.y - 2.7, f.z - gz))
+          for (let i = 0; i < 16; i++) {
+            const v = head - i * gap
+            if (v < 0 || v > 1) continue
+            fire.add(
+              gx + (f.x - gx) * v,
+              2.7 + (f.y - 2.7) * v,
+              gz + (f.z - gz) * v,
+              0.3 - i * 0.012,
+              (1 - i / 17) * (reduceFx ? 0.6 : 1),
+              i ? 2 : 3,
+              5,
+            )
+          }
+        }
+      }
+      const a = age - FLAK_TRACER
+      if (a < 0) continue
+      const size = f.hit ? 1 : 0.78
+      const pop = sat(1 - a / 0.13)
+      if (pop > 0) {
+        fire.add(f.x, f.y, f.z, (0.7 + a * 5) * size, pop * flashScale, 2, f.seed)
+        fire.add(f.x, f.y, f.z, 2.6 * size, pop * 0.6 * glareScale, 4, 0)
+      }
+      const open = 1 - Math.exp(-9 * a)
+      const fade = sat(a * 22) * sat(1 - a / (FLAK_LIFE - FLAK_TRACER)) ** 1.3
+      for (let i = 0; i < 6; i++) {
+        const k = i * 7 + f.seed
+        const ang = i * 2.4 + f.seed
+        const rad = (0.25 + random(k) * 0.95) * open * size
+        cloud.add(
+          f.x + Math.cos(ang) * rad + windVx * a * 0.5,
+          f.y + (random(k + 3) - 0.5) * 1.5 * open * size + a * 0.25,
+          f.z + Math.sin(ang) * rad + windVz * a * 0.5,
+          (0.45 + open * (0.75 + random(k + 5) * 0.4) + a * 0.35) * size,
+          fade * 0.78,
+          DARK_SMOKE,
+          k + a * 0.3,
+        )
+      }
+    }
+
+    // Air strikes: plumes where the drops land, or where a wing came down.
+    for (const a of w.airstrikes ?? []) {
+      if (!a.resolved) {
+        strikeAlt.set(a.id, airstrikePosition(a).y)
+        continue
+      }
+      if (strikeFx.has(a.id) || a.result === 'flying') continue
+      const dx = a.tx - a.x,
+        dz = a.tz - a.z
+      const len = Math.hypot(dx, dz) || 1
+      strikeFx.set(a.id, {
+        born: w.time - Math.max(0, a.age - a.duration),
+        x: a.tx,
+        z: a.tz,
+        y: strikeAlt.get(a.id) ?? airstrikePosition(a).y,
+        acrossX: -dz / len,
+        acrossZ: dx / len,
+        planes: a.planesLeft,
+        kind: a.kind,
+        result: a.result,
+      })
+      strikeAlt.delete(a.id)
+    }
+    for (const [id, f] of strikeFx) {
+      const age = w.time - f.born
+      if (age > STRIKE_FX_LIFE) {
+        strikeFx.delete(id)
+        continue
+      }
+      if (hideAir) continue
+      const wet = (x: number, z: number, a: number, scale: number) => {
+        if (a >= 0 && a < 1.2) splash(x, z, a, scale, false)
+      }
+      if (f.result === 'shotdown') {
+        const seaY = seaHeight(f.x, f.z, w.time, weather, w.mode)
+        const pop = sat(1 - age / 0.32)
+        if (pop > 0) {
+          for (let i = 0; i < 6; i++) {
+            const ang = i * 2.4
+            const rad = random(i + id) * 1.5 * (0.4 + age * 3)
+            fire.add(
+              f.x + Math.cos(ang) * rad,
+              f.y + (random(i + id + 4) - 0.5) * 1.6,
+              f.z + Math.sin(ang) * rad,
+              0.8 + random(i + 9) * 0.7,
+              pop * 0.9 * flashScale,
+              2,
+              i * 11 + age * 3,
+            )
+          }
+          fire.add(f.x, f.y, f.z, 4, pop * 0.7 * glareScale, 4, 0)
+        }
+        // A smoke trail follows the wing down to the water.
+        for (let i = 0; i < 28; i++) {
+          const v = i / 27
+          const a = age - v * STRIKE_FALL
+          if (a < 0) continue
+          const k = i * 5 + id
+          cloud.add(
+            f.x + (random(k) - 0.5) * 1.1 + windVx * a * 0.5,
+            f.y + (seaY + 0.6 - f.y) * v * (0.45 + 0.55 * v) + a * 0.6,
+            f.z + (random(k + 2) - 0.5) * 1.1 + windVz * a * 0.5,
+            0.8 + a * 1.25,
+            sat(a * 12) * sat(1 - a / 1.7) * 0.7,
+            DARK_SMOKE * 0.8,
+            k + a * 0.3,
+          )
+        }
+        wet(f.x, f.z, age - STRIKE_FALL, 0.72)
+        continue
+      }
+      const drops = Math.max(1, Math.min(2, f.planes))
+      const hit = f.result === 'hit'
+      for (let i = 0; i < drops; i++) {
+        const off = drops > 1 ? (i - 0.5) * (f.kind === 'dive' ? 4.4 : 6) : 0
+        const x = f.x + f.acrossX * off,
+          z = f.z + f.acrossZ * off
+        const a = age - i * 0.14
+        // Torpedo hits throw up the taller column of water.
+        wet(x, z, a, f.kind === 'torpedo' ? (hit ? 1.3 : 1.05) : hit ? 0.95 : 1.15)
+        if (hit && a >= 0 && a < 1.2)
+          hullBlast(x, z, a, f.kind === 'dive' ? 1.15 : 0.9, false, id * 17 + i)
+      }
     }
 
     // Smooth bow spray + heavy rough-sea bow-slam white-water bursts anchored to real wave surface.
@@ -914,6 +1153,144 @@ export function createRadarFx(scene: T.Scene) {
       const { aura, pulse, sweep } = rigs[i]
       aura.mesh.visible = pulse.mesh.visible = sweep.mesh.visible = false
     }
+  }
+  return { update }
+}
+
+const RING_SEGS = 192
+const RING_LIFT = 0.52
+const ringColor = (hex: number) => new T.Color(hex)
+const RING_CYAN = ringColor(0x5fe9ff),
+  RING_GOLD = ringColor(0xffd977),
+  RING_EMERALD = ringColor(0x4be3a0),
+  RING_ICE = ringColor(0xb9dcff),
+  RING_CORAL = ringColor(0xff9a80),
+  RING_AMBER = ringColor(0xffb27a)
+
+// Sea-hugging ability rings: Mizuho's recon coverage, Shinano's support deck
+// and the fighter patrol. All of them are pure functions of the world and sim
+// time, so they freeze on pause and need no reset.
+export function createTacticalFx(scene: T.Scene) {
+  const sheets: ReturnType<typeof radarSheet>[] = []
+  const tint = new T.Color()
+
+  function update(
+    w: World,
+    player: Boat,
+    weather: Weather,
+    hidden: boolean,
+    reduceFx: boolean,
+  ) {
+    let used = 0
+    const ring = (
+      cx: number,
+      cz: number,
+      radius: number,
+      width: number,
+      glow: number,
+      opacity: number,
+      // Returns the local alpha and leaves the local color in `tint`.
+      paint: (ang: number, i: number, x: number, z: number) => number,
+    ) => {
+      if (opacity <= 0.004) return
+      const sheet = (sheets[used++] ??= radarSheet(scene, RING_SEGS, 4))
+      let y = 0
+      for (let i = 0; i <= RING_SEGS; i++) {
+        // The last column repeats the first one, so patterns close cleanly.
+        const k = i % RING_SEGS
+        const ang = (k / RING_SEGS) * Math.PI * 2
+        const c = Math.cos(ang),
+          s = Math.sin(ang)
+        const ex = cx + c * radius,
+          ez = cz + s * radius
+        const alpha = paint(ang, k, ex, ez)
+        if (alpha > 0.001 || i === 0)
+          y = seaHeight(ex, ez, w.time, weather, w.mode) + RING_LIFT
+        const lay = (j: number, r: number, al: number) => {
+          sheet.pos.setXYZ(i * 4 + j, cx + c * r, y, cz + s * r)
+          sheet.col.setXYZW(i * 4 + j, tint.r, tint.g, tint.b, al)
+        }
+        lay(0, radius - glow, 0)
+        lay(1, radius - width - 0.05, alpha * 0.22)
+        lay(2, radius - width, alpha)
+        lay(3, radius, alpha)
+      }
+      sheet.mesh.visible = true
+      sheet.mat.opacity = opacity
+      sheet.pos.needsUpdate = sheet.col.needsUpdate = true
+    }
+
+    if (!hidden && !w.waiting) {
+      // Three planes cover one shared area, so draw only its outer outline.
+      const planes = w.reconPlanes ?? []
+      planes.forEach((p, pi) => {
+        const own = p.team === player.team
+        const fade = sat(p.age / 0.7) * sat((p.duration - p.age) / 0.9)
+        ring(
+          p.x,
+          p.z,
+          RECON_RADIUS,
+          own ? 1.1 : 0.9,
+          6,
+          (own ? 0.42 : 0.26) * fade,
+          (_ang, i, x, z) => {
+            tint.copy(own ? (i % 12 < 6 ? RING_CYAN : RING_GOLD) : RING_CORAL)
+            for (let qi = 0; qi < planes.length; qi++) {
+              const q = planes[qi]
+              if (qi === pi || q.team !== p.team) continue
+              const edge = RECON_RADIUS + (qi < pi ? 0.05 : -0.05)
+              if (Math.hypot(x - q.x, z - q.z) < edge) return 0
+            }
+            return i % 6 < 4 ? 1 : 0.12
+          },
+        )
+      })
+
+      const support = supportAuraSource(w, player)
+      for (const b of w.boats) {
+        if (b.hp <= 0) continue
+        const own = b.team === player.team
+        if (SHIP_STATS[b.ship].hasSupportAura) {
+          const drift = reduceFx ? 0 : w.time * 0.35
+          ring(
+            b.x,
+            b.z,
+            SUPPORT_DECK_RADIUS,
+            0.85,
+            7,
+            own ? (support === b ? 0.58 : 0.44) : 0.24,
+            (ang) => {
+              if (own)
+                tint
+                  .copy(RING_EMERALD)
+                  .lerp(RING_GOLD, 0.5 + 0.5 * Math.sin(ang * 4 + drift))
+              else tint.copy(RING_AMBER)
+              return 1
+            },
+          )
+        }
+        if (b.cap > 0) {
+          const fade = sat((CAP_DURATION - b.cap) / 0.4) * sat(b.cap / 0.8)
+          const turn = w.time * 0.55
+          ring(
+            b.x,
+            b.z,
+            CAP_RADIUS,
+            0.8,
+            5,
+            (own ? 0.7 : 0.42) * fade,
+            (ang) => {
+              tint.copy(own ? RING_ICE : RING_CORAL)
+              if (reduceFx) return 0.55
+              // Two comet arcs sweep around with the patrol.
+              const u = fract((ang - turn) / Math.PI)
+              return 0.2 + 0.8 * u ** 3
+            },
+          )
+        }
+      }
+    }
+    for (let i = used; i < sheets.length; i++) sheets[i].mesh.visible = false
   }
   return { update }
 }
