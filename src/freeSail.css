@@ -79,10 +79,17 @@
 }
 
 /* Voyage note: only text, so taps pass through to the sea. */
+.free-deck {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  width: min(460px, 100%);
+}
 .free-say {
   display: flex;
+  flex: 1;
   justify-content: center;
-  width: min(460px, 100%);
+  min-width: 0;
 }
 .free .free-note {
   flex-direction: row;
@@ -247,11 +254,377 @@
 
 /* Phone, sideways */
 @media (max-height: 520px) and (min-width: 541px) {
+  .free:not([data-chart]) .free-deck {
+    width: min(360px, 54%);
+  }
   .free:not([data-chart]) .free-say {
     justify-content: flex-start;
-    width: min(360px, 54%);
   }
   .free:not([data-chart]) .rsq-card.free-note {
     width: fit-content;
+  }
+  /* Slimmer side buttons leave every speed at least 44 px in the same dock. */
+  .free:not([data-chart]) .rsq-dock {
+    min-width: 280px;
+  }
+  .free:not([data-chart]) .rsq-dock .rsq-stop {
+    min-width: 54px;
+  }
+  .free:not([data-chart]) .rsq-speed button {
+    min-width: 44px;
+  }
+}
+
+/* Telescope button, with one small lamp for each thing to spot */
+.free .free-scope-btn {
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 62px;
+  min-height: 62px;
+  padding: 6px 4px;
+  border: 1px solid #f8edd54d;
+  border-radius: 16px;
+  background: var(--glass);
+  white-space: nowrap;
+}
+.free-scope-btn > svg {
+  width: 23px;
+  height: 23px;
+  color: var(--lamp);
+}
+.free .free-scope-btn[data-ready] {
+  border: 2px solid var(--lamp);
+}
+.free-pips {
+  display: flex;
+  gap: 5px;
+}
+.free-pips span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff4d;
+}
+.free-pips span[data-on] {
+  background: #8fe0c8;
+}
+
+/* Radar and floatplanes */
+.free .free-aid {
+  position: relative;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.free .free-aid:disabled {
+  opacity: 1;
+}
+.free-aid > svg {
+  color: var(--lamp);
+}
+.free .aid-bar {
+  display: block;
+  height: 4px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #ffffff2e;
+}
+.free .free-aid .aid-bar {
+  position: absolute;
+  right: 8px;
+  bottom: 3px;
+  left: 8px;
+  height: 3px;
+  margin: 0;
+}
+.free .aid-bar span {
+  display: block;
+  height: 100%;
+  background: var(--lamp);
+  transform-origin: 0 50%;
+}
+.free .rsq-chart {
+  position: relative;
+}
+/* Upright, the report keeps to the empty corner left of the compass and above
+   the lighthouse. Taps pass through to the chart. */
+.free-chart-say {
+  position: absolute;
+  top: 0;
+  left: 4px;
+  width: max-content;
+  max-width: calc(100% - 84px);
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: var(--glass);
+  line-height: 1.35;
+  pointer-events: none;
+}
+/* Beside the chart, it uses the free space above the buttons instead. The
+   column there is at least 270 px wide. */
+@media (min-aspect-ratio: 5/4) {
+  .free-chart-say {
+    left: calc(100% + 10px);
+    max-width: 260px;
+    padding: 7px 14px;
+  }
+}
+.free-chart-say b,
+.free-chart-say span {
+  display: block;
+  font-size: 14px;
+}
+.free-chart-say span {
+  font-size: 13px;
+  color: #cfe0e8;
+}
+.rsq-map .aid-range {
+  fill: #7a2949;
+}
+/* The screen is redrawn ten times a second; this fills the steps between. */
+.aid-hand,
+.aid-plane {
+  transform-origin: 0 0;
+  transition: transform 0.12s linear;
+}
+@media (max-width: 600px), (max-height: 520px) {
+  .rsq-map .aid-range {
+    font-size: 21px;
+    stroke-width: 5px;
+  }
+}
+
+/* Looking through the telescope: the eyepiece is centered on the screen and
+   everything else keeps to the dark rim around it. */
+.rsq[data-scope] {
+  --r: min(
+    46vw,
+    50dvh - 137px - max(env(safe-area-inset-top), env(safe-area-inset-bottom))
+  );
+}
+.scope-sight {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+  outline: none;
+  background: radial-gradient(
+    circle at center,
+    transparent calc(var(--r) - 1px),
+    #06151fe0 var(--r),
+    #06151ff5 calc(var(--r) * 1.7)
+  );
+}
+.scope-sight:active {
+  cursor: grabbing;
+}
+.scope-reticle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(var(--r) * 2);
+  height: calc(var(--r) * 2);
+  fill: none;
+  filter: drop-shadow(0 0 1px #04121ccc);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.scope-progress {
+  transition: stroke-dashoffset 0.12s linear;
+}
+.scope-say,
+.scope-tools {
+  position: relative;
+  display: flex;
+  align-self: center;
+  width: min(460px, 100%);
+}
+.scope-say {
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+}
+.scope-say b,
+.scope-say span {
+  display: block;
+  line-height: 1.3;
+}
+.scope-say b {
+  font-size: 17px;
+}
+.scope-say[data-status='found'] b {
+  color: #8fe0c8;
+}
+.scope-say span {
+  margin-top: 2px;
+  font-size: 14px;
+  color: #cfe0e8;
+}
+.scope-say:has(.scope-closer) {
+  justify-content: space-between;
+  text-align: left;
+}
+.free .scope-closer {
+  flex: none;
+  gap: 6px;
+  min-height: 50px;
+  padding: 8px 12px;
+  border: 0;
+  color: #35190a;
+  background: var(--lamp);
+  white-space: nowrap;
+}
+.free .scope-closer:hover:enabled {
+  background: #ffd57d;
+}
+.scope-tools {
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+}
+.scope-row,
+.scope-zoom {
+  display: flex;
+  gap: 8px;
+}
+.free .scope-row button {
+  flex: 1;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 48px;
+  padding: 5px 6px;
+  border: 1px solid #f8edd533;
+  background: #17384c;
+  white-space: nowrap;
+}
+.free .scope-row .scope-target {
+  min-height: 54px;
+}
+.scope-target > svg {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  color: var(--lamp);
+}
+.scope-target b,
+.scope-target span span {
+  display: block;
+  line-height: 1.3;
+}
+.scope-target b {
+  font-size: 15px;
+}
+.scope-target span span {
+  font-size: 12px;
+  color: #cfe0e8;
+}
+.scope-target[data-state='found'] span span {
+  color: #8fe0c8;
+}
+.scope-target[data-state='contact'] span span {
+  color: var(--lamp);
+}
+.free .scope-target[aria-pressed='true'] {
+  border-color: var(--lamp);
+  box-shadow: inset 0 0 0 1px var(--lamp);
+}
+.scope-zoom {
+  flex: 1;
+  gap: 3px;
+}
+.free .scope-zoom button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--paper);
+}
+
+/* Narrow and upright: one line of help has to share the rim with a button. */
+@media (max-width: 380px) {
+  .scope-say b {
+    font-size: 16px;
+  }
+  .scope-say:has(.scope-closer) span {
+    display: none;
+  }
+  .free .scope-closer {
+    padding: 8px 10px;
+  }
+}
+
+/* Wide screens have room on both sides of the eyepiece instead. */
+@media (min-aspect-ratio: 5/4) {
+  .rsq[data-scope] {
+    --r: min(
+      46dvh,
+      50vw - 148px - max(env(safe-area-inset-left), env(safe-area-inset-right))
+    );
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) calc(var(--r) * 2) minmax(
+        0,
+        1fr
+      );
+  }
+  .rsq[data-scope] .rsq-top {
+    grid-column: 1 / -1;
+  }
+  .scope-say,
+  .scope-tools {
+    align-self: end;
+    width: min(300px, 100%);
+    margin: 0;
+  }
+  .scope-say,
+  .scope-say:has(.scope-closer) {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-end;
+    grid-column: 1;
+    text-align: left;
+  }
+  .scope-say:has(.scope-closer) span {
+    display: block;
+  }
+  .free .scope-closer {
+    padding: 8px 6px;
+  }
+  .scope-tools {
+    grid-column: 3;
+    justify-self: end;
+  }
+}
+@media (min-aspect-ratio: 5/4) and (max-width: 960px) {
+  .rsq[data-scope] .rsq-pill {
+    flex-direction: column;
+    gap: 2px;
+    min-width: 48px;
+    min-height: 50px;
+    padding: 5px 4px;
+    border-radius: 16px;
+    font-size: 12px;
+  }
+  .free .scope-row .scope-target {
+    flex-direction: column;
+    gap: 1px;
+  }
+  .scope-row {
+    flex-wrap: wrap;
+  }
+  .free .scope-row .scope-zoom,
+  .free .scope-row .scope-aid {
+    flex: 1 1 100%;
+  }
+}
+
+.rsq[data-calm] :is(.aid-hand, .aid-plane, .scope-progress) {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .aid-hand,
+  .aid-plane,
+  .scope-progress {
+    transition: none;
   }
 }

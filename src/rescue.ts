@@ -14,6 +14,20 @@ import {
   type Weather,
   type World,
 } from './sim'
+import {
+  closeScope,
+  createLookout,
+  createMarks,
+  createWatch,
+  focusScope,
+  openScope,
+  panScope,
+  startScan,
+  stepLookout,
+  type Lookout,
+  type Subject,
+  type Watch,
+} from './lookout'
 
 export type RescueShip = 'iowa' | 'bismarck'
 export type Route = 'inner' | 'outer'
@@ -28,6 +42,9 @@ export type FreeSail = {
   nearby: SpotId | null
   // In order of discovery; each spot is listed once.
   seen: SpotId[]
+  // What the telescope finds is kept apart from the places visited.
+  scope: Lookout
+  watch: Watch
 }
 
 // Helm and escort bookkeeping. The UI and the 3D view never need to read it.
@@ -74,6 +91,14 @@ export type Order =
   | { type: 'speed'; speed: Rescue['speed'] }
   | { type: 'stop' }
   | { type: 'resume' }
+
+export type LookoutOrder =
+  | { type: 'open' }
+  | { type: 'close' }
+  | { type: 'focus'; subject: Subject }
+  | { type: 'pan'; yaw: number; pitch: number }
+  | { type: 'zoom'; zoom: Lookout['zoom'] }
+  | { type: 'scan' }
 
 const HOME: Point = { x: HARBOR_ZONE.x, z: HARBOR_ZONE.z }
 // Clear of the pier head even with the whole bow pointing at the quay.
@@ -125,6 +150,7 @@ export const SPOTS: Record<SpotId, Point & { name: string; tip: string }> = {
   },
 }
 const SPOT_IDS: readonly SpotId[] = ['palms', 'gulls', 'fishing', 'light', 'home']
+const MARKS = createMarks(SPOTS.fishing, SPOTS.light)
 
 const COURSES: Record<Route, readonly [number, number][]> = {
   // Sheltered, winding water on the northeast side.
@@ -256,9 +282,9 @@ function freePoint(p: Point, avoid: Point | null): Point {
 
 // Safe marks with a close view of each spot. Every mark lies well inside
 // `near`, so a ship that reaches one has always discovered the spot.
-type Lookout = { marks: Point[]; near: number }
+type Vantage = { marks: Point[]; near: number }
 
-function findLookout(spot: Point): Lookout {
+function findVantage(spot: Point): Vantage {
   const marks: Point[] = []
   let last = 100
   for (let radius = 16; radius <= last; radius += 2) {
@@ -275,11 +301,11 @@ function findLookout(spot: Point): Lookout {
   return { marks, near: last + 8 }
 }
 
-const LOOKOUTS: Record<SpotId, Lookout> = {
-  palms: findLookout(SPOTS.palms),
-  gulls: findLookout(SPOTS.gulls),
-  fishing: findLookout(SPOTS.fishing),
-  light: findLookout(SPOTS.light),
+const VANTAGES: Record<SpotId, Vantage> = {
+  palms: findVantage(SPOTS.palms),
+  gulls: findVantage(SPOTS.gulls),
+  fishing: findVantage(SPOTS.fishing),
+  light: findVantage(SPOTS.light),
   home: { marks: [BERTH], near: HARBOR_ZONE.r },
 }
 
@@ -458,6 +484,8 @@ export function startFreeSail(ship: ShipClass, previous?: Rescue): Rescue {
     destination: null,
     nearby: null,
     seen: [],
+    scope: createLookout(),
+    watch: createWatch(),
   }
   lookAround(r, r.free)
   return r
@@ -470,10 +498,45 @@ export function setSea(r: Rescue, weather: Weather, dusk: boolean): void {
   r.world.weather = weather
 }
 
+export function orderLookout(r: Rescue, o: LookoutOrder): void {
+  const { free } = r
+  if (!free) return
+  const b = r.world.boats[0]
+  switch (o.type) {
+    case 'open': {
+      // Look toward the landmark being visited, or else over the bow.
+      const spot = free.destination ?? free.nearby
+      const toward =
+        (spot === 'fishing' || spot === 'light') &&
+        !free.scope.found.includes(spot)
+          ? spot
+          : null
+      openScope(free, b, MARKS, toward)
+      break
+    }
+    case 'close':
+      closeScope(free)
+      break
+    case 'focus':
+      focusScope(free, b, MARKS, o.subject)
+      break
+    case 'pan':
+      panScope(free, o.yaw, o.pitch)
+      break
+    case 'zoom':
+      free.scope.zoom = o.zoom
+      break
+    case 'scan':
+      startScan(free, b, MARKS, r.world.time)
+      break
+  }
+}
+
 export function visitSpot(r: Rescue, id: SpotId): void {
   if (!r.free || !Object.hasOwn(SPOTS, id)) return
+  closeScope(r.free)
   const b = r.world.boats[0]
-  const { marks, near } = LOOKOUTS[id]
+  const { marks, near } = VANTAGES[id]
   if (b.speed < 0.5 && dist(b, SPOTS[id]) <= near - 8) {
     // Lying still with a good view already: the next step counts as arrival.
     halt(r)
@@ -493,7 +556,7 @@ export function visitSpot(r: Rescue, id: SpotId): void {
 function lookAround(r: Rescue, free: FreeSail) {
   const b = r.world.boats[0]
   const within = (id: SpotId, slack = 0) =>
-    dist(b, SPOTS[id]) <= LOOKOUTS[id].near + slack
+    dist(b, SPOTS[id]) <= VANTAGES[id].near + slack
   const close = SPOT_IDS.filter((id) => within(id))
   const fresh = close.filter((id) => !free.seen.includes(id))
   if (fresh.length) free.seen = [...free.seen, ...fresh]
@@ -995,6 +1058,7 @@ export function stepRescue(r: Rescue, dt: number): void {
       r.slow = r.gap > (r.slow ? SLOW_OFF : SLOW_ON)
       stepMooring(r, h)
     }
+    if (r.free) stepLookout(r.free, b, r.free.weather, MARKS, r.world.time, h)
   }
   if (r.free) {
     lookAround(r, r.free)

@@ -98,6 +98,7 @@ import type { Weather } from './sea'
 import { createAudio } from './audio'
 import {
   SPOTS,
+  orderLookout,
   orderRescue,
   setSea,
   startFreeSail,
@@ -845,7 +846,8 @@ function rescueAct(k: string, v?: unknown) {
   } else if (!rescuePaused) {
     rescueSteer(r, k, v)
   }
-  bumpUi()
+  // A drag arrives faster than the interface needs to redraw.
+  if (k !== 'pan') bumpUi()
 }
 
 // Returns false for the few controls free sail shares with the mission.
@@ -855,16 +857,55 @@ function freeAct(
   k: string,
   v: unknown,
 ): boolean {
-  if (k === 'pause' || k === 'map' || k === 'reset') return false
+  if (k === 'pause' || k === 'map' || k === 'reset') {
+    if (k !== 'reset') orderLookout(r, { type: 'close' })
+    return false
+  }
   // A sea tap beside the open sheet only closes it and keeps the course.
   if (k === 'sky' || (k === 'sail' && freeSky)) freeSky = !freeSky
   else if (k === 'hudView') {
+    orderLookout(r, { type: 'close' })
     freeHidden = !freeHidden
     freeSky = false
   } else if (k === 'weather') {
     if (isWeather(v)) setSea(r, v, free.dusk)
   } else if (k === 'time') setSea(r, free.weather, v === true)
-  else if (!rescuePaused) freeSteer(r, free, k, v)
+  else if (!rescuePaused && !freeScope(r, free, k, v)) freeSteer(r, free, k, v)
+  return true
+}
+
+// The telescope and the search aids. Returns false for any other control.
+function freeScope(
+  r: Rescue,
+  { scope }: NonNullable<Rescue['free']>,
+  k: string,
+  v: unknown,
+): boolean {
+  if (k === 'scope') {
+    orderLookout(r, { type: scope.open ? 'close' : 'open' })
+  } else if (k === 'focus') {
+    if (v === 'fishing' || v === 'light')
+      orderLookout(r, { type: 'focus', subject: v })
+  } else if (k === 'pan') {
+    if (Array.isArray(v))
+      orderLookout(r, { type: 'pan', yaw: Number(v[0]), pitch: Number(v[1]) })
+  } else if (k === 'zoom') {
+    if (v === 2 || v === 4) orderLookout(r, { type: 'zoom', zoom: v })
+  } else if (k === 'scan') {
+    orderLookout(r, { type: 'scan' })
+    return true
+  } else {
+    // Nothing behind the eyepiece takes a course order.
+    return k === 'sail' && scope.open
+  }
+  if (scope.open) {
+    freeSky = freeHidden = false
+    if (rescueChart) {
+      rescueChart = false
+      // Frame the ship again, once the telescope is put away.
+      pendingReset = true
+    }
+  }
   return true
 }
 
@@ -950,6 +991,7 @@ function rescueKey(e: KeyboardEvent) {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
   if (e.key === 'Escape') {
     if (!rescue || rescue.phase === 'arrived') rescueAct('leave')
+    else if (rescue.free?.scope.open) rescueAct('scope')
     else if (freeSky) rescueAct('sky')
     else if (freeHidden) rescueAct('hudView')
     else rescueAct(rescueChart && !rescuePaused ? 'map' : 'pause')
@@ -959,6 +1001,11 @@ function rescueKey(e: KeyboardEvent) {
     rescueAct('map')
   } else if (e.key.toLowerCase() === 'r' || e.code === 'KeyR') {
     rescueAct('reset')
+  } else if (
+    rescue?.free &&
+    (e.key.toLowerCase() === 'b' || e.code === 'KeyB')
+  ) {
+    rescueAct('scope')
   }
 }
 
@@ -1014,7 +1061,7 @@ function rescueFrame(dt: number) {
     reduceFx,
     r,
   )
-  if (pendingReset) {
+  if (pendingReset && !r.free?.scope.open) {
     world.reset(false, r.world.mode)
     pendingReset = false
   }

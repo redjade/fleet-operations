@@ -7,6 +7,7 @@ import {
   islandEval,
 } from './sim'
 import { SPOTS, type Point, type Rescue, type Route, type SpotId } from './rescue'
+import { Flight, RadarSweep, SearchMarks } from './SearchAids'
 import { SPOT_IDS, SpotIcon } from './spots'
 
 const LIMIT = arenaLimit('duel')
@@ -372,6 +373,7 @@ export default function RescueChart({
   choosing = null,
   manual = false,
   journal = false,
+  search,
   onSail,
   onVisit,
   onAnswer,
@@ -381,6 +383,8 @@ export default function RescueChart({
   choosing?: 'outbound' | 'return' | null
   manual?: boolean
   journal?: boolean
+  // Free sail only: where the floatplanes flew, and a search just finished.
+  search?: { tracks: Point[][]; reporting: boolean }
   onSail?: (p: [number, number]) => void
   onVisit?: (id: SpotId) => void
   onAnswer?: () => void
@@ -631,7 +635,18 @@ export default function RescueChart({
           strokeLinejoin="round"
         />
       )}
+      {free && free.scope.scan >= 0 && boat.ship === 'washington' && (
+        <RadarSweep at={boat} scan={free.scope.scan} />
+      )}
       {free && <Landmarks destination={free.destination} />}
+      {free && (
+        <SearchMarks
+          at={boat}
+          ship={boat.ship}
+          scope={free.scope}
+          measuring={free.scope.scan >= 0 || !!search?.reporting}
+        />
+      )}
 
       {flag && (
         <g
@@ -710,6 +725,10 @@ export default function RescueChart({
           strokeWidth={2.4}
           strokeLinejoin="round"
         />
+      )}
+
+      {free && free.scope.planes.length > 0 && (
+        <Flight planes={free.scope.planes} tracks={search?.tracks ?? []} />
       )}
 
       {mark && !journal && (

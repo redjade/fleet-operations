@@ -19,6 +19,7 @@ import {
   type WarplaneModel,
 } from './taiho'
 import { createDestroyerFx } from './destroyer'
+import { EYE, scopeFov, type Lookout } from './lookout'
 import { SPOTS, type Rescue } from './rescue'
 import { createRescueScene } from './rescueScene'
 import {
@@ -763,6 +764,12 @@ export function view(
   let downTheta = 0
   let downPhi = 0
   const swing = new T.Spherical()
+  // The captain's telescope looks through a lens of its own. The normal camera
+  // keeps following the ship meanwhile, so there is nothing to put back later.
+  const glass = new T.PerspectiveCamera(26, 1, 0.5, 1900)
+  glass.rotation.order = 'YXZ'
+  const rainAt = new T.Vector3()
+  let scoped = false
   // Free sailing: slightly raised at sea, lower beside a landmark so that the
   // lighthouse top stays inside the frame.
   const FREE_PHI = 1.36
@@ -913,6 +920,21 @@ export function view(
       swing.phi = Math.max(FREE_PHI, swing.phi - 0.05 * dt)
     }
     camera.position.setFromSpherical(swing).add(orbit.target)
+  }
+
+  function aimGlass(scope: Lookout, b: Boat, roll: number, reduceFx: boolean) {
+    glass.fov = scopeFov(scope.zoom, camera.aspect)
+    glass.aspect = camera.aspect
+    glass.updateProjectionMatrix()
+    glass.position.set(b.x, EYE, b.z)
+    // A trace of the ship's roll. It turns about the line of sight, so whatever
+    // is centred stays centred.
+    const tilt = reduceFx ? 0 : clamp(roll * Math.cos(scope.yaw - b.yaw) * 0.2, 0.022)
+    glass.rotation.set(scope.pitch, -scope.yaw - Math.PI / 2, -tilt)
+    glass.updateMatrixWorld()
+    // Rain falls around this point: far enough out that no drop fills the lens.
+    glass.getWorldDirection(rainAt).multiplyScalar(60).add(glass.position)
+    rainAt.y = EYE
   }
 
   function arePinsHidden(): boolean {
@@ -1759,7 +1781,8 @@ export function view(
   canvas.addEventListener('pointerup', (e) => {
     const tracked = activePointers.has(e.pointerId)
     activePointers.delete(e.pointerId)
-    if (!tracked) return
+    // A press that began before the telescope opened is not a sailing order.
+    if (!tracked || scoped) return
     const wasMultiOrDrag =
       drag ||
       activePointers.size > 0 ||
@@ -1863,6 +1886,10 @@ export function view(
     lastInspect = inspect
     reduceMotion = reduceFx
     active = b.slot
+    const scope = !inspect && mission?.free?.scope.open ? mission.free.scope : null
+    scoped = !!scope
+    orbit.enabled = !scoped
+    const lens = scope ? glass : camera
     const t = w.time
     const waveDamp = inspect ? 0.14 : reduceFx ? 0.25 : 1.0
     liveSlots.clear()
@@ -2199,6 +2226,12 @@ export function view(
         updateShipDetail(root, camera, !!inspect || p.slot === b.slot)
       }
     }
+    if (scope) {
+      const own = ships[b.slot]
+      aimGlass(scope, b, own?.model.root.rotation.x ?? 0, reduceFx)
+      // Neither mast nor bow may cover the view. The next frame shows them again.
+      if (own) own.model.root.visible = own.plane.visible = false
+    }
 
     // Update 3D part hotspot pins.
     const pinsHidden = arePinsHidden()
@@ -2244,11 +2277,12 @@ export function view(
     })
     fx.salvo(
       w,
-      b,
+      // No bow spray from a ship that is not drawn.
+      scoped ? { ...b, hp: 0 } : b,
       ships.map((s) => s?.model ?? null),
       dusk,
       weather,
-      camera.position,
+      scoped ? rainAt : camera.position,
       reduceFx,
       Boolean(inspect),
     )
@@ -2352,7 +2386,7 @@ export function view(
       w.mode,
       dusk,
       weather,
-      camera,
+      lens,
       Boolean(inspect),
     )
     destroyerFx.update(
@@ -2360,7 +2394,7 @@ export function view(
       b,
       dusk,
       weather,
-      camera.position,
+      lens.position,
       Boolean(inspect),
       reduceFx,
       flash,
@@ -2384,7 +2418,7 @@ export function view(
       b,
       dusk,
       weather,
-      camera,
+      lens,
       reduceFx,
     )
     const advancing = lastDrawTime >= 0 && t > lastDrawTime
@@ -2393,7 +2427,7 @@ export function view(
       if (shakeAmt < 0.004) shakeAmt = 0
     }
     lastDrawTime = t
-    if (advancing && shakeAmt > 0 && !inspect) {
+    if (advancing && shakeAmt > 0 && !inspect && !scoped) {
       const effShake = reduceFx ? shakeAmt * 0.22 : shakeAmt
       savedCam.copy(camera.position)
       camera.position.x += Math.sin(t * 67) * effShake
@@ -2402,7 +2436,7 @@ export function view(
       renderer.render(scene, camera)
       camera.position.copy(savedCam)
     } else {
-      renderer.render(scene, camera)
+      renderer.render(scene, lens)
     }
     return flash > 0.35
   }
