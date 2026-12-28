@@ -19,6 +19,8 @@ import {
   type WarplaneModel,
 } from './taiho'
 import { createDestroyerFx } from './destroyer'
+import type { Rescue } from './rescue'
+import { createRescueScene } from './rescueScene'
 import {
   airstrikePosition,
   CAP_DURATION,
@@ -28,6 +30,7 @@ import {
   isLand,
   RECON_RADIUS,
   SHIP_STATS,
+  terrainHeight,
   TURRET_REST_ELEV,
   type World,
   type AirStrike,
@@ -746,6 +749,19 @@ export function view(
   const tmpV = new T.Vector3()
   const tmpV2 = new T.Vector3()
   const tmpMat = new T.Matrix4()
+  const activePointers = new Set<number>()
+
+  // Rescue mission: the camera eases behind the ship until the player looks around.
+  let rescue: Rescue | null = null
+  let framedPaths: Rescue['paths'] | null = null
+  let followTime = -1
+  let lookHeld = false
+  let heldYaw = 0
+  let heldAt = 0
+  let lifted = 0
+  let downTheta = 0
+  let downPhi = 0
+  const swing = new T.Spherical()
 
   function syncOrbit() {
     internalOrbitUpdate = true
@@ -754,11 +770,94 @@ export function view(
   }
 
   orbit.addEventListener('change', () => {
-    if (lastInspect && !internalOrbitUpdate) {
+    if (internalOrbitUpdate) return
+    if (lastInspect) {
       camAnim = null
       userMovedInspectCam = true
+    } else if (
+      rescue &&
+      lastPlayer &&
+      activePointers.size > 0 &&
+      (Math.abs(wrapPi(orbit.getAzimuthalAngle() - downTheta)) > 0.03 ||
+        Math.abs(orbit.getPolarAngle() - downPhi) > 0.03)
+    ) {
+      lookHeld = true
+      heldYaw = lastPlayer.yaw
+      heldAt = rescue.world.time
+      lifted = 0
     }
   })
+
+  // Where the mission camera should look: toward the next goal, but never far
+  // from the bow once the ship is under way.
+  function rescueLook(r: Rescue, b: Boat): number {
+    const spot =
+      r.phase === 'signal' || r.phase === 'choice'
+        ? r.craft
+        : (r.goal ?? (r.phase === 'depart' ? r.beacon : null))
+    let off = 0
+    if (spot && Math.hypot(spot.x - b.x, spot.z - b.z) > 8) {
+      off = wrapPi(Math.atan2(spot.z - b.z, spot.x - b.x) - b.yaw)
+      off = T.MathUtils.lerp(off, clamp(off, 1) * 0.7, smooth01(b.speed / 3))
+    }
+    // A slight quarter view keeps the hull from covering the way ahead.
+    return b.yaw + off + 0.26 * Math.min(1, camera.aspect)
+  }
+
+  function hillBetween(phi: number, clearance: number): boolean {
+    for (let i = 2; i <= 14; i++) {
+      const u = i / 14
+      const flat = Math.sin(phi) * swing.radius * u
+      const h = terrainHeight(
+        'duel',
+        orbit.target.x + Math.sin(swing.theta) * flat,
+        orbit.target.z + Math.cos(swing.theta) * flat,
+      )
+      if (
+        h > 0.4 &&
+        h + clearance > orbit.target.y + 1.5 + Math.cos(phi) * swing.radius * u
+      )
+        return true
+    }
+    return false
+  }
+
+  function followRescue(r: Rescue, b: Boat, reduceFx: boolean) {
+    const t = r.world.time
+    const dt = followTime < 0 ? 0 : clamp(t - followTime, 0.1)
+    followTime = t
+    if (
+      lookHeld &&
+      b.speed > 0.6 &&
+      t - heldAt > 5 &&
+      Math.abs(wrapPi(b.yaw - heldYaw)) > 0.6
+    )
+      lookHeld = false
+    if (dt <= 0 || lookHeld || activePointers.size > 0 || r.phase === 'arrived')
+      return
+    swing.setFromVector3(tmpV.copy(camera.position).sub(orbit.target))
+    if (swing.phi < 0.12) return
+    if (b.speed > 0.4 || r.goal || r.phase === 'signal' || r.phase === 'choice') {
+      // The look angle runs clockwise from +X; theta runs the other way from +Z.
+      const off = wrapPi(rescueLook(r, b) - (-Math.PI / 2 - swing.theta))
+      if (Math.abs(off) > 0.035)
+        swing.theta -= clamp(
+          off * (1 - Math.exp(-dt * 0.6)),
+          (reduceFx ? 0.2 : 0.34) * dt,
+        )
+    }
+    // Rise over a hill that hides the ship, then settle back once it is clear.
+    if (swing.phi > 0.6 && hillBetween(swing.phi, 2.5)) {
+      const up = Math.min(0.45 * dt, swing.phi - 0.6)
+      swing.phi -= up
+      lifted += up
+    } else if (lifted > 0 && !hillBetween(swing.phi + 0.08, 4.5)) {
+      const down = Math.min(0.12 * dt, lifted)
+      swing.phi += down
+      lifted -= down
+    }
+    camera.position.setFromSpherical(swing).add(orbit.target)
+  }
 
   function arePinsHidden(): boolean {
     return !!document.querySelector('.book-shell[data-pins="off"]')
@@ -1149,6 +1248,15 @@ export function view(
       camera.position
         .set(0.01, Math.min(800, 620 * Math.max(1, 1 / camera.aspect)), 1)
         .add(orbit.target)
+    } else if (rescue && lastPlayer) {
+      const look = rescueLook(rescue, lastPlayer)
+      camera.position.set(
+        orbit.target.x - Math.cos(look) * 64 * r,
+        orbit.target.y + 25 * r,
+        orbit.target.z - Math.sin(look) * 64 * r,
+      )
+      lookHeld = false
+      lifted = 0
     } else if (activeMode === 'duel') {
       const px = lastPlayer?.x ?? orbit.target.x
       const pz = lastPlayer?.z ?? orbit.target.z
@@ -1198,6 +1306,7 @@ export function view(
   const reconGlow = createReconGlow(scene)
   const air = createAirGroup(scene)
   const lifeboats = createLifeboats(scene)
+  const rescueScene = createRescueScene(scene)
   let lastAirTime = -1
   let lastAirMode: Mode | null = null
   const SHIP_POOL_MAX = 3
@@ -1480,7 +1589,6 @@ export function view(
   const ray = new T.Raycaster(),
     mouse = new T.Vector2(),
     plane = new T.Plane(new T.Vector3(0, 1, 0), 0)
-  const activePointers = new Set<number>()
   let down = [0, 0],
     drag = false,
     downButton = 0,
@@ -1546,6 +1654,8 @@ export function view(
       down = [e.clientX, e.clientY]
       downButton = e.button
       drag = e.pointerType === 'mouse' && e.button !== 0
+      downTheta = orbit.getAzimuthalAngle()
+      downPhi = orbit.getPolarAngle()
     }
     activePointers.add(e.pointerId)
   })
@@ -1615,7 +1725,25 @@ export function view(
       }
       return
     }
-    if (lastWorld?.mode === 'duel' && lastPlayer) {
+    if (rescue) {
+      const { phase, craft } = rescue
+      if (
+        (phase === 'search' || phase === 'signal') &&
+        rescueScene.hitCraft(
+          rescue,
+          camera,
+          e.clientX - rect.left,
+          e.clientY - rect.top,
+          rw,
+          rh,
+        )
+      ) {
+        // Still too far to answer: a tap on the light steers toward it.
+        if (phase === 'signal') act('rescueAnswer')
+        else act('sail', [craft.x, craft.z])
+        return
+      }
+    } else if (lastWorld?.mode === 'duel' && lastPlayer) {
       for (const o of lastWorld.boats) {
         if (o.team === lastPlayer.team || o.hp <= 0) continue
         const entry = ships[o.slot]
@@ -1636,7 +1764,7 @@ export function view(
     }
     const own = ships[active]
     if (own && ray.intersectObject(own.model.root).length) {
-      act('book')
+      if (!rescue) act('book')
       return
     }
     const hit = ray.ray.intersectPlane(plane, new T.Vector3())
@@ -1654,7 +1782,13 @@ export function view(
     weather: Weather,
     inspect: InspectState | null,
     reduceFx = false,
+    mission: Rescue | null = null,
   ) {
+    rescue = mission
+    if (!mission) {
+      framedPaths = null
+      followTime = -1
+    }
     lastWorld = w
     lastPlayer = b
     lastInspect = inspect
@@ -1966,6 +2100,11 @@ export function view(
       }
     } else {
       if (wasInspecting || viewOffsetApplied) exitInspectCamera()
+      if (mission && (framedPaths !== mission.paths || t < followTime - 0.01)) {
+        framedPaths = mission.paths
+        followTime = -1
+        reset(wide, w.mode)
+      }
       let center: T.Vector3
       if (wide) {
         center = new T.Vector3(0, 0, 0)
@@ -1977,6 +2116,7 @@ export function view(
       }
       camera.position.add(center.clone().sub(orbit.target))
       orbit.target.copy(center)
+      if (mission && !wide) followRescue(mission, b, reduceFx)
       syncOrbit()
     }
 
@@ -2086,9 +2226,11 @@ export function view(
       )
       harborZoneGroup.position.set(
         HARBOR_ZONE.x,
-        Math.max(0.45, hzY + 0.5),
+        mission ? hzY * 0.5 : Math.max(0.45, hzY + 0.5),
         HARBOR_ZONE.z,
       )
+      // The mission keeps the mooring buoys but not the repair-zone overlay.
+      hzRing.visible = hzFill.visible = !mission
       const docked = b.harbor === 'repair' || b.harbor === 'resupply'
       hzRingMat.opacity = docked
         ? 0.75 + 0.2 * Math.sin(t * 5)
@@ -2096,7 +2238,7 @@ export function view(
       hzFillMat.opacity = docked ? 0.16 : 0.06
     }
 
-    goal.visible = !inspect && !!b.goal && b.hp > 0
+    goal.visible = !inspect && !mission && !!b.goal && b.hp > 0
     if (b.goal) {
       const goalSc = 0.72 + 0.28 * (HULL_PROFILES[b.ship].halfLength / 16)
       const gy = Math.max(
@@ -2165,6 +2307,14 @@ export function view(
       Math.max(0.5, ringSeaMax(x, z, radius, 8) + 0.55),
     )
     lifeboats.update(w, weather, Boolean(inspect), reduceFx)
+    rescueScene.update(
+      inspect ? null : mission,
+      b,
+      dusk,
+      weather,
+      camera,
+      reduceFx,
+    )
     const advancing = lastDrawTime >= 0 && t > lastDrawTime
     if (advancing) {
       shakeAmt *= Math.exp(-(t - lastDrawTime) * 5.2)

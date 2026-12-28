@@ -96,9 +96,25 @@ import { view, type InspectState } from './view'
 import { SHIP_PARTS, SHIP_SPECS, type PartId } from './ship'
 import type { Weather } from './sea'
 import { createAudio } from './audio'
+import {
+  orderRescue,
+  startRescue,
+  stepRescue,
+  type Order,
+  type Rescue,
+  type RescueShip,
+  type Route,
+} from './rescue'
+import RescueUI, {
+  LighthouseIcon,
+  createHorn,
+  nextRoute,
+  type Helm,
+} from './RescueUI'
 import './style.css'
 import './battle.css'
 import './book.css'
+import './rescue.css'
 
 const Chart = lazy(() => import('./Chart'))
 const Carrier = lazy(() => import('./Carrier'))
@@ -718,7 +734,202 @@ function sendAim(nextTarget: AimTarget) {
   }
 }
 
+// The lighthouse adventure runs in its own world while panel === 'rescue'.
+// The solo game in `w` is neither stepped nor drawn until the player leaves.
+let rescue: Rescue | null = null
+let rescueHelm: Helm = 'auto'
+let rescuePaused = false
+let rescueChart = false
+let rescueChoosing = false
+let rescuePhase: Rescue['phase'] = 'depart'
+let rescueSeen = false
+let rescueClock = 0
+let rescueNextHorn = 0
+let rescueArrivedAt = 0
+let rescueCue = 0
+let rescueTip: { text: string; until: number } | null = null
+const horn = createHorn()
+const blowHorn = (kind: 'ship' | 'craft', level = 1) => {
+  if (!muted) horn.play(kind, volume * level)
+}
+// Sound and comfort settings are shared with the rest of the game.
+const SHARED_ACTS = new Set(['mute', 'volume', 'reduceFx'])
+
+function clearRescue() {
+  if (rescue) {
+    world.clearFx()
+    pendingReset = true
+  }
+  rescue = null
+  rescueHelm = 'auto'
+  rescuePaused = rescueChart = rescueChoosing = rescueSeen = false
+  rescuePhase = 'depart'
+  rescueClock = rescueArrivedAt = 0
+  rescueNextHorn = 5
+  rescueTip = null
+}
+
+function beginRescue(id: RescueShip, outbound?: Route) {
+  clearRescue()
+  world.clearFx()
+  rescue = startRescue(id)
+  rescuePhase = rescue.phase
+  pendingReset = true
+  if (outbound) rescueAct('outbound', outbound)
+}
+
+function rescueAct(k: string, v?: unknown) {
+  horn.unlock()
+  const r = rescue
+  if (k === 'leave') {
+    clearRescue()
+    panel = ''
+  } else if (k === 'begin') {
+    beginRescue(v === 'bismarck' ? 'bismarck' : 'iowa')
+  } else if (!r) {
+    return
+  } else if (k === 'reships') {
+    clearRescue()
+  } else if (k === 'restart') {
+    beginRescue(r.ship)
+  } else if (k === 'replay') {
+    beginRescue(r.ship, nextRoute(r))
+  } else if (r.phase === 'arrived') {
+    return
+  } else if (k === 'pause') {
+    rescuePaused = !rescuePaused
+  } else if (k === 'map') {
+    // The 3D view was not drawn meanwhile, so bring the camera back to the ship.
+    if (rescueChart) pendingReset = true
+    rescueChart = !rescueChart
+  } else if (k === 'reset') {
+    pendingReset = true
+  } else if (!rescuePaused) {
+    rescueSteer(r, k, v)
+  }
+  bumpUi()
+}
+
+function rescueSteer(r: Rescue, k: string, v: unknown) {
+  const order = (o: Order, helm?: Helm) => {
+    orderRescue(r, o)
+    if (helm) {
+      rescueHelm = helm
+      rescueChoosing = false
+    }
+  }
+  const guided = r.phase === 'escort' ? r.route : r.outbound
+  if (k === 'sail') {
+    // Picking the way home comes first; a stray tap must not leave the boat.
+    if (r.phase === 'choice' || !Array.isArray(v)) return
+    order(
+      { type: 'sail', point: { x: Number(v[0]), z: Number(v[1]) } },
+      'manual',
+    )
+  } else if (k === 'rescueAnswer') {
+    if (r.phase === 'signal') {
+      order({ type: 'answer' }, 'auto')
+      blowHorn('ship', 0.8)
+    } else if (r.phase === 'depart' || r.phase === 'search')
+      rescueTip = {
+        text: '조금 더 가까이 가면 대답할 수 있어요',
+        until: rescueClock + 4,
+      }
+  } else if (k === 'outbound' || k === 'return') {
+    order({ type: k, route: v === 'outer' ? 'outer' : 'inner' }, 'auto')
+    blowHorn('ship')
+  } else if (k === 'speed') {
+    order({
+      type: 'speed',
+      speed: v === 'slow' || v === 'fast' ? v : 'cruise',
+    })
+    if (rescueHelm === 'stop' && guided) order({ type: 'resume' }, 'auto')
+  } else if (k === 'stop') {
+    order({ type: 'stop' }, 'stop')
+  } else if (k === 'resume' && guided) {
+    order({ type: 'resume' }, 'auto')
+  } else if (k === 'choose') {
+    rescueChoosing = true
+  }
+}
+
+function rescueKey(e: KeyboardEvent) {
+  if (e.target instanceof HTMLInputElement && e.key !== 'Escape') return
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
+  if (e.key === 'Escape') {
+    if (!rescue || rescue.phase === 'arrived') rescueAct('leave')
+    else rescueAct(rescueChart && !rescuePaused ? 'map' : 'pause')
+  } else if (e.key.toLowerCase() === 'p' || e.code === 'KeyP') {
+    rescueAct('pause')
+  } else if (e.key.toLowerCase() === 'm' || e.code === 'KeyM') {
+    rescueAct('map')
+  } else if (e.key.toLowerCase() === 'r' || e.code === 'KeyR') {
+    rescueAct('reset')
+  }
+}
+
+function rescueFrame(dt: number) {
+  const r = rescue
+  const boat = r?.world.boats[0]
+  const running = !!r && !rescuePaused
+  if (r && running) {
+    stepRescue(r, dt)
+    rescueClock += dt
+    if (rescueTip && rescueClock >= rescueTip.until) rescueTip = null
+    if (r.phase !== rescuePhase) {
+      rescuePhase = r.phase
+      if (r.phase === 'signal') blowHorn('craft')
+      if (r.phase === 'escort') rescueHelm = 'auto'
+      if (r.phase === 'arrived') {
+        rescueArrivedAt = rescueClock
+        if (rescueChart) pendingReset = true
+        rescueChart = false
+        blowHorn('ship')
+      }
+      bumpUi()
+    }
+    const searching = r.phase === 'depart' || r.phase === 'search'
+    // Each horn also lights the direction dial, so it can be played in silence.
+    if (
+      searching &&
+      ((r.visible && !rescueSeen) || rescueClock >= rescueNextHorn)
+    ) {
+      rescueNextHorn = rescueClock + 11
+      rescueCue++
+      blowHorn('craft', Math.max(0.3, 1 - r.gap / 320))
+    }
+    rescueSeen = r.visible
+  }
+  sfx.updateAmbience({
+    speedRatio: boat ? boat.speed / FULL_SPEED : 0,
+    weather: 'clear',
+    scoutActive: false,
+    active: running && r?.phase !== 'arrived',
+  })
+  if (!r || !boat || rescueChart) return
+  world.draw(r.world, boat, 0, true, 'clear', null, reduceFx, r)
+  if (pendingReset) {
+    world.reset(false, r.world.mode)
+    pendingReset = false
+  }
+}
+
 function act(k: string, v?: unknown) {
+  if (panel === 'rescue' && !SHARED_ACTS.has(k)) {
+    rescueAct(k, v)
+    return
+  }
+  if (k === 'rescue') {
+    if (room || busy) return
+    clearRescue()
+    moreMenu = false
+    shipMenu = false
+    hudHidden = false
+    wide = false
+    panel = 'rescue'
+    bumpUi()
+    return
+  }
   if (k === 'aim') {
     const next = Array.isArray(v)
       ? ([Number(v[0]), Number(v[1])] as [number, number])
@@ -1280,6 +1491,11 @@ function displayState(now: number): World {
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000)
   last = now
+  if (panel === 'rescue') {
+    rescueFrame(dt)
+    requestAnimationFrame(frame)
+    return
+  }
   if (!room && !stopped && !panel) step(w, dt)
   const playerBoat = me()
   const playerTeam = playerBoat?.team ?? 0
@@ -1608,6 +1824,10 @@ addEventListener(
 )
 addEventListener('keydown', (e) => {
   sfx.unlock()
+  if (panel === 'rescue') {
+    rescueKey(e)
+    return
+  }
   if (
     e.key === 'Escape' &&
     moreMenu &&
@@ -2134,6 +2354,26 @@ function App() {
       ? SHIP_PARTS[bookShip].find((p) => p.id === bookTab)
       : undefined
 
+  if (panel === 'rescue')
+    return (
+      <RescueUI
+        r={rescue}
+        helm={rescueHelm}
+        paused={rescuePaused}
+        chart={rescueChart}
+        choosing={rescueChoosing}
+        journal={
+          rescue?.phase === 'arrived' && rescueClock - rescueArrivedAt > 2.2
+        }
+        cue={rescueCue}
+        tip={rescueTip?.text ?? null}
+        muted={muted}
+        volume={volume}
+        reduceFx={reduceFx}
+        act={act}
+      />
+    )
+
   if (panel === 'carrier' || panel === 'museum' || wide)
     return (
       <Suspense
@@ -2173,6 +2413,17 @@ function App() {
             </div>
           </div>
           <div className="tools">
+            {!room && !panel && !isDuel && myOutcome === 'playing' && (
+              <button
+                type="button"
+                className="rescue-entry"
+                title="모험 · 등대 너머의 신호"
+                onClick={() => act('rescue')}
+              >
+                <LighthouseIcon />
+                모험
+              </button>
+            )}
             {!room && !panel && myOutcome === 'playing' && (
               <button
                 type="button"
@@ -3865,6 +4116,12 @@ function App() {
                   <>
                     <small>함장 안내서</small>
                     <h2>사격 훈련과 해전</h2>
+                    {!room && (
+                      <p>
+                        훈련 화면의 <b>모험</b>을 누르면 등대 너머의 작은 배를
+                        찾아 함께 항구로 돌아와요. 시간제한과 전투가 없어요.
+                      </p>
+                    )}
                     {!room && (
                       <p>
                         <b>항모</b>에서 와스프·다이호·시나노 출격 훈련을 시작해요.

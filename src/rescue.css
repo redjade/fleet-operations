@@ -1,0 +1,829 @@
+/* Entry in the training toolbar */
+.tools .rescue-entry {
+  color: #33170c;
+  background: linear-gradient(#ffc08a, #fb9a68);
+  border: 1px solid #ffd9b8;
+  white-space: nowrap;
+}
+.tools .rescue-entry:hover:enabled {
+  background: linear-gradient(#ffd0a5, #ffac7e);
+}
+@media (max-width: 820px) {
+  .tools:has(.rescue-entry) .btn-label {
+    display: none;
+  }
+}
+@media (min-width: 541px) and (max-width: 640px) {
+  header:has(.rescue-entry) .brand > div:last-child {
+    display: none;
+  }
+}
+
+/* Adventure shell */
+.rsq {
+  --ink: #0b2536;
+  --paper: #f8edd5;
+  --lamp: #ffc54f;
+  --glass: #0a2435e8;
+  --edge: max(12px, env(safe-area-inset-left));
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: max(12px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) var(--edge);
+  color: #fff;
+  pointer-events: none;
+  word-break: keep-all;
+}
+.rsq b,
+.rsq span {
+  letter-spacing: 0;
+}
+.rsq button {
+  touch-action: manipulation;
+  box-shadow: none;
+}
+.rsq button:focus-visible,
+.rsq input:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+.rsq-pill {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--glass);
+  border: 1px solid #f8edd54d;
+}
+.rsq-main {
+  width: 100%;
+  min-height: 54px;
+  font-size: 17px;
+  font-weight: 800;
+  color: #35190a;
+  background: var(--lamp);
+  border: 0;
+  border-radius: 14px;
+}
+.rsq .rsq-main:hover:enabled {
+  background: #ffd57d;
+}
+.rsq-main svg {
+  width: 24px;
+  height: 24px;
+}
+
+/* Top bar */
+.rsq-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.rsq-top-tools {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.rsq-steps {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 5px;
+  list-style: none;
+  background: var(--glass);
+  border-radius: 999px;
+}
+.rsq-steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 9px;
+  border-radius: 999px;
+  color: #b9ccd6;
+  font-size: 14px;
+  font-weight: 700;
+}
+.rsq-steps svg {
+  width: 18px;
+  height: 18px;
+}
+.rsq-steps .is-done {
+  color: #8fe0c8;
+}
+.rsq-steps .is-now {
+  color: var(--ink);
+  background: var(--paper);
+}
+
+/* Next action */
+.rsq-bottom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+}
+.rsq-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(460px, 100%);
+  padding: 14px;
+  border-radius: 20px;
+  background: var(--glass);
+  border: 1px solid #f8edd533;
+  box-shadow: 0 10px 30px #00121f55;
+  pointer-events: auto;
+}
+.rsq-card.is-calling {
+  border-color: var(--lamp);
+}
+.rsq-say {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+.rsq-say > div {
+  min-width: 0;
+}
+.rsq-say b {
+  display: block;
+  font-size: 18px;
+  line-height: 1.3;
+}
+.rsq-say span {
+  display: block;
+  margin-top: 2px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: #cfe0e8;
+}
+.rsq-finder {
+  flex: none;
+  width: 58px;
+  height: 58px;
+}
+.rsq-finder-petal {
+  opacity: 0.5;
+  animation: rsq-cue 2.6s ease-out;
+}
+.is-seen .rsq-finder-petal {
+  opacity: 1;
+  animation: rsq-breathe 2.4s ease-in-out infinite;
+}
+.rsq-tow {
+  flex: none;
+  width: 118px;
+}
+.rsq-routes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.rsq-route {
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--paper);
+  border: 0;
+  border-bottom: 5px solid #12776f;
+  text-align: center;
+}
+.rsq-route.is-outer {
+  border-bottom-color: #c25a35;
+}
+.rsq .rsq-route:hover:enabled {
+  background: #fffaf0;
+}
+.rsq-route > span {
+  padding: 8px 6px 9px;
+}
+.rsq-route b {
+  display: block;
+  font-size: 16px;
+}
+.rsq-route span span {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #3d5a69;
+}
+.rsq-route .rsq-route-art {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.rsq-art-wave {
+  fill: none;
+  stroke: #f2fbfa;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+/* Speed and stop */
+.rsq-dock {
+  display: flex;
+  gap: 8px;
+  width: min(460px, 100%);
+}
+.rsq-speed {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 16px;
+  background: var(--glass);
+}
+.rsq-dock button {
+  gap: 5px;
+  min-height: 46px;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  white-space: nowrap;
+}
+.rsq-dock .rsq-speed button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--paper);
+}
+.rsq-dock .rsq-stop {
+  min-width: 82px;
+  border-radius: 16px;
+  background: var(--glass);
+}
+
+/* Pause */
+.rsq-set,
+.rsq-links {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rsq-set input {
+  flex: 1;
+  width: 0;
+  min-width: 60px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  accent-color: var(--lamp);
+}
+.rsq-set button,
+.rsq-links button {
+  background: #ffffff14;
+  border: 0;
+}
+.rsq-set button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--paper);
+}
+.rsq-links button {
+  flex: 1;
+  gap: 6px;
+  padding: 8px 4px;
+  white-space: nowrap;
+}
+
+/* Chart */
+.rsq[data-chart] {
+  background: radial-gradient(circle at 50% 40%, #1c4a5e, #081f2e 75%);
+  pointer-events: auto;
+}
+.rsq-chart {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.rsq-map {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  touch-action: none;
+  cursor: crosshair;
+}
+.rsq-map-journal {
+  cursor: default;
+  touch-action: auto;
+}
+.rsq-map text {
+  text-anchor: middle;
+  font-weight: 800;
+  pointer-events: none;
+}
+.rsq-map .rsq-map-label {
+  font-size: 15px;
+  fill: #24333a;
+  paint-order: stroke;
+  stroke: #fff8e6;
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.rsq-map .rsq-map-tag {
+  font-size: 16px;
+  fill: #fff;
+}
+.rsq-route-tag {
+  cursor: pointer;
+}
+.rsq-chart-beam {
+  transform-origin: 0 0;
+  animation: rsq-turn 11s linear infinite;
+}
+.rsq-route-line {
+  animation: rsq-flow 1.8s linear infinite;
+}
+.rsq-haze {
+  animation: rsq-breathe 3.6s ease-in-out infinite;
+}
+.rsq-map-glow {
+  opacity: 0.45;
+  transform-origin: 0 0;
+}
+.is-calling .rsq-map-glow {
+  animation: rsq-swell 2s ease-in-out infinite;
+}
+.rsq-map-tap {
+  opacity: 0;
+  animation: rsq-fade 1.5s ease-out;
+}
+
+/* Mission picker */
+.rsq-pick {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  background: #0c2a3c;
+  pointer-events: auto;
+}
+.rsq-scene {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.rsq-ray {
+  animation: rsq-breathe 6s ease-in-out infinite;
+}
+.rsq-scene-craft {
+  animation: rsq-bob 4.8s ease-in-out infinite;
+}
+/* Upright screens crop the sides, so center between the sun and the tower. */
+@media (orientation: portrait) {
+  .rsq-scene {
+    right: auto;
+    left: 50%;
+    width: auto;
+    max-width: none;
+    aspect-ratio: 12 / 7;
+    /* x = 672 of the 1200 wide drawing */
+    transform: translateX(-56%);
+  }
+  /* Separate from the bobbing transform; keeps the small boat in the frame. */
+  .rsq-scene-craft {
+    translate: 76px 0;
+  }
+}
+.rsq-pick-exit {
+  position: fixed;
+  z-index: 1;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+}
+.rsq-pick-body {
+  position: relative;
+  display: grid;
+  align-content: end;
+  gap: 18px;
+  width: min(880px, 100%);
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 72px 18px max(20px, env(safe-area-inset-bottom));
+}
+.rsq-pick-copy {
+  text-shadow: 0 2px 12px #06192a;
+}
+.rsq-pick h1 {
+  margin: 0;
+  font-size: clamp(30px, 6vw, 50px);
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+}
+.rsq-pick p {
+  max-width: 30em;
+  margin: 8px 0 12px;
+  font-size: 17px;
+  line-height: 1.5;
+  color: #fff;
+}
+.rsq-pick-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+  font-weight: 700;
+}
+.rsq-pick-steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rsq-pick-steps svg {
+  width: 20px;
+  height: 20px;
+  color: var(--lamp);
+}
+/* Dark pill keeps the question legible over the lighthouse. The negative top
+   margin offsets the padding, so the ship buttons stay where they were. */
+.rsq-pick-ships h2 {
+  width: fit-content;
+  margin: -5px 0 7px;
+  padding: 3px 12px;
+  font-size: 17px;
+  background: var(--glass);
+  border-radius: 999px;
+}
+.rsq-ship-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.rsq-ship {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 0 8px;
+  padding: 12px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 0;
+  border-radius: 20px;
+  text-align: left;
+}
+.rsq .rsq-ship:hover:enabled {
+  background: #fffaf0;
+}
+.rsq-ship .rsq-ship-art {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: auto;
+  margin-bottom: 8px;
+}
+.rsq-ship-name {
+  font-size: 19px;
+  font-weight: 800;
+}
+.rsq-ship-fact {
+  grid-row: 3;
+  font-size: 14px;
+  color: #3d5a69;
+}
+.rsq-ship-go {
+  grid-column: 2;
+  grid-row: 2 / 4;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 11px 15px;
+  border-radius: 999px;
+  font-size: 16px;
+  font-weight: 800;
+  background: var(--lamp);
+}
+
+/* Voyage journal */
+.rsq-journal-shade {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  overflow-y: auto;
+  padding: max(12px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) var(--edge);
+  background: #06192799;
+  pointer-events: auto;
+}
+.rsq-journal {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  width: min(900px, 100%);
+  margin: auto;
+  overflow: hidden;
+  border-radius: 20px;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 20px 60px #00101c88;
+  animation: rsq-rise 0.5s ease-out;
+}
+.rsq-journal-map {
+  height: min(560px, calc(100dvh - 24px));
+  background: #a9cfd3;
+}
+.rsq-journal-page {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+  padding: 22px;
+}
+.rsq-journal h2 {
+  margin: 0;
+  font-size: 27px;
+  line-height: 1.2;
+  outline: none;
+}
+.rsq-journal p {
+  margin: -8px 0 0;
+  font-size: 15px;
+  color: #3d5a69;
+}
+.rsq-journal dl {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+}
+.rsq-journal dl div {
+  display: grid;
+  grid-template-columns: 14px 4em 1fr;
+  align-items: center;
+  gap: 9px;
+  font-size: 16px;
+}
+.rsq-journal dl div::before {
+  content: '';
+  height: 14px;
+  border-radius: 50%;
+  background: #1d6d92;
+}
+.rsq-journal dl .is-found::before {
+  background: #f0ac24;
+}
+.rsq-journal dl .is-back::before {
+  background: #d4682f;
+}
+.rsq-journal dt {
+  color: #3d5a69;
+}
+.rsq-journal dd {
+  margin: 0;
+  font-weight: 800;
+}
+.rsq-journal .rsq-links button {
+  color: var(--ink);
+  background: #0b253614;
+}
+.rsq-journal .rsq-links button:hover:enabled {
+  background: #0b253626;
+}
+.rsq-journal button:focus-visible {
+  outline-color: #12776f;
+}
+.rsq-trail-out,
+.rsq-trail-back {
+  stroke-dasharray: 1;
+  animation: rsq-draw 1.9s ease-in-out both;
+}
+.rsq-trail-back {
+  animation-delay: 1.9s;
+}
+
+/* Wide screens put the chart beside the action card. */
+@media (min-aspect-ratio: 5/4) {
+  .rsq[data-chart] {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(270px, 380px);
+  }
+  .rsq[data-chart] .rsq-top {
+    grid-column: 1 / -1;
+  }
+  .rsq[data-chart] .rsq-bottom {
+    min-height: 0;
+    max-height: 100%;
+    margin: auto 0 0;
+    overflow-y: auto;
+  }
+}
+
+/* Phone, upright */
+@media (max-width: 600px) {
+  .rsq-steps li {
+    padding: 0 7px;
+  }
+  .rsq-steps li:not(.is-now) span {
+    display: none;
+  }
+  .rsq-pill {
+    padding: 8px 11px;
+    gap: 5px;
+  }
+  .rsq-card {
+    padding: 12px;
+  }
+  .rsq-ship {
+    grid-template-columns: 1fr;
+    gap: 2px;
+    text-align: center;
+  }
+  .rsq-ship-fact,
+  .rsq-ship-go {
+    grid-column: auto;
+    grid-row: auto;
+  }
+  .rsq-ship-go {
+    justify-content: center;
+    margin-top: 8px;
+  }
+  .rsq-journal {
+    grid-template-columns: 1fr;
+  }
+  .rsq-journal-map {
+    height: min(44dvh, 92vw);
+  }
+  .rsq-journal-page {
+    padding: 18px 16px 16px;
+  }
+}
+@media (max-width: 380px) {
+  .rsq-steps {
+    gap: 0;
+    padding: 4px;
+  }
+  .rsq-steps li {
+    padding: 0 5px;
+    font-size: 13px;
+  }
+  .rsq-pill {
+    padding: 8px;
+    font-size: 13px;
+  }
+  .rsq-dock .rsq-speed svg {
+    display: none;
+  }
+  .rsq-dock .rsq-stop {
+    min-width: 70px;
+  }
+  .rsq-pause .rsq-links svg {
+    display: none;
+  }
+}
+
+/* Phone, sideways: keep the middle of the sea clear */
+@media (max-height: 520px) and (min-width: 541px) {
+  .rsq {
+    gap: 6px;
+  }
+  .rsq:not([data-chart]) .rsq-bottom {
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: space-between;
+  }
+  .rsq:not([data-chart]) .rsq-card {
+    width: min(360px, 54%);
+  }
+  .rsq:not([data-chart]) .rsq-dock {
+    width: min(290px, 44%);
+  }
+  .rsq-card {
+    gap: 8px;
+    padding: 10px;
+  }
+  .rsq-say b {
+    font-size: 16px;
+  }
+  .rsq-main {
+    min-height: 46px;
+    font-size: 16px;
+  }
+  .rsq-finder {
+    width: 48px;
+    height: 48px;
+  }
+  .rsq-tow {
+    width: 96px;
+  }
+  .rsq-route .rsq-route-art {
+    height: 52px;
+  }
+  .rsq-dock .rsq-speed svg {
+    display: none;
+  }
+  .rsq-pick-body {
+    grid-template-columns: 1fr 1.25fr;
+    align-content: center;
+    align-items: end;
+    padding-top: 62px;
+  }
+  .rsq-pick p {
+    font-size: 15px;
+  }
+  .rsq-ship-row {
+    gap: 8px;
+  }
+  .rsq-ship {
+    grid-template-columns: 1fr;
+    gap: 2px;
+    text-align: center;
+  }
+  .rsq-ship-fact,
+  .rsq-ship-go {
+    grid-column: auto;
+    grid-row: auto;
+  }
+  .rsq-ship-go {
+    justify-content: center;
+    margin-top: 6px;
+    padding: 8px;
+  }
+  .rsq-journal-page {
+    gap: 10px;
+    padding: 14px 16px;
+  }
+  .rsq-journal h2 {
+    font-size: 22px;
+  }
+  .rsq-journal dl {
+    gap: 4px;
+  }
+}
+
+@keyframes rsq-cue {
+  0%,
+  45% {
+    opacity: 1;
+  }
+}
+@keyframes rsq-breathe {
+  50% {
+    opacity: 0.6;
+  }
+}
+@keyframes rsq-swell {
+  50% {
+    opacity: 0.75;
+    transform: scale(1.5);
+  }
+}
+@keyframes rsq-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes rsq-flow {
+  to {
+    stroke-dashoffset: -19;
+  }
+}
+@keyframes rsq-fade {
+  0%,
+  60% {
+    opacity: 1;
+  }
+}
+@keyframes rsq-bob {
+  50% {
+    transform: translateY(9px);
+  }
+}
+@keyframes rsq-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes rsq-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+/* The tap mark and horn cue only fade, so they stay in calm mode. */
+.rsq[data-calm] :is(.rsq-ray, .rsq-scene-craft, .rsq-chart-beam, .rsq-route-line, .rsq-haze, .rsq-map-glow, .rsq-trail-out, .rsq-trail-back, .rsq-journal),
+.rsq[data-calm] .is-seen .rsq-finder-petal {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rsq :is(.rsq-ray, .rsq-scene-craft, .rsq-chart-beam, .rsq-route-line, .rsq-haze, .rsq-map-glow, .rsq-trail-out, .rsq-trail-back, .rsq-journal),
+  .rsq .is-seen .rsq-finder-petal {
+    animation: none;
+  }
+}
