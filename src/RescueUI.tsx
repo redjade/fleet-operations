@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import {
   Anchor,
+  Compass,
   LogOut,
   Map as MapIcon,
   Navigation,
@@ -15,7 +16,7 @@ import {
 } from 'lucide-react'
 import RescueChart from './RescueChart'
 import { SHIP_SPECS } from './ship'
-import { HARBOR_ZONE } from './sim'
+import { HARBOR_ZONE, type ShipClass } from './sim'
 import type { Point, Rescue, RescueShip, Route } from './rescue'
 
 export type Helm = 'auto' | 'manual' | 'stop'
@@ -258,7 +259,7 @@ function Scene() {
   )
 }
 
-function Picker({ act }: { act: Act }) {
+function Picker({ freeShip, act }: { freeShip: ShipClass; act: Act }) {
   return (
     <div className="rsq-pick" role="region" aria-label="모험 고르기">
       <Scene />
@@ -314,6 +315,17 @@ function Picker({ act }: { act: Act }) {
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            className="rsq-free-entry"
+            onClick={() => act('free')}
+          >
+            <Compass />
+            <span>
+              <b>자유 항해</b>
+              <span>{SHIP_SPECS[freeShip].name} 타고 마음껏 둘러보기</span>
+            </span>
+          </button>
         </div>
       </div>
     </div>
@@ -337,7 +349,7 @@ function LampIcon() {
   )
 }
 
-const TURNS = [
+export const TURNS = [
   '앞쪽',
   '오른쪽 앞',
   '오른쪽',
@@ -352,7 +364,7 @@ const relTurn = (r: Rescue) => {
   const d = Math.atan2(r.craft.z - b.z, r.craft.x - b.x) - b.yaw
   return Math.atan2(Math.sin(d), Math.cos(d))
 }
-const turnIndex = (rel: number) =>
+export const turnIndex = (rel: number) =>
   ((Math.round(rel / (Math.PI / 4)) % 8) + 8) % 8
 
 // Where the light or its horn is, seen from the bridge. While the island hides
@@ -656,29 +668,43 @@ function SpeedIcon({ n }: { n: number }) {
   )
 }
 
+export function SpeedDial({
+  speed,
+  stopped,
+  act,
+}: {
+  speed: Rescue['speed']
+  stopped: boolean
+  act: Act
+}) {
+  return (
+    <div className="rsq-speed" role="group" aria-label="속력">
+      {(
+        [
+          ['slow', '천천히'],
+          ['cruise', '보통'],
+          ['fast', '빠르게'],
+        ] as const
+      ).map(([id, label], i) => (
+        <button
+          type="button"
+          key={id}
+          aria-pressed={!stopped && speed === id}
+          onClick={() => act('speed', id)}
+        >
+          <SpeedIcon n={i + 1} />
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function Dock({ r, helm, act }: { r: Rescue; helm: Helm; act: Act }) {
   const stopped = helm === 'stop'
   return (
     <div className="rsq-dock">
-      <div className="rsq-speed" role="group" aria-label="속력">
-        {(
-          [
-            ['slow', '천천히'],
-            ['cruise', '보통'],
-            ['fast', '빠르게'],
-          ] as const
-        ).map(([id, label], i) => (
-          <button
-            type="button"
-            key={id}
-            aria-pressed={!stopped && r.speed === id}
-            onClick={() => act('speed', id)}
-          >
-            <SpeedIcon n={i + 1} />
-            {label}
-          </button>
-        ))}
-      </div>
+      <SpeedDial speed={r.speed} stopped={stopped} act={act} />
       <button
         type="button"
         className="rsq-stop"
@@ -707,16 +733,20 @@ const STEP_OF: Record<Rescue['phase'], number> = {
   arrived: 3,
 }
 
-function PauseCard({
+export function PauseCard({
+  chart,
   muted,
   volume,
   reduceFx,
   act,
+  children,
 }: {
+  chart: boolean
   muted: boolean
   volume: number
   reduceFx: boolean
   act: Act
+  children: ReactNode
 }) {
   const silent = muted || volume <= 0.01
   return (
@@ -724,7 +754,11 @@ function PauseCard({
       <div className="rsq-say">
         <div>
           <b>잠깐 쉬어요</b>
-          <span>화면을 돌리거나 확대해서 둘러봐요</span>
+          <span>
+            {chart
+              ? '배는 이 자리에서 기다려요'
+              : '화면을 돌리거나 확대해서 둘러봐요'}
+          </span>
         </div>
       </div>
       <button type="button" className="rsq-main" onClick={() => act('pause')}>
@@ -756,20 +790,7 @@ function PauseCard({
           흔들림 줄이기
         </button>
       </div>
-      <div className="rsq-links">
-        <button type="button" onClick={() => act('restart')}>
-          <RotateCcw />
-          처음부터
-        </button>
-        <button type="button" onClick={() => act('reships')}>
-          <Ship />
-          배 바꾸기
-        </button>
-        <button type="button" onClick={() => act('leave')}>
-          <LogOut />
-          나가기
-        </button>
-      </div>
+      <div className="rsq-links">{children}</div>
     </section>
   )
 }
@@ -817,6 +838,14 @@ function Journal({ r, act }: { r: Rescue; act: Act }) {
             <RotateCcw />
             이번엔 {ROUTE_NAME[next]}로
           </button>
+          <button
+            type="button"
+            className="rsq-explore"
+            onClick={() => act('explore')}
+          >
+            <Compass />
+            더 둘러보기
+          </button>
           <div className="rsq-links">
             <button type="button" onClick={() => act('reships')}>
               <Ship />
@@ -835,6 +864,7 @@ function Journal({ r, act }: { r: Rescue; act: Act }) {
 
 export default function RescueUI({
   r,
+  freeShip,
   helm,
   paused,
   chart,
@@ -848,6 +878,7 @@ export default function RescueUI({
   act,
 }: {
   r: Rescue | null
+  freeShip: ShipClass
   helm: Helm
   paused: boolean
   chart: boolean
@@ -863,7 +894,7 @@ export default function RescueUI({
   if (!r)
     return (
       <div className="rsq" data-calm={reduceFx || undefined}>
-        <Picker act={act} />
+        <Picker freeShip={freeShip} act={act} />
       </div>
     )
   if (journal)
@@ -940,11 +971,25 @@ export default function RescueUI({
       <div className="rsq-bottom">
         {paused ? (
           <PauseCard
+            chart={chart}
             muted={muted}
             volume={volume}
             reduceFx={reduceFx}
             act={act}
-          />
+          >
+            <button type="button" onClick={() => act('restart')}>
+              <RotateCcw />
+              처음부터
+            </button>
+            <button type="button" onClick={() => act('reships')}>
+              <Ship />
+              배 바꾸기
+            </button>
+            <button type="button" onClick={() => act('leave')}>
+              <LogOut />
+              나가기
+            </button>
+          </PauseCard>
         ) : arrived ? (
           <Card title="항구에 도착!" sub="작은 배도 무사히 돌아왔어요" />
         ) : (

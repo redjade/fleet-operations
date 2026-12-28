@@ -97,13 +97,18 @@ import { SHIP_PARTS, SHIP_SPECS, type PartId } from './ship'
 import type { Weather } from './sea'
 import { createAudio } from './audio'
 import {
+  SPOTS,
   orderRescue,
+  setSea,
+  startFreeSail,
   startRescue,
   stepRescue,
+  visitSpot,
   type Order,
   type Rescue,
   type RescueShip,
   type Route,
+  type SpotId,
 } from './rescue'
 import RescueUI, {
   LighthouseIcon,
@@ -111,10 +116,12 @@ import RescueUI, {
   nextRoute,
   type Helm,
 } from './RescueUI'
+import FreeSailUI from './FreeSailUI'
 import './style.css'
 import './battle.css'
 import './book.css'
 import './rescue.css'
+import './freeSail.css'
 
 const Chart = lazy(() => import('./Chart'))
 const Carrier = lazy(() => import('./Carrier'))
@@ -748,6 +755,10 @@ let rescueNextHorn = 0
 let rescueArrivedAt = 0
 let rescueCue = 0
 let rescueTip: { text: string; until: number } | null = null
+// Free sail shares that world and its helm, without the mission.
+let freeSky = false
+let freeHidden = false
+let freeFresh = true
 const horn = createHorn()
 const blowHorn = (kind: 'ship' | 'craft', level = 1) => {
   if (!muted) horn.play(kind, volume * level)
@@ -763,6 +774,8 @@ function clearRescue() {
   rescue = null
   rescueHelm = 'auto'
   rescuePaused = rescueChart = rescueChoosing = rescueSeen = false
+  freeSky = freeHidden = false
+  freeFresh = true
   rescuePhase = 'depart'
   rescueClock = rescueArrivedAt = 0
   rescueNextHorn = 5
@@ -778,6 +791,22 @@ function beginRescue(id: RescueShip, outbound?: Route) {
   if (outbound) rescueAct('outbound', outbound)
 }
 
+function beginFreeSail(id: ShipClass, after?: Rescue) {
+  clearRescue()
+  world.clearFx()
+  rescue = startFreeSail(id, after)
+  rescuePhase = rescue.phase
+  pendingReset = true
+}
+
+// Only two ships take part in the rescue.
+const missionShip = (id: unknown): RescueShip =>
+  id === 'bismarck' ? 'bismarck' : 'iowa'
+const isWeather = (v: unknown): v is Weather =>
+  v === 'clear' || v === 'fog' || v === 'storm' || v === 'typhoon'
+const isSpot = (v: unknown): v is SpotId =>
+  typeof v === 'string' && Object.hasOwn(SPOTS, v)
+
 function rescueAct(k: string, v?: unknown) {
   horn.unlock()
   const r = rescue
@@ -785,20 +814,29 @@ function rescueAct(k: string, v?: unknown) {
     clearRescue()
     panel = ''
   } else if (k === 'begin') {
-    beginRescue(v === 'bismarck' ? 'bismarck' : 'iowa')
+    beginRescue(missionShip(v))
+  } else if (k === 'free') {
+    beginFreeSail(ship)
   } else if (!r) {
     return
   } else if (k === 'reships') {
     clearRescue()
+  } else if (r.free && freeAct(r, r.free, k, v)) {
+    // Handled by free sail; pause, chart and view reset are shared below.
   } else if (k === 'restart') {
-    beginRescue(r.ship)
+    beginRescue(missionShip(r.ship))
   } else if (k === 'replay') {
-    beginRescue(r.ship, nextRoute(r))
+    beginRescue(missionShip(r.ship), nextRoute(r))
+  } else if (k === 'explore') {
+    if (r.phase !== 'arrived') return
+    beginFreeSail(r.ship, r)
   } else if (r.phase === 'arrived') {
     return
   } else if (k === 'pause') {
     rescuePaused = !rescuePaused
+    freeSky = freeHidden = false
   } else if (k === 'map') {
+    freeSky = freeHidden = false
     // The 3D view was not drawn meanwhile, so bring the camera back to the ship.
     if (rescueChart) pendingReset = true
     rescueChart = !rescueChart
@@ -808,6 +846,60 @@ function rescueAct(k: string, v?: unknown) {
     rescueSteer(r, k, v)
   }
   bumpUi()
+}
+
+// Returns false for the few controls free sail shares with the mission.
+function freeAct(
+  r: Rescue,
+  free: NonNullable<Rescue['free']>,
+  k: string,
+  v: unknown,
+): boolean {
+  if (k === 'pause' || k === 'map' || k === 'reset') return false
+  // A sea tap beside the open sheet only closes it and keeps the course.
+  if (k === 'sky' || (k === 'sail' && freeSky)) freeSky = !freeSky
+  else if (k === 'hudView') {
+    freeHidden = !freeHidden
+    freeSky = false
+  } else if (k === 'weather') {
+    if (isWeather(v)) setSea(r, v, free.dusk)
+  } else if (k === 'time') setSea(r, free.weather, v === true)
+  else if (!rescuePaused) freeSteer(r, free, k, v)
+  return true
+}
+
+function freeSteer(
+  r: Rescue,
+  free: NonNullable<Rescue['free']>,
+  k: string,
+  v: unknown,
+) {
+  if (k === 'sail' && Array.isArray(v)) {
+    orderRescue(r, {
+      type: 'sail',
+      point: { x: Number(v[0]), z: Number(v[1]) },
+    })
+    rescueHelm = 'manual'
+    freeFresh = false
+  } else if (k === 'visit' && isSpot(v)) {
+    freeSky = false
+    visitSpot(r, v)
+    rescueHelm = 'auto'
+    freeFresh = false
+  } else if (k === 'stop') {
+    if (!r.goal) return
+    orderRescue(r, { type: 'stop' })
+    rescueHelm = 'stop'
+  } else if (k === 'speed' || k === 'resume') {
+    if (k === 'speed')
+      orderRescue(r, {
+        type: 'speed',
+        speed: v === 'slow' || v === 'fast' ? v : 'cruise',
+      })
+    if (rescueHelm !== 'stop') return
+    orderRescue(r, { type: 'resume' })
+    rescueHelm = free.destination ? 'auto' : 'manual'
+  }
 }
 
 function rescueSteer(r: Rescue, k: string, v: unknown) {
@@ -858,6 +950,8 @@ function rescueKey(e: KeyboardEvent) {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
   if (e.key === 'Escape') {
     if (!rescue || rescue.phase === 'arrived') rescueAct('leave')
+    else if (freeSky) rescueAct('sky')
+    else if (freeHidden) rescueAct('hudView')
     else rescueAct(rescueChart && !rescuePaused ? 'map' : 'pause')
   } else if (e.key.toLowerCase() === 'p' || e.code === 'KeyP') {
     rescueAct('pause')
@@ -888,7 +982,8 @@ function rescueFrame(dt: number) {
       }
       bumpUi()
     }
-    const searching = r.phase === 'depart' || r.phase === 'search'
+    const searching =
+      !r.free && (r.phase === 'depart' || r.phase === 'search')
     // Each horn also lights the direction dial, so it can be played in silence.
     if (
       searching &&
@@ -900,14 +995,25 @@ function rescueFrame(dt: number) {
     }
     rescueSeen = r.visible
   }
+  const weather = r?.free?.weather ?? 'clear'
   sfx.updateAmbience({
     speedRatio: boat ? boat.speed / FULL_SPEED : 0,
-    weather: 'clear',
+    // Free sail stays gentle: no thunder, and never the loudest surf.
+    weather: weather === 'typhoon' ? 'storm' : weather,
     scoutActive: false,
     active: running && r?.phase !== 'arrived',
   })
   if (!r || !boat || rescueChart) return
-  world.draw(r.world, boat, 0, true, 'clear', null, reduceFx, r)
+  world.draw(
+    r.world,
+    boat,
+    0,
+    r.free?.dusk ?? true,
+    weather,
+    null,
+    reduceFx,
+    r,
+  )
   if (pendingReset) {
     world.reset(false, r.world.mode)
     pendingReset = false
@@ -2354,10 +2460,28 @@ function App() {
       ? SHIP_PARTS[bookShip].find((p) => p.id === bookTab)
       : undefined
 
+  if (panel === 'rescue' && rescue?.free)
+    return (
+      <FreeSailUI
+        r={rescue}
+        free={rescue.free}
+        helm={rescueHelm}
+        paused={rescuePaused}
+        chart={rescueChart}
+        hidden={freeHidden}
+        sky={freeSky}
+        fresh={freeFresh}
+        muted={muted}
+        volume={volume}
+        reduceFx={reduceFx}
+        act={act}
+      />
+    )
   if (panel === 'rescue')
     return (
       <RescueUI
         r={rescue}
+        freeShip={ship}
         helm={rescueHelm}
         paused={rescuePaused}
         chart={rescueChart}
@@ -4119,7 +4243,8 @@ function App() {
                     {!room && (
                       <p>
                         훈련 화면의 <b>모험</b>을 누르면 등대 너머의 작은 배를
-                        찾아 함께 항구로 돌아와요. 시간제한과 전투가 없어요.
+                        찾아 함께 항구로 돌아와요. <b>자유 항해</b>에서는 지금
+                        고른 배로 마음껏 둘러봐요. 시간제한과 전투가 없어요.
                       </p>
                     )}
                     {!room && (

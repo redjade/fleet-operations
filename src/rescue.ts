@@ -8,12 +8,27 @@ import {
   isLand,
   spawn,
   start,
+  terrainHeight,
+  weatherParams,
+  type ShipClass,
+  type Weather,
   type World,
 } from './sim'
 
 export type RescueShip = 'iowa' | 'bismarck'
 export type Route = 'inner' | 'outer'
 export type Point = { x: number; z: number }
+export type SpotId = 'palms' | 'gulls' | 'fishing' | 'light' | 'home'
+
+// Present only on a free voyage, which stays in phase 'search' throughout.
+export type FreeSail = {
+  weather: Weather
+  dusk: boolean
+  destination: SpotId | null
+  nearby: SpotId | null
+  // In order of discovery; each spot is listed once.
+  seen: SpotId[]
+}
 
 // Helm and escort bookkeeping. The UI and the 3D view never need to read it.
 export type RescueNav = {
@@ -31,7 +46,8 @@ export type RescueNav = {
 
 export type Rescue = {
   world: World
-  ship: RescueShip
+  ship: ShipClass
+  free?: FreeSail
   phase: 'depart' | 'search' | 'signal' | 'choice' | 'escort' | 'arrived'
   craft: Point & { heading: number }
   visible: boolean
@@ -65,6 +81,51 @@ const BERTH: Point = { x: 57, z: 54 }
 // Behind the island on the line of sight from the harbor.
 const CRAFT: Point = { x: -162, z: -156 }
 const BEACON: Point = { x: -94, z: -94 }
+
+// Walk ashore from the water south of the quay until the beach starts to rise.
+const GROVE: Point = (() => {
+  const from: Point = { x: 62, z: 108 }
+  const isle = DUEL_ISLANDS.find((i) => i.harbor) ?? DUEL_ISLANDS[0]
+  const steps = 100
+  for (let i = 0; i < steps; i++) {
+    const x = from.x + ((isle.x - from.x) * i) / steps,
+      z = from.z + ((isle.z - from.z) * i) / steps
+    if (terrainHeight('duel', x, z) >= 3) return { x, z }
+  }
+  return { x: isle.x, z: isle.z }
+})()
+
+export const SPOTS: Record<SpotId, Point & { name: string; tip: string }> = {
+  palms: {
+    ...GROVE,
+    name: '야자수 해변',
+    tip: '야자수 잎이 바람에 살랑살랑 흔들려요.',
+  },
+  gulls: {
+    x: -55,
+    z: 12,
+    name: '갈매기 여울',
+    tip: '갈매기들이 물고기를 찾아 빙글빙글 돌아요.',
+  },
+  fishing: {
+    x: -141,
+    z: -25,
+    name: '어선',
+    tip: '작은 어선이 물결을 타며 물고기를 잡고 있어요.',
+  },
+  light: {
+    ...BEACON,
+    name: '등대',
+    tip: '등대는 배들에게 섬이 어디 있는지 불빛으로 알려 줘요.',
+  },
+  home: {
+    ...HOME,
+    name: '항구',
+    tip: '방파제가 파도를 막아 주어서 항구 안은 잔잔해요.',
+  },
+}
+const SPOT_IDS: readonly SpotId[] = ['palms', 'gulls', 'fishing', 'light', 'home']
+
 const COURSES: Record<Route, readonly [number, number][]> = {
   // Sheltered, winding water on the northeast side.
   inner: [
@@ -146,14 +207,14 @@ function shoreRoom(x: number, z: number): number {
   return room
 }
 
-// Same measure with the map edge and, before contact, the drifting craft.
-function clearance(x: number, z: number, avoidCraft: boolean): number {
+// Same measure with the map edge and, if given, a small boat lying still.
+function clearance(x: number, z: number, avoid: Point | null): number {
   let room = Math.min(
     shoreRoom(x, z),
     SAFE + EDGE - Math.max(Math.abs(x), Math.abs(z)),
   )
-  if (avoidCraft)
-    room = Math.min(room, Math.hypot(x - CRAFT.x, z - CRAFT.z) - CRAFT_KEEP)
+  if (avoid)
+    room = Math.min(room, Math.hypot(x - avoid.x, z - avoid.z) - CRAFT_KEEP)
   return room
 }
 
@@ -162,16 +223,16 @@ function lineClear(
   a: Point,
   b: Point,
   need: number,
-  avoidCraft: boolean,
+  avoid: Point | null,
 ): boolean {
   const n = Math.max(1, Math.ceil(dist(a, b) / 2))
-  let prev = clearance(a.x, a.z, avoidCraft)
+  let prev = clearance(a.x, a.z, avoid)
   for (let i = 1; i <= n; i++) {
     const u = i / n
     const room = clearance(
       a.x + (b.x - a.x) * u,
       a.z + (b.z - a.z) * u,
-      avoidCraft,
+      avoid,
     )
     if (room < need && room < prev - 0.05) return false
     prev = room
@@ -179,34 +240,60 @@ function lineClear(
   return prev >= need
 }
 
-function freePoint(p: Point, avoidCraft: boolean): Point {
+function freePoint(p: Point, avoid: Point | null): Point {
   const x = clamp(p.x, EDGE - 1.5),
     z = clamp(p.z, EDGE - 1.5)
-  if (clearance(x, z, avoidCraft) >= SAFE + 1) return { x, z }
+  if (clearance(x, z, avoid) >= SAFE + 1) return { x, z }
   for (let radius = 2; radius <= 140; radius += 2) {
     for (let i = 0; i < 36; i++) {
       const a = (i / 36) * Math.PI * 2
       const q = { x: x + Math.cos(a) * radius, z: z + Math.sin(a) * radius }
-      if (clearance(q.x, q.z, avoidCraft) >= SAFE + 1) return q
+      if (clearance(q.x, q.z, avoid) >= SAFE + 1) return q
     }
   }
   return { ...BERTH }
 }
 
-type Chart = { nodes: Point[]; cost: number[][] }
-const charts: { open: Chart | null; craft: Chart | null } = {
-  open: null,
-  craft: null,
+// Safe marks with a close view of each spot. Every mark lies well inside
+// `near`, so a ship that reaches one has always discovered the spot.
+type Lookout = { marks: Point[]; near: number }
+
+function findLookout(spot: Point): Lookout {
+  const marks: Point[] = []
+  let last = 100
+  for (let radius = 16; radius <= last; radius += 2) {
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2
+      const x = spot.x + Math.cos(a) * radius,
+        z = spot.z + Math.sin(a) * radius
+      if (clearance(x, z, SPOTS.fishing) < SAFE + 1) continue
+      // A few rings past the closest one let the ship stop on its own side.
+      if (!marks.length) last = radius + 8
+      marks.push({ x, z })
+    }
+  }
+  return { marks, near: last + 8 }
 }
 
+const LOOKOUTS: Record<SpotId, Lookout> = {
+  palms: findLookout(SPOTS.palms),
+  gulls: findLookout(SPOTS.gulls),
+  fishing: findLookout(SPOTS.fishing),
+  light: findLookout(SPOTS.light),
+  home: { marks: [BERTH], near: HARBOR_ZONE.r },
+}
+
+type Chart = { nodes: Point[]; cost: number[][] }
+// One chart per boat position to avoid: CRAFT, SPOTS.fishing or none.
+const charts = new Map<Point | null, Chart>()
+
 // Rings of safe water around each obstacle, linked wherever a hull can pass.
-function chartFor(avoidCraft: boolean): Chart {
-  const key = avoidCraft ? 'craft' : 'open'
-  const known = charts[key]
+function chartFor(avoid: Point | null): Chart {
+  const known = charts.get(avoid)
   if (known) return known
   const nodes: Point[] = []
   const add = (x: number, z: number) => {
-    if (clearance(x, z, avoidCraft) >= SAFE + 1) nodes.push({ x, z })
+    if (clearance(x, z, avoid) >= SAFE + 1) nodes.push({ x, z })
   }
   for (const isl of DUEL_ISLANDS) {
     for (let i = 0; i < 24; i++) {
@@ -221,37 +308,37 @@ function chartFor(avoidCraft: boolean): Chart {
       add(isl.x + c * radius, isl.z + s * radius)
     }
   }
-  if (avoidCraft) {
+  if (avoid) {
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2
-      add(CRAFT.x + Math.cos(a) * 31, CRAFT.z + Math.sin(a) * 31)
+      add(avoid.x + Math.cos(a) * 31, avoid.z + Math.sin(a) * 31)
     }
   }
   const cost = nodes.map(() => nodes.map(() => Infinity))
   for (let i = 0; i < nodes.length; i++)
     for (let j = i + 1; j < nodes.length; j++)
-      if (lineClear(nodes[i], nodes[j], SAFE, avoidCraft))
+      if (lineClear(nodes[i], nodes[j], SAFE, avoid))
         cost[i][j] = cost[j][i] = dist(nodes[i], nodes[j])
   const chart = { nodes, cost }
-  charts[key] = chart
+  charts.set(avoid, chart)
   return chart
 }
 
 // Shortest safe course from a to b, excluding a. b must be free water.
-function planCourse(a: Point, b: Point, avoidCraft: boolean): Point[] {
+function planCourse(a: Point, b: Point, avoid: Point | null): Point[] {
   const lead: Point[] = []
   let from = a
-  if (clearance(a.x, a.z, avoidCraft) < SAFE) {
-    from = freePoint(a, avoidCraft)
+  if (clearance(a.x, a.z, avoid) < SAFE) {
+    from = freePoint(a, avoid)
     lead.push(from)
   }
-  if (lineClear(from, b, SAFE, avoidCraft)) return [...lead, { ...b }]
-  const { nodes, cost } = chartFor(avoidCraft)
+  if (lineClear(from, b, SAFE, avoid)) return [...lead, { ...b }]
+  const { nodes, cost } = chartFor(avoid)
   const best = nodes.map((n) =>
-    lineClear(from, n, SAFE, avoidCraft) ? dist(from, n) : Infinity,
+    lineClear(from, n, SAFE, avoid) ? dist(from, n) : Infinity,
   )
   const finish = nodes.map((n) =>
-    lineClear(n, b, SAFE, avoidCraft) ? dist(n, b) : Infinity,
+    lineClear(n, b, SAFE, avoid) ? dist(n, b) : Infinity,
   )
   const prev = nodes.map(() => -1)
   const done = nodes.map(() => false)
@@ -300,7 +387,7 @@ function buildPath(route: Route): Point[] {
       path.push(
         freePoint(
           { x: curve(p0.x, p1.x, p2.x, p3.x), z: curve(p0.z, p1.z, p2.z, p3.z) },
-          true,
+          CRAFT,
         ),
       )
     }
@@ -309,32 +396,32 @@ function buildPath(route: Route): Point[] {
   return path
 }
 
-export function startRescue(ship: RescueShip): Rescue {
+const AT_BERTH = {
+  ...BERTH,
+  yaw: Math.atan2(4 - BERTH.z, 8 - BERTH.x),
+}
+
+function embark(
+  ship: ShipClass,
+  { x, z, yaw }: Point & { yaw: number },
+  craft: Point,
+): Rescue {
   const world = start('duel', 'easy')
-  world.boats.push(
-    spawn(0, {
-      ship,
-      team: 0,
-      ai: null,
-      x: BERTH.x,
-      z: BERTH.z,
-      yaw: Math.atan2(4 - BERTH.z, 8 - BERTH.x),
-    }),
-  )
+  world.boats.push(spawn(0, { ship, team: 0, ai: null, x, z, yaw }))
   return {
     world,
     ship,
     phase: 'depart',
-    craft: { ...CRAFT, heading: 0.6 },
+    craft: { x: craft.x, z: craft.z, heading: 0.6 },
     visible: false,
     home: { ...HOME },
     beacon: { ...BEACON },
     paths: { inner: buildPath('inner'), outer: buildPath('outer') },
-    trail: [{ ...BERTH }],
+    trail: [{ x, z }],
     goal: null,
     route: null,
     slow: false,
-    gap: dist(BERTH, CRAFT),
+    gap: dist({ x, z }, craft),
     speed: 'cruise',
     found: null,
     outbound: null,
@@ -353,8 +440,78 @@ export function startRescue(ship: RescueShip): Rescue {
   }
 }
 
+export function startRescue(ship: RescueShip): Rescue {
+  return embark(ship, AT_BERTH, CRAFT)
+}
+
+// Sail for its own sake. After a finished rescue the same ship carries on from
+// where it moored, still in the evening light.
+export function startFreeSail(ship: ShipClass, previous?: Rescue): Rescue {
+  const from =
+    previous?.phase === 'arrived' ? previous.world.boats[0] : undefined
+  const r = embark(from?.ship ?? ship, from ?? AT_BERTH, SPOTS.fishing)
+  r.phase = 'search'
+  r.visible = true
+  r.free = {
+    weather: 'clear',
+    dusk: !!from,
+    destination: null,
+    nearby: null,
+    seen: [],
+  }
+  lookAround(r, r.free)
+  return r
+}
+
+export function setSea(r: Rescue, weather: Weather, dusk: boolean): void {
+  if (!r.free) return
+  r.free.weather = weather
+  r.free.dusk = dusk
+  r.world.weather = weather
+}
+
+export function visitSpot(r: Rescue, id: SpotId): void {
+  if (!r.free || !Object.hasOwn(SPOTS, id)) return
+  const b = r.world.boats[0]
+  const { marks, near } = LOOKOUTS[id]
+  if (b.speed < 0.5 && dist(b, SPOTS[id]) <= near - 8) {
+    // Lying still with a good view already: the next step counts as arrival.
+    halt(r)
+    r.nav.halted = null
+    r.nav.dest = null
+  } else {
+    const mark = marks.reduce((best, p) =>
+      dist(b, p) < dist(b, best) ? p : best,
+    )
+    steer(r, { ...mark })
+  }
+  r.free.destination = id
+  syncGoal(r)
+}
+
+// Notice whatever is close by, however the ship came to be there.
+function lookAround(r: Rescue, free: FreeSail) {
+  const b = r.world.boats[0]
+  const within = (id: SpotId, slack = 0) =>
+    dist(b, SPOTS[id]) <= LOOKOUTS[id].near + slack
+  const close = SPOT_IDS.filter((id) => within(id))
+  const fresh = close.filter((id) => !free.seen.includes(id))
+  if (fresh.length) free.seen = [...free.seen, ...fresh]
+  if (free.destination && close.includes(free.destination))
+    free.nearby = free.destination
+  // A little slack keeps the name from flickering along the boundary.
+  else if (!free.nearby || !within(free.nearby, 6))
+    free.nearby =
+      close.sort((p, q) => dist(b, SPOTS[p]) - dist(b, SPOTS[q]))[0] ?? null
+  if (r.nav.mode === 'idle' && !r.nav.halted) free.destination = null
+}
+
 const adrift = (r: Rescue) =>
   r.phase === 'depart' || r.phase === 'search' || r.phase === 'signal'
+
+// The boat lying still that the ship must steer around, if any.
+const hazard = (r: Rescue): Point | null =>
+  r.free ? SPOTS.fishing : adrift(r) ? CRAFT : null
 
 function syncGoal(r: Rescue) {
   const { nav } = r
@@ -366,19 +523,24 @@ function syncGoal(r: Rescue) {
   b.goal = next && mark ? [mark.x, mark.z] : null
 }
 
-function sailTo(r: Rescue, point: Point) {
+// Set the helm for a mark already known to be safe water.
+function steer(r: Rescue, dest: Point) {
   const { nav } = r
-  let dest = freePoint(point, adrift(r))
+  nav.mode = 'manual'
+  nav.halted = null
+  nav.dest = dest
+  nav.queue = planCourse(r.world.boats[0], dest, hazard(r))
+}
+
+function sailTo(r: Rescue, point: Point) {
+  let dest = freePoint(point, hazard(r))
   // Any tap at the harbor while escorting means bringing everyone in.
   if (
     r.phase === 'escort' &&
     Math.min(dist(point, HOME), dist(dest, HOME)) < HARBOR_CATCH
   )
     dest = { ...BERTH }
-  nav.mode = 'manual'
-  nav.halted = null
-  nav.dest = dest
-  nav.queue = planCourse(r.world.boats[0], dest, adrift(r))
+  steer(r, dest)
 }
 
 // Join the chosen course at its nearest leg, wherever the ship is now.
@@ -411,13 +573,17 @@ function followRoute(r: Rescue, route: Route, inbound: boolean) {
   nav.halted = null
   nav.dest = null
   nav.queue = [
-    ...planCourse(b, course[join], adrift(r)),
+    ...planCourse(b, course[join], hazard(r)),
     ...course.slice(join + 1).map((p) => ({ ...p })),
   ]
 }
 
 function resume(r: Rescue) {
   const { nav } = r
+  if (r.free) {
+    if (nav.dest) steer(r, nav.dest)
+    return
+  }
   // The chosen course comes first, even when a hand-picked mark was stopped.
   if (r.phase === 'escort' && r.route) followRoute(r, r.route, true)
   else if (adrift(r) && r.outbound) followRoute(r, r.outbound, false)
@@ -436,9 +602,10 @@ export function orderRescue(r: Rescue, o: Order): void {
     case 'sail':
       if (!Number.isFinite(o.point?.x) || !Number.isFinite(o.point?.z)) return
       sailTo(r, o.point)
+      if (r.free) r.free.destination = null
       break
     case 'outbound':
-      if (!adrift(r) || !isRoute(o.route)) return
+      if (r.free || !adrift(r) || !isRoute(o.route)) return
       r.outbound = o.route
       followRoute(r, o.route, false)
       break
@@ -500,24 +667,24 @@ function toWorld(r: Rescue, x: number, z: number): Point {
   return { x: b.x + x * c - z * s, z: b.z + x * s + z * c }
 }
 
-function trimQueue(r: Rescue, avoidCraft: boolean) {
+function trimQueue(r: Rescue, avoid: Point | null) {
   const { nav } = r
   const b = r.world.boats[0]
   while (nav.queue.length > 1) {
     const [p, q] = nav.queue
     const passed = (q.x - p.x) * (b.x - p.x) + (q.z - p.z) * (b.z - p.z) > 0
     if (!passed && dist(b, p) > LOOK_AHEAD) break
-    if (!lineClear(b, q, TRACK, avoidCraft)) break
+    if (!lineClear(b, q, TRACK, avoid)) break
     nav.queue.shift()
   }
   if (
     nav.queue.length &&
     r.world.time >= nav.replanAt &&
-    !lineClear(b, nav.queue[0], TRACK, avoidCraft)
+    !lineClear(b, nav.queue[0], TRACK, avoid)
   ) {
     nav.replanAt = r.world.time + 0.6
     nav.queue = [
-      ...planCourse(b, nav.queue[0], avoidCraft),
+      ...planCourse(b, nav.queue[0], avoid),
       ...nav.queue.slice(1),
     ]
   }
@@ -527,10 +694,11 @@ function stepShip(r: Rescue, dt: number) {
   const { nav } = r
   const b = r.world.boats[0]
   const stat = SHIP_STATS[b.ship]
-  const avoidCraft = adrift(r)
+  const sea = weatherParams(r.world.weather)
+  const avoid = hazard(r)
   let wantSpeed = 0,
     wantTurn = 0
-  trimQueue(r, avoidCraft)
+  trimQueue(r, avoid)
   const target = nav.queue[0]
   if (target) {
     const d = dist(b, target)
@@ -545,10 +713,12 @@ function stepShip(r: Rescue, dt: number) {
       nav.mode = 'idle'
       nav.dest = null
     } else {
-      const turnLimit = (0.06 + 0.028 * b.speed) * stat.turnMult
+      const turnLimit =
+        (0.06 + 0.028 * b.speed) * stat.turnMult * sea.turnMult
       wantTurn = clamp(error * 0.35, turnLimit)
       wantSpeed =
         TELEGRAPH[r.speed] *
+        sea.speedMult *
         Math.sqrt(stat.topSpeed / 8) *
         (1 - 0.45 * Math.min(1, off / 1.4))
       // Slow until the turning circle can actually reach the mark.
@@ -567,7 +737,7 @@ function stepShip(r: Rescue, dt: number) {
         if (r.slow)
           wantSpeed = Math.min(wantSpeed, r.gap > WAIT_GAP ? 0 : CRAFT_SWELL * 0.5)
       }
-      if (!avoidCraft) {
+      if (!avoid) {
         const c = toLocal(r, r.craft)
         if (c.x > 0 && c.x < 50 && Math.abs(c.z) < stat.halfB + 6)
           wantSpeed = Math.min(
@@ -581,10 +751,10 @@ function stepShip(r: Rescue, dt: number) {
   // Never carry more way than can be taken off before shoaling water.
   const cos = Math.cos(b.yaw),
     sin = Math.sin(b.yaw)
-  const here = clearance(b.x, b.z, avoidCraft)
+  const here = clearance(b.x, b.z, avoid)
   const reach = (b.speed * b.speed) / (2 * BRAKE) + 8
   for (let s = 2; s <= reach; s += 2) {
-    const room = clearance(b.x + cos * s, b.z + sin * s, avoidCraft)
+    const room = clearance(b.x + cos * s, b.z + sin * s, avoid)
     if (room < HARD + 0.4 && room < here) {
       wantSpeed = Math.min(
         wantSpeed,
@@ -611,7 +781,7 @@ function stepShip(r: Rescue, dt: number) {
   const nx = b.x + travel * Math.cos(b.yaw + turn / 2),
     nz = b.z + travel * Math.sin(b.yaw + turn / 2)
   b.yaw += turn
-  const room = clearance(nx, nz, avoidCraft)
+  const room = clearance(nx, nz, avoid)
   if (room < HARD && room < here - 0.01) {
     b.speed = 0
   } else {
@@ -670,7 +840,7 @@ function stepCraft(r: Rescue, dt: number) {
     const d = dist(craft, aim)
     want =
       nav.slip.length === 1 && d < 2 ? 0 : Math.min(1.5, 0.35 + d * 0.16)
-  } else if (lineClear(craft, b, CRAFT_ROOM, false)) {
+  } else if (lineClear(craft, b, CRAFT_ROOM, null)) {
     nav.wake = []
     if (local.x < -stat.halfL + 3) {
       aim = toWorld(r, -stat.halfL, 0)
@@ -685,19 +855,19 @@ function stepCraft(r: Rescue, dt: number) {
     while (
       nav.wake.length > 1 &&
       (dist(craft, nav.wake[0]) < 5 ||
-        lineClear(craft, nav.wake[1], CRAFT_ROOM, false))
+        lineClear(craft, nav.wake[1], CRAFT_ROOM, null))
     )
       nav.wake.shift()
     const lost =
       !nav.wake.length ||
       (nav.wake.length === 1 && dist(craft, nav.wake[0]) < 5) ||
-      !lineClear(craft, nav.wake[0], CRAFT_ROOM, false)
+      !lineClear(craft, nav.wake[0], CRAFT_ROOM, null)
     if (lost && r.world.time >= nav.craftReplanAt) {
       nav.craftReplanAt = r.world.time + 1
-      nav.wake = planCourse(craft, freePoint(b, false), false)
+      nav.wake = planCourse(craft, freePoint(b, null), null)
     } else if (nav.wake.length) {
       const tail = nav.wake[nav.wake.length - 1]
-      if (dist(tail, b) > 6 && lineClear(tail, b, CRAFT_ROOM, false))
+      if (dist(tail, b) > 6 && lineClear(tail, b, CRAFT_ROOM, null))
         nav.wake.push({ x: b.x, z: b.z })
     }
     aim = nav.wake[0] ?? null
@@ -826,7 +996,11 @@ export function stepRescue(r: Rescue, dt: number): void {
       stepMooring(r, h)
     }
   }
-  r.visible = inSight(r)
-  updatePhase(r)
+  if (r.free) {
+    lookAround(r, r.free)
+  } else {
+    r.visible = inSight(r)
+    updatePhase(r)
+  }
   syncGoal(r)
 }

@@ -6,7 +6,8 @@ import {
   islandContour,
   islandEval,
 } from './sim'
-import type { Point, Rescue, Route } from './rescue'
+import { SPOTS, type Point, type Rescue, type Route, type SpotId } from './rescue'
+import { SPOT_IDS, SpotIcon } from './spots'
 
 const LIMIT = arenaLimit('duel')
 const SHEET = LIMIT + 8
@@ -91,9 +92,12 @@ function buildLanes(paths: Rescue['paths']): Record<Route, Lane> {
 const Paper = memo(function Paper({
   lanes,
   beacon,
+  places,
 }: {
   lanes: Record<Route, Lane>
   beacon: Point
+  // Free sail draws its own landmark buttons instead of the two printed ones.
+  places: boolean
 }) {
   const grid = [-200, -150, -100, -50, 0, 50, 100, 150, 200]
   return (
@@ -205,18 +209,28 @@ const Paper = memo(function Paper({
         <g className="rsq-chart-beam">
           <path d="M 0 0 L 58 -13 V 13 Z" fill="url(#rsq-beam)" />
         </g>
-        <path
-          d="M -4 8 L -2.6 -7 H 2.6 L 4 8 Z"
-          fill="#fffaf0"
-          stroke="#4a2b22"
-          strokeWidth={1.3}
-        />
-        <path d="M -3.4 2 H 3.4 L 3 -2.4 H -3 Z" fill="#c4452f" />
-        <circle cy={-9.5} r={3.4} fill="#ffc54f" stroke="#4a2b22" strokeWidth={1.2} />
+        {places && (
+          <>
+            <path
+              d="M -4 8 L -2.6 -7 H 2.6 L 4 8 Z"
+              fill="#fffaf0"
+              stroke="#4a2b22"
+              strokeWidth={1.3}
+            />
+            <path d="M -3.4 2 H 3.4 L 3 -2.4 H -3 Z" fill="#c4452f" />
+            <circle
+              cy={-9.5}
+              r={3.4}
+              fill="#ffc54f"
+              stroke="#4a2b22"
+              strokeWidth={1.2}
+            />
+            <text y={24} className="rsq-map-label">
+              등대섬
+            </text>
+          </>
+        )}
       </g>
-      <text x={beacon.x} y={beacon.z + 24} className="rsq-map-label">
-        등대섬
-      </text>
 
       <g transform={`translate(${HARBOR_ZONE.x} ${HARBOR_ZONE.z})`}>
         <circle
@@ -227,17 +241,27 @@ const Paper = memo(function Paper({
           strokeWidth={2}
           strokeDasharray="6 4"
         />
-        <path
-          d="M 0 -9 V 9 M -5 -4 H 5 M -8 3 Q -6 10 0 10 Q 6 10 8 3"
-          fill="none"
-          stroke="#125a45"
-          strokeWidth={2.4}
-          strokeLinecap="round"
-        />
-        <circle cy={-11.5} r={2.6} fill="none" stroke="#125a45" strokeWidth={2} />
-        <text x={-14} y={46} className="rsq-map-label" textAnchor="end">
-          항구
-        </text>
+        {places && (
+          <>
+            <path
+              d="M 0 -9 V 9 M -5 -4 H 5 M -8 3 Q -6 10 0 10 Q 6 10 8 3"
+              fill="none"
+              stroke="#125a45"
+              strokeWidth={2.4}
+              strokeLinecap="round"
+            />
+            <circle
+              cy={-11.5}
+              r={2.6}
+              fill="none"
+              stroke="#125a45"
+              strokeWidth={2}
+            />
+            <text x={-14} y={46} className="rsq-map-label" textAnchor="end">
+              항구
+            </text>
+          </>
+        )}
       </g>
 
       <g transform="translate(176 -172)" fill="#8d3b5c">
@@ -290,12 +314,66 @@ function RouteLine({ pts, route, faint }: { pts: Point[]; route: Route; faint?: 
 
 const deg = (rad: number) => (rad * 180) / Math.PI
 
+function Landmarks({ destination }: { destination: SpotId | null }) {
+  return (
+    <>
+      {SPOT_IDS.map((id) => {
+        const { x, z, name } = SPOTS[id]
+        const going = destination === id
+        return (
+          <g
+            key={id}
+            className="free-spot"
+            data-spot={id}
+            transform={`translate(${x} ${z})`}
+          >
+            {going && (
+              <circle
+                className="free-spot-ring"
+                r={23}
+                fill="none"
+                stroke="#a3472b"
+                strokeWidth={4}
+              />
+            )}
+            <circle
+              r={17}
+              fill={going ? '#ffc54f' : '#fff8e6'}
+              stroke="#17384c"
+              strokeWidth={2}
+            />
+            <SpotIcon
+              id={id}
+              x={-12}
+              y={-12}
+              width={24}
+              height={24}
+              color="#17384c"
+            />
+            {id === 'home' ? (
+              // The palm beach sits just below, so this name goes beside its mark.
+              <text x={32} y={5} className="rsq-map-label free-spot-side">
+                {name}
+              </text>
+            ) : (
+              <text y={40} className="rsq-map-label free-spot-below">
+                {name}
+              </text>
+            )}
+          </g>
+        )
+      })}
+    </>
+  )
+}
+
 export default function RescueChart({
   r,
   choosing = null,
   manual = false,
   journal = false,
   onSail,
+  onVisit,
   onAnswer,
   onRoute,
 }: {
@@ -304,6 +382,7 @@ export default function RescueChart({
   manual?: boolean
   journal?: boolean
   onSail?: (p: [number, number]) => void
+  onVisit?: (id: SpotId) => void
   onAnswer?: () => void
   onRoute?: (route: Route) => void
 }) {
@@ -314,12 +393,21 @@ export default function RescueChart({
   >(null)
   const lanes = useMemo(() => buildLanes(r.paths), [r.paths])
   const boat = r.world.boats[0]
+  const { free } = r
   const together =
     r.phase === 'choice' || r.phase === 'escort' || r.phase === 'arrived'
   // A light behind the island stays off the chart until someone can see it.
-  const craftKnown = together || r.phase === 'signal' || r.visible
+  const craftKnown = !free && (together || r.phase === 'signal' || r.visible)
   const far = lanes.inner.far
-  const searching = !craftKnown && !journal
+  const searching = !free && !craftKnown && !journal
+  // The tapped mark. A chosen landmark is highlighted itself.
+  const flag = !free
+    ? manual
+      ? r.goal
+      : null
+    : boat.goal && !free.destination
+      ? { x: boat.goal[0], z: boat.goal[1] }
+      : null
 
   // Outbound lines fade out before the search area instead of pointing at the boat.
   const visiblePart = (route: Route) =>
@@ -341,6 +429,16 @@ export default function RescueChart({
     if (!m) return
     const at = new DOMPoint(clientX, clientY).matrixTransform(m.inverse())
     const p: Point = { x: at.x, z: at.y }
+    if (free) {
+      // The harbor and the palm beach are close, so the nearest one wins.
+      const spot = SPOT_IDS.map((id) => ({ id, d: gapOf(p, SPOTS[id]) })).sort(
+        (a, b) => a.d - b.d,
+      )[0]
+      if (spot.d < Math.max(18, 22 / (Math.abs(m.a) || 1))) {
+        onVisit?.(spot.id)
+        return
+      }
+    }
     // A fingertip covers about 26 px, whatever the size of the chart.
     const reach = Math.max(16, 26 / (Math.abs(m.a) || 1))
     if (craftKnown && !together && gapOf(p, r.craft) < reach) {
@@ -400,8 +498,8 @@ export default function RescueChart({
     const pts = [...r.trail, r.home, r.beacon, ...(r.found ? [r.found] : [])]
     const xs = pts.map((p) => p.x)
     const zs = pts.map((p) => p.z)
-    const x0 = Math.max(-SHEET, Math.min(...xs) - 44)
-    const z0 = Math.max(-SHEET, Math.min(...zs) - 38)
+    const x0 = Math.max(-SHEET, Math.min(...xs) - 64)
+    const z0 = Math.max(-SHEET, Math.min(...zs) - 52)
     const x1 = Math.min(SHEET, Math.max(...xs) + 44)
     const z1 = Math.min(SHEET, Math.max(...zs) + 52)
     viewBox = `${x0} ${z0} ${x1 - x0} ${z1 - z0}`
@@ -431,7 +529,7 @@ export default function RescueChart({
       }
       {...pointer}
     >
-      <Paper lanes={lanes} beacon={r.beacon} />
+      <Paper lanes={lanes} beacon={r.beacon} places={!free} />
 
       {searching && (
         <g pointerEvents="none">
@@ -520,9 +618,24 @@ export default function RescueChart({
         </g>
       )}
 
-      {manual && r.goal && (
+      {free && r.goal && (
+        <polyline
+          className="rsq-route-line"
+          pointerEvents="none"
+          points={line([boat, ...r.nav.queue])}
+          fill="none"
+          stroke="#a3472b"
+          strokeWidth={3.5}
+          strokeDasharray="10 9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      )}
+      {free && <Landmarks destination={free.destination} />}
+
+      {flag && (
         <g
-          transform={`translate(${r.goal.x} ${r.goal.z})`}
+          transform={`translate(${flag.x} ${flag.z})`}
           pointerEvents="none"
         >
           <circle r={8} fill="none" stroke="#a3472b" strokeWidth={2} />

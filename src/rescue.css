@@ -43,9 +43,11 @@
 .rsq span {
   letter-spacing: 0;
 }
+/* Text color flips at once when a button is pressed, so the background must too. */
 .rsq button {
   touch-action: manipulation;
   box-shadow: none;
+  transition: none;
 }
 .rsq button:focus-visible,
 .rsq input:focus-visible {
@@ -287,6 +289,10 @@
   background: #ffffff14;
   border: 0;
 }
+.rsq-set button {
+  flex: none;
+  min-width: 44px;
+}
 .rsq-set button[aria-pressed='true'] {
   color: var(--ink);
   background: var(--paper);
@@ -508,6 +514,33 @@
   background: var(--lamp);
 }
 
+.rsq-free-entry {
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 8px 16px;
+  text-align: left;
+  background: var(--glass);
+  border: 1px solid #f8edd566;
+  border-radius: 18px;
+}
+.rsq-free-entry > svg {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--lamp);
+}
+.rsq-free-entry b {
+  display: block;
+  font-size: 17px;
+}
+.rsq-free-entry span span {
+  font-size: 14px;
+  font-weight: 600;
+  color: #cfe0e8;
+}
+
 /* Voyage journal */
 .rsq-journal-shade {
   position: absolute;
@@ -585,6 +618,15 @@
   margin: 0;
   font-weight: 800;
 }
+.rsq-journal .rsq-explore {
+  margin-top: -4px;
+  color: var(--ink);
+  background: transparent;
+  border: 2px solid #12776f;
+}
+.rsq-journal .rsq-explore:hover:enabled {
+  background: #12776f1f;
+}
 .rsq-journal .rsq-links button {
   color: var(--ink);
   background: #0b253614;
@@ -623,6 +665,25 @@
 
 /* Phone, upright */
 @media (max-width: 600px) {
+  /* Soft shade behind the intro, which sits over the sun and the lighthouse.
+     It ends inside the body padding and row gap, so it adds no scrolling. */
+  .rsq-pick-copy {
+    position: relative;
+    isolation: isolate;
+  }
+  .rsq-pick-copy::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -28px -18px -12px;
+    background: linear-gradient(
+      transparent,
+      #0b2536b8 28px,
+      #0b2536b8 calc(100% - 12px),
+      transparent
+    );
+    pointer-events: none;
+  }
   .rsq-steps li {
     padding: 0 7px;
   }
@@ -681,6 +742,32 @@
   }
   .rsq-pause .rsq-links svg {
     display: none;
+  }
+}
+
+/* Very short upright phone: the whole journal fits without scrolling */
+@media (orientation: portrait) and (max-width: 600px) and (max-height: 600px) {
+  .rsq-journal-map {
+    height: min(38dvh, 92vw);
+  }
+  .rsq-journal-page {
+    gap: 8px;
+    padding: 12px 16px;
+  }
+  .rsq-journal h2 {
+    font-size: 23px;
+  }
+  .rsq-journal p {
+    margin-top: -4px;
+  }
+  .rsq-journal dl {
+    gap: 4px;
+  }
+  .rsq-journal .rsq-main {
+    min-height: 48px;
+  }
+  .rsq-journal .rsq-explore {
+    margin-top: 0;
   }
 }
 

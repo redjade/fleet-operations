@@ -1,0 +1,257 @@
+/* Free sail: the adventure shell with less on the glass. */
+.free .rsq-top {
+  position: relative;
+  z-index: 1;
+}
+.free-ship {
+  min-width: 0;
+  padding: 5px 14px;
+  border-radius: 16px;
+  background: var(--glass);
+}
+.free-ship b,
+.free-ship span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.free-ship span {
+  font-size: 13px;
+  color: #cfe0e8;
+  font-variant-numeric: tabular-nums;
+}
+.free-ship svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+.free .rsq-pill {
+  white-space: nowrap;
+}
+.free .rsq-pill[aria-expanded='true'] {
+  color: var(--ink);
+  background: var(--paper);
+}
+.free .free-show {
+  margin-left: auto;
+  opacity: 0.8;
+}
+
+/* Time and weather */
+.free .free-sky {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(320px, 100%);
+  gap: 8px;
+  padding: 10px;
+  background: #0a2435f7;
+}
+.free-choices {
+  display: grid;
+  gap: 6px;
+}
+.free-choices.is-time {
+  grid-template-columns: 1fr 1fr;
+}
+.free-choices.is-weather {
+  grid-template-columns: repeat(4, 1fr);
+}
+.free-choices button {
+  gap: 6px;
+  padding: 8px 4px;
+  border: 0;
+  background: #ffffff14;
+  white-space: nowrap;
+}
+.free-choices.is-weather button {
+  flex-direction: column;
+  gap: 4px;
+}
+.free .free-choices button[aria-pressed='true'],
+.free .free-spots button[aria-pressed='true'],
+.free .free-home[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--paper);
+}
+
+/* Voyage note: only text, so taps pass through to the sea. */
+.free-say {
+  display: flex;
+  justify-content: center;
+  width: min(460px, 100%);
+}
+.free .free-note {
+  flex-direction: row;
+  align-items: center;
+  gap: 11px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 9px 16px 9px 11px;
+  pointer-events: none;
+}
+.free-note > svg {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  color: var(--lamp);
+}
+.free-note > .free-bearing {
+  width: 44px;
+  height: 44px;
+}
+.free-note b,
+.free-note span {
+  display: block;
+  line-height: 1.4;
+}
+.free-note b {
+  font-size: 16px;
+}
+.free-note span {
+  font-size: 14px;
+  color: #cfe0e8;
+}
+
+/* Helm */
+.free .rsq-dock .rsq-stop {
+  flex-direction: column;
+  gap: 2px;
+  min-width: 62px;
+  min-height: 54px;
+}
+.free .rsq-dock .rsq-stop.is-go {
+  color: #35190a;
+  background: var(--lamp);
+}
+
+/* Places to visit, beside the chart */
+.free-spots {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  width: min(460px, 100%);
+}
+.free-spots button {
+  position: relative;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 3px;
+  min-height: 68px;
+  padding: 8px 2px 6px;
+  font-size: 13px;
+  line-height: 1.2;
+  background: var(--glass);
+  border: 1px solid #f8edd533;
+}
+.free-spots button svg {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: var(--lamp);
+}
+.free-spots button[aria-pressed='true'] svg {
+  color: #a3472b;
+}
+.free-spots span {
+  display: grid;
+  flex: 1;
+  place-items: center;
+}
+.free-spots button[data-seen]::after {
+  content: '✓';
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  font-size: 12px;
+  color: #8fe0c8;
+}
+.free-spots button[aria-pressed='true']::after {
+  color: #12776f;
+}
+
+/* Landmarks on the chart */
+.free-spot {
+  cursor: pointer;
+}
+.rsq-map .free-spot-side {
+  text-anchor: start;
+}
+.free-spot-ring {
+  animation: rsq-breathe 2.4s ease-in-out infinite;
+}
+.rsq[data-calm] .free-spot-ring {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .free-spot-ring {
+    animation: none;
+  }
+}
+
+/* Phone, upright: labels sit under the icons so every tool keeps its name. */
+@media (max-width: 600px) {
+  .free .rsq-top-tools {
+    gap: 5px;
+  }
+  .free .rsq-pill {
+    flex-direction: column;
+    gap: 2px;
+    min-width: 48px;
+    min-height: 50px;
+    padding: 5px 4px;
+    border-radius: 16px;
+    font-size: 12px;
+  }
+  .free-ship {
+    padding: 6px 9px;
+  }
+  .free-ship b {
+    font-size: 13px;
+  }
+}
+@media (max-width: 380px) {
+  .free .rsq-dock {
+    gap: 6px;
+  }
+  .free .rsq-dock .rsq-stop {
+    min-width: 52px;
+  }
+  .free-spots button {
+    font-size: 12px;
+  }
+}
+/* Four tools leave about 80 px for the longest ship name. */
+@media (max-width: 340px) {
+  .free-ship {
+    padding: 6px 7px;
+  }
+  .free-ship b {
+    font-size: 12px;
+  }
+}
+/* Small charts are drawn at well under full size, so the names grow. */
+@media (max-width: 600px), (max-height: 520px) {
+  .rsq-map .free-spot text {
+    font-size: 21px;
+    stroke-width: 5px;
+  }
+  /* The taller letters still clear the ring around a chosen place. */
+  .free-spot-below {
+    transform: translateY(4px);
+  }
+}
+
+/* Phone, sideways */
+@media (max-height: 520px) and (min-width: 541px) {
+  .free:not([data-chart]) .free-say {
+    justify-content: flex-start;
+    width: min(360px, 54%);
+  }
+  .free:not([data-chart]) .rsq-card.free-note {
+    width: fit-content;
+  }
+}

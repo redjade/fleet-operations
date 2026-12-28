@@ -1,16 +1,16 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Rescue, Route } from './rescue'
+import { createScenery, random, smooth, WIND } from './scenery'
 import { seaHeight, seaState, type Weather } from './sea'
 import { HULL_PROFILES } from './ship'
 import { clamp, HARBOR_ANCHOR, isLand, terrainHeight, type Boat } from './sim'
 
-// Everything the lighthouse mission adds to the 3D view. It is built on the
-// first mission frame and taken out of the scene whenever no mission is drawn.
+// Everything the lighthouse mission and free sailing add to the 3D view. It is
+// built on the first frame and taken out of the scene whenever neither is drawn.
 
 const MODE = 'duel' as const
 const TAU = Math.PI * 2
-const WIND = { x: -0.9167, z: 0.3996 }
 const BEAM_REACH = 112
 const LAMP_Y = 15.15
 const WAKE_LIFE = 8
@@ -21,18 +21,11 @@ const FOAM = 0,
   RINGS = 3,
   STREAK = 4,
   SWEEP = 5,
-  WAKE = 6
+  WAKE = 6,
+  SHADE = 7,
+  RIPPLE = 8
 const DECAL_MAX = 112
 const GLOW_MAX = 24
-
-const smooth = (u: number) => {
-  const c = T.MathUtils.clamp(u, 0, 1)
-  return c * c * (3 - 2 * c)
-}
-
-function random(seed: number) {
-  return () => (seed = (seed * 16807) % 2147483647) / 2147483647
-}
 
 type V3 = [number, number, number]
 
@@ -521,8 +514,17 @@ void main(){
   float body=exp(-rad*rad*3.6)*smoothstep(1.,.75,rad);
   a=body*(.35+.9*smoothstep(.42,.78,n(p*vec2(.7,1.05)+t*.35)));
   c=vec3(1.,.77,.45);solid=0.;
- }else{ // wake of the little boat
+ }else if(kind<6.5){ // wake of the little boat
   a=smoothstep(1.,.2,rad)*smoothstep(.3,.7,n(p*2.1+info.z))*.9;c=vec3(1.,.89,.82);
+ }else if(kind<7.5){ // shadow of a bird
+  a=smoothstep(1.,.15,rad+(n(p*2.4+t*.6)-.5)*.3);c=vec3(.015,.07,.1);
+ }else{ // pale ripples spreading from something afloat
+  for(int i=0;i<2;i++){
+   float age=fract(info.z+float(i)*.5);
+   float d=(rad-age*.88+(n(p*1.3+t*.2)-.5)*.06)*(15.-5.*age);
+   a+=exp(-d*d)*(1.-age)*smoothstep(0.,.14,age);
+  }
+  a*=smoothstep(1.,.85,rad)*(.6+.5*n(p*2.1));c=vec3(.88,.95,.98);solid=.7;
  }
  a=clamp(a*info.y,0.,1.)*mix(1.,.4,smoothstep(180.,650.,range));
  if(a<.004)discard;
@@ -763,6 +765,7 @@ export function createRescueScene(scene: T.Scene) {
   let wake: { x: number; z: number; yaw: number; t: number }[] = []
   const v = new T.Vector3()
   const craftAt = new T.Vector3()
+  const scenery = createScenery(scene)
 
   // The breakwater light, in the same place as buildHarbor() puts its lantern.
   const quayYaw = Math.atan2(-HARBOR_ANCHOR.x, -HARBOR_ANCHOR.z)
@@ -772,6 +775,7 @@ export function createRescueScene(scene: T.Scene) {
 
   function hide() {
     if (!shown) return
+    scenery.hide()
     made?.root.removeFromParent()
     shown = craftShown = false
     paths = null
@@ -779,7 +783,9 @@ export function createRescueScene(scene: T.Scene) {
   }
 
   function restart(r: Rescue) {
-    if (paths !== r.paths) cues = layCues(r)
+    // Free sailing has no routes to tell apart.
+    if (r.free) cues = []
+    else if (paths !== r.paths || !cues.length) cues = layCues(r)
     paths = r.paths
     wake = []
     craftSpeed = 0
@@ -810,13 +816,30 @@ export function createRescueScene(scene: T.Scene) {
     lastTime = t
     const eye = camera.position
     const level = (x: number, z: number) => seaHeight(x, z, t, weather, MODE) + 0.05
-    const lightUp = dusk ? 1 : 0.6
+    // On a clear free-sailing day the lamps are only a faint gleam.
+    const lightUp = dusk ? 1 : r.free ? (weather === 'clear' ? 0.2 : 0.65) : 0.6
     decals.begin(t)
     glows.begin()
 
+    if (r.free)
+      scenery.update({
+        rescue: r,
+        ship: b,
+        time: t,
+        dt,
+        weather,
+        dusk,
+        reduceFx,
+        shade: (x, z, yaw, length, width, alpha) =>
+          decals.push(SHADE, x, level(x, z), z, yaw, length, width, alpha),
+        ripple: (x, z, size, alpha, phase) =>
+          decals.push(RIPPLE, x, level(x, z), z, 0, size, size, alpha, phase),
+      })
+    else scenery.hide()
+
     // Sea state on the two routes.
     cues.forEach((c, i) => {
-      if (reduceFx && i % 2) return
+      if (r.free || (reduceFx && i % 2)) return
       const life = (t / c.period + c.offset) % 1
       const drift = (life - 0.5) * (c.kind === FOAM ? 5 : 1.5)
       const x = c.x + WIND.x * drift,
@@ -933,9 +956,12 @@ export function createRescueScene(scene: T.Scene) {
           ? Math.pow(Math.sin((since / 2.6) * Math.PI), 2) * (reduceFx ? 0.45 : 1)
           : 0
       const hail = since >= 0 && since < 6.5 ? 1 : r.phase === 'signal' ? 0.6 : 0
+      // At work in free sailing, the fisher hauls the net hand over hand.
       craft.arm.rotation.x = hail
         ? 0.15 + Math.sin(t * (reduceFx ? 2 : 4.2)) * 0.45 * hail
-        : 2.5
+        : r.free
+          ? 1.7 + Math.sin(t * (reduceFx ? 0.7 : 1.4)) * 0.5
+          : 2.5
       craft.lamps.forEach(({ pivot }, i) => {
         pivot.rotation.x = -roll * lively * 0.8 + Math.sin(t * 1.6 + i) * 0.07 * lively
         pivot.rotation.z = -pitch * lively * 0.8
@@ -1018,7 +1044,21 @@ export function createRescueScene(scene: T.Scene) {
         alpha * gold,
         (t * (reduceFx ? 0.12 : 0.26)) % 1,
       )
-    if (r.goal && !arrived) {
+    if (r.free) {
+      // Only a quiet ripple where the player last pointed.
+      if (b.goal)
+        decals.push(
+          RIPPLE,
+          b.goal[0],
+          level(b.goal[0], b.goal[1]),
+          b.goal[1],
+          0,
+          8 * zoom,
+          8 * zoom,
+          0.6 * gold,
+          (t * (reduceFx ? 0.1 : 0.2)) % 1,
+        )
+    } else if (r.goal && !arrived) {
       const dx = r.goal.x - b.x,
         dz = r.goal.z - b.z
       const dist = Math.hypot(dx, dz)

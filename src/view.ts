@@ -19,7 +19,7 @@ import {
   type WarplaneModel,
 } from './taiho'
 import { createDestroyerFx } from './destroyer'
-import type { Rescue } from './rescue'
+import { SPOTS, type Rescue } from './rescue'
 import { createRescueScene } from './rescueScene'
 import {
   airstrikePosition,
@@ -758,10 +758,17 @@ export function view(
   let lookHeld = false
   let heldYaw = 0
   let heldAt = 0
+  let heldCourse = ''
   let lifted = 0
   let downTheta = 0
   let downPhi = 0
   const swing = new T.Spherical()
+  // Free sailing: slightly raised at sea, lower beside a landmark so that the
+  // lighthouse top stays inside the frame.
+  const FREE_PHI = 1.36
+  const FREE_LOW = 1.45
+  // Same distance on every screen: farther back is behind the harbor hill.
+  const FREE_BACK = 58
 
   function syncOrbit() {
     internalOrbitUpdate = true
@@ -784,24 +791,49 @@ export function view(
       lookHeld = true
       heldYaw = lastPlayer.yaw
       heldAt = rescue.world.time
+      heldCourse = freeCourse(rescue, lastPlayer)
       lifted = 0
     }
   })
 
+  // Free sailing: what the player last asked for, or '' when nothing is set.
+  function freeCourse(r: Rescue, b: Boat): string {
+    return r.free?.destination ?? b.goal?.join() ?? ''
+  }
+
+  // The landmark being sailed to, or the one alongside once the ship has stopped.
+  // The harbor never counts, so the view does not swing round to the quay.
+  function landmark(r: Rescue) {
+    if (!r.free) return null
+    const { destination, nearby } = r.free
+    if (destination === 'home') return null
+    if (destination) return SPOTS[destination]
+    return nearby && nearby !== 'home' && !r.goal ? SPOTS[nearby] : null
+  }
+
   // Where the mission camera should look: toward the next goal, but never far
   // from the bow once the ship is under way.
   function rescueLook(r: Rescue, b: Boat): number {
+    const sight = landmark(r)
     const spot =
-      r.phase === 'signal' || r.phase === 'choice'
+      sight ??
+      (r.phase === 'signal' || r.phase === 'choice'
         ? r.craft
-        : (r.goal ?? (r.phase === 'depart' ? r.beacon : null))
+        : (r.goal ?? (r.phase === 'depart' ? r.beacon : null)))
     let off = 0
-    if (spot && Math.hypot(spot.x - b.x, spot.z - b.z) > 8) {
+    const away = spot ? Math.hypot(spot.x - b.x, spot.z - b.z) : 0
+    if (spot && away > 8) {
       off = wrapPi(Math.atan2(spot.z - b.z, spot.x - b.x) - b.yaw)
-      off = T.MathUtils.lerp(off, clamp(off, 1) * 0.7, smooth01(b.speed / 3))
+      // Close to a landmark the view may leave the bow to keep it in frame.
+      const bowward = smooth01(b.speed / 3) * (sight ? smooth01((away - 65) / 45) : 1)
+      off = T.MathUtils.lerp(off, clamp(off, 1) * 0.7, bowward)
     }
-    // A slight quarter view keeps the hull from covering the way ahead.
-    return b.yaw + off + 0.26 * Math.min(1, camera.aspect)
+    // A slight quarter view keeps the hull from covering the way ahead. In free
+    // sailing it leans to the side where pier and breakwater leave the ship clear.
+    const quarter = r.free
+      ? -0.4 * Math.min(0.56, camera.aspect)
+      : 0.26 * Math.min(1, camera.aspect)
+    return b.yaw + off + quarter
   }
 
   function hillBetween(phi: number, clearance: number): boolean {
@@ -826,7 +858,12 @@ export function view(
     const t = r.world.time
     const dt = followTime < 0 ? 0 : clamp(t - followTime, 0.1)
     followTime = t
-    if (
+    if (r.free) {
+      // The player's own view stays put until a new course is chosen.
+      const course = freeCourse(r, b)
+      if (lookHeld && course && course !== heldCourse) lookHeld = false
+      else if (!course) heldCourse = ''
+    } else if (
       lookHeld &&
       b.speed > 0.6 &&
       t - heldAt > 5 &&
@@ -837,7 +874,14 @@ export function view(
       return
     swing.setFromVector3(tmpV.copy(camera.position).sub(orbit.target))
     if (swing.phi < 0.12) return
-    if (b.speed > 0.4 || r.goal || r.phase === 'signal' || r.phase === 'choice') {
+    const sight = landmark(r)
+    if (
+      b.speed > 0.4 ||
+      r.goal ||
+      sight ||
+      r.phase === 'signal' ||
+      r.phase === 'choice'
+    ) {
       // The look angle runs clockwise from +X; theta runs the other way from +Z.
       const off = wrapPi(rescueLook(r, b) - (-Math.PI / 2 - swing.theta))
       if (Math.abs(off) > 0.035)
@@ -846,6 +890,7 @@ export function view(
           (reduceFx ? 0.2 : 0.34) * dt,
         )
     }
+    const beside = !!sight && Math.hypot(sight.x - b.x, sight.z - b.z) < 95
     // Rise over a hill that hides the ship, then settle back once it is clear.
     if (swing.phi > 0.6 && hillBetween(swing.phi, 2.5)) {
       const up = Math.min(0.45 * dt, swing.phi - 0.6)
@@ -855,6 +900,17 @@ export function view(
       const down = Math.min(0.12 * dt, lifted)
       swing.phi += down
       lifted -= down
+    } else if (
+      beside &&
+      lifted <= 0 &&
+      swing.phi > 0.6 &&
+      swing.phi < FREE_LOW &&
+      !hillBetween(swing.phi + 0.08, 4.5)
+    ) {
+      // Sink toward the water so hilltops and gulls stand against the sky.
+      swing.phi = Math.min(FREE_LOW, swing.phi + (reduceFx ? 0.05 : 0.09) * dt)
+    } else if (r.free && !beside && swing.phi > FREE_PHI) {
+      swing.phi = Math.max(FREE_PHI, swing.phi - 0.05 * dt)
     }
     camera.position.setFromSpherical(swing).add(orbit.target)
   }
@@ -1250,13 +1306,25 @@ export function view(
         .add(orbit.target)
     } else if (rescue && lastPlayer) {
       const look = rescueLook(rescue, lastPlayer)
+      // Free sailing takes any ship, so step closer to the small ones.
+      const hull = HULL_PROFILES[lastPlayer.ship].halfLength / 16
+      const back = rescue.free ? FREE_BACK * (0.6 + 0.4 * hull) : 64 * r
       camera.position.set(
-        orbit.target.x - Math.cos(look) * 64 * r,
-        orbit.target.y + 25 * r,
-        orbit.target.z - Math.sin(look) * 64 * r,
+        orbit.target.x - Math.cos(look) * back,
+        orbit.target.y + (rescue.free ? back / Math.tan(FREE_PHI) : 25 * r),
+        orbit.target.z - Math.sin(look) * back,
       )
       lookHeld = false
       lifted = 0
+      if (rescue.free) {
+        // Start above any hill in the way instead of rising over it later.
+        swing.setFromVector3(tmpV.copy(camera.position).sub(orbit.target))
+        while (swing.phi > 0.6 && hillBetween(swing.phi, 4.5)) {
+          swing.phi -= 0.04
+          lifted += 0.04
+        }
+        camera.position.setFromSpherical(swing).add(orbit.target)
+      }
     } else if (activeMode === 'duel') {
       const px = lastPlayer?.x ?? orbit.target.x
       const pz = lastPlayer?.z ?? orbit.target.z
@@ -1739,7 +1807,8 @@ export function view(
         )
       ) {
         // Still too far to answer: a tap on the light steers toward it.
-        if (phase === 'signal') act('rescueAnswer')
+        if (rescue.free) act('visit', 'fishing')
+        else if (phase === 'signal') act('rescueAnswer')
         else act('sail', [craft.x, craft.z])
         return
       }
@@ -2113,6 +2182,9 @@ export function view(
           ? 0
           : (boatHeaves.get(inspectBoat.slot) ?? 0) * 0.32
         center = new T.Vector3(inspectBoat.x, 1.65 + camHeave, inspectBoat.z)
+        // Aim a little above the deck: the ship sits lower, the scenery gets room.
+        if (mission?.free)
+          center.y += Math.min(6, 0.06 * camera.position.distanceTo(orbit.target))
       }
       camera.position.add(center.clone().sub(orbit.target))
       orbit.target.copy(center)
