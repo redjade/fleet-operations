@@ -9,7 +9,7 @@ import {
   type PartId,
 } from './ship'
 import { sea, seaHeight, seaState, type Weather } from './sea'
-import { effects } from './effects'
+import { createRadarFx, effects } from './effects'
 import { createDestroyerFx } from './destroyer'
 import {
   clamp,
@@ -64,6 +64,7 @@ const INSPECT_HULL_DIMS: Record<
   { deckY: number; topY: number; pivotY: number }
 > = {
   iowa: { deckY: 1.55, topY: 6.9, pivotY: 1.9 },
+  washington: { deckY: 1.55, topY: 6.95, pivotY: 1.9 },
   bismarck: { deckY: 1.5, topY: 6.8, pivotY: 1.88 },
   tiger: { deckY: 1.32, topY: 5.95, pivotY: 1.62 },
   asashio: { deckY: 1.05, topY: 3.85, pivotY: 1.15 },
@@ -566,6 +567,7 @@ export function view(
   const fx = effects(scene)
   const water = sea(scene, renderer, fx)
   const destroyerFx = createDestroyerFx(scene)
+  const radarFx = createRadarFx(scene)
   const scoutTemplate = aircraft()
   const ships: (ShipEntry | null)[] = Array(8).fill(null)
 
@@ -1386,6 +1388,7 @@ export function view(
       reduceFx,
       flash,
     )
+    radarFx.update(w, b.team, weather, Boolean(inspect), reduceFx)
     const advancing = lastDrawTime >= 0 && t > lastDrawTime
     if (advancing) {
       shakeAmt *= Math.exp(-(t - lastDrawTime) * 5.2)

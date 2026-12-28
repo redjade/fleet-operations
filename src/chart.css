@@ -352,6 +352,10 @@
   animation: navchart-windflow 1.15s linear infinite;
 }
 
+.navchart-radar-sweep {
+  transition: transform 0.12s linear;
+}
+
 .navchart-target-hit {
   cursor: pointer;
 }

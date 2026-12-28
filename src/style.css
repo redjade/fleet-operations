@@ -344,6 +344,11 @@ u {
   background: #5b4512;
   color: var(--gold);
 }
+.tactics .tag-radar {
+  background: #0d4a4a;
+  border: 1px solid #4ff5d288;
+  color: #a5ffeb;
+}
 .tactics .tag-smoke {
   background: #2f4b5e;
   border: 1px solid #b5d6e866;
@@ -584,6 +589,22 @@ nav button.smoke-btn.smoke-active {
   box-shadow:
     0 0 0 1.5px #a8ddf855,
     0 5px 18px #00193921;
+}
+nav button.radar-btn {
+  background: #0c4a4aeb;
+  border-color: #4ff5d288;
+  color: #e4fffa;
+}
+nav button.radar-btn:hover:enabled {
+  background: #14655f;
+}
+nav button.radar-btn.radar-active {
+  opacity: 1;
+  border-color: #4ff5d2;
+  box-shadow: 0 0 0 2px #4ff5d266;
+}
+.radar-active .cd-bar > span {
+  background: #4ff5d2;
 }
 .btn-meta {
   display: block;
@@ -884,13 +905,13 @@ p {
 }
 .join-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 6px;
 }
 .join-grid button {
   min-height: 36px;
-  padding: 6px 8px;
-  font-size: 13px;
+  padding: 6px 4px;
+  font-size: 12.5px;
   border-radius: 10px;
 }
 .lobby-row {
@@ -1390,5 +1411,11 @@ a {
   }
   nav.has-dd-tools .btn-meta {
     font-size: 9.5px;
+  }
+}
+@media (max-width: 360px) {
+  .join-grid button {
+    padding: 6px 1px;
+    font-size: 11px;
   }
 }

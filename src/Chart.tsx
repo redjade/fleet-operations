@@ -15,9 +15,12 @@ import {
 } from 'lucide-react'
 import {
   DUEL_ISLANDS,
+  ESCORT_RADAR_RADIUS,
   FULL_SPEED,
   HARBOR_ANCHOR,
   HARBOR_ZONE,
+  RADAR_DURATION,
+  SHIP_STATS,
   SMOKE_DURATION,
   TORP_RANGE,
   arenaLimit,
@@ -28,6 +31,7 @@ import {
   islandEval,
   mainRange,
   minMainRange,
+  radarShareSource,
   secondaryRange,
   shellDuration,
   smokeBetween,
@@ -49,6 +53,7 @@ const SHIP_META: Record<
   { name: string; code: string; speedKn: number }
 > = {
   iowa: { name: '아이오와', code: 'BB-61', speedKn: 33 },
+  washington: { name: '워싱턴', code: 'BB-56', speedKn: 28 },
   bismarck: { name: '비스마르크', code: '1941', speedKn: 30 },
   tiger: { name: 'HMS 타이거', code: 'C20', speedKn: 31.5 },
   asashio: { name: '아사시오', code: '1937', speedKn: 35 },
@@ -507,11 +512,13 @@ export default function Chart({
   b,
   target,
   act,
+  reduceFx = false,
 }: {
   w: World
   b: Boat
   target: number
   act: (k: string, v?: unknown) => void
+  reduceFx?: boolean
 }) {
   const isDuel = w.mode === 'duel'
   const isNormal = isDuel && w.difficulty === 'normal'
@@ -1043,6 +1050,22 @@ export default function Chart({
       ? `연막 재장전 중 (${Math.ceil(smokeReload)}초)`
       : '연막 전개 · 아군·적군 양측 포격 명중률 저하 (은신 없음 · 어뢰 무관)'
 
+  const hasRadar = SHIP_STATS[b.ship].hasRadar
+  const canRadar =
+    hasRadar && playableNow && !(b.radar > 0) && !(b.radarCd > 0)
+  const radarSource = radarShareSource(w, b)
+  const radarCoverLabel = radarSource
+    ? radarSource === b
+      ? '레이더 엄호 · 내 레이더'
+      : `${SHIP_META[radarSource.ship].name} 레이더 엄호 중`
+    : null
+  const radarBtnLabel =
+    b.radar > 0
+      ? `레이더 ${Math.ceil(b.radar)}초`
+      : b.radarCd > 0
+        ? `레이더 대기 ${Math.ceil(b.radarCd)}초`
+        : '레이더 (E)'
+
   const canFire =
     playableNow &&
     b.reload <= 0 &&
@@ -1432,6 +1455,11 @@ export default function Chart({
                           연막 차폐 · 양측 명중↓
                         </span>
                       )}
+                      {radarCoverLabel && (
+                        <span className="navchart-badge navchart-badge--ok">
+                          {radarCoverLabel}
+                        </span>
+                      )}
                     </div>
                   </>
                 ) : !isDuel && lockedBuoy ? (
@@ -1495,6 +1523,29 @@ export default function Chart({
                       </b>
                     </div>
                   </>
+                )}
+
+                {hasRadar && (
+                  <div className="navchart-tactical-row">
+                    <span>
+                      레이더 ({(ESCORT_RADAR_RADIUS * 0.1).toFixed(1)}km 엄호)
+                    </span>
+                    <b
+                      className={
+                        b.radar > 0
+                          ? 'navchart-val--cyan'
+                          : canRadar
+                            ? 'navchart-val--ok'
+                            : ''
+                      }
+                    >
+                      {b.radar > 0
+                        ? `작동 중 ${Math.ceil(b.radar)}초`
+                        : b.radarCd > 0
+                          ? `대기 ${Math.ceil(b.radarCd)}초`
+                          : '사용 가능'}
+                    </b>
+                  </div>
                 )}
 
                 <div className="navchart-tactical-row">
@@ -2632,6 +2683,68 @@ export default function Chart({
                 </g>
               )}
 
+              {/* Active radar: 7.5 km escort ring + rotating sweep (driven by Boat.radar, so it freezes on pause).
+                  Drawn before the bearing line so the ring never crosses the bearing/distance label. */}
+              {boats.map((p) => {
+                if (p.hp <= 0 || !(p.radar > 0)) return null
+                const ink = p.team === b.team ? '#0797a8' : '#b85046'
+                const R = ESCORT_RADAR_RADIUS
+                const arc = 0.95
+                const age = RADAR_DURATION - p.radar
+                return (
+                  <g
+                    key={'radar-' + p.slot}
+                    className="navchart-radar"
+                    transform={`translate(${p.x.toFixed(1)}, ${p.z.toFixed(1)})`}
+                    pointerEvents="none"
+                    opacity={Math.min(1, p.radar / 0.6).toFixed(2)}
+                  >
+                    <circle
+                      r={R}
+                      fill={ink}
+                      fillOpacity="0.09"
+                      stroke={ink}
+                      strokeWidth="1.7"
+                    />
+                    {!reduceFx && (
+                      <>
+                        <circle
+                          r={(R * ((age / 2) % 1)).toFixed(1)}
+                          fill="none"
+                          stroke={ink}
+                          strokeWidth="1.2"
+                          opacity={(0.75 * (1 - ((age / 2) % 1))).toFixed(2)}
+                        />
+                        <g
+                          className="navchart-radar-sweep"
+                          style={{ transform: `rotate(${age * 144}deg)` }}
+                        >
+                          {[1, 0.66, 0.33].map((f) => (
+                            <path
+                              key={f}
+                              d={`M 0 0 L ${R} 0 A ${R} ${R} 0 0 0 ${(R * Math.cos(arc * f)).toFixed(2)} ${(-R * Math.sin(arc * f)).toFixed(2)} Z`}
+                              fill={ink}
+                              fillOpacity="0.13"
+                            />
+                          ))}
+                          <line x2={R} stroke={ink} strokeWidth="1.6" />
+                        </g>
+                      </>
+                    )}
+                    <text
+                      y={-R - 3.5}
+                      textAnchor="middle"
+                      fontSize="6.7"
+                      fontWeight="800"
+                      fill={ink}
+                    >
+                      레이더 엄호 {(R * 0.1).toFixed(1)}km ·{' '}
+                      {Math.ceil(p.radar)}초
+                    </text>
+                  </g>
+                )
+              })}
+
               {/* Bearing Line from Own Ship to Active Target */}
               {activeAimPos && b.hp > 0 && (
                 <g pointerEvents="none">
@@ -3062,6 +3175,12 @@ export default function Chart({
                 const speedRatio = Math.min(1, p.speed / FULL_SPEED)
                 const wakeLen = 8 + speedRatio * 20
                 const meta = SHIP_META[p.ship]
+                const radarPing =
+                  isDuel &&
+                  isFoe &&
+                  alive &&
+                  !!radarSource &&
+                  smokeBetween(w, b.x, b.z, p.x, p.z)
 
                 if (!alive) {
                   return (
@@ -3156,6 +3275,20 @@ export default function Chart({
                         stroke="#b98324"
                         strokeWidth="1.4"
                         strokeDasharray="4 3"
+                      />
+                    )}
+
+                    {radarPing && (
+                      <circle
+                        r="13"
+                        fill="none"
+                        stroke="#0797a8"
+                        strokeWidth="1.7"
+                        className={
+                          reduceFx
+                            ? 'navchart-radar-ping'
+                            : 'navchart-radar-ping navchart-anim-pulse'
+                        }
                       />
                     )}
 
@@ -3931,6 +4064,27 @@ export default function Chart({
                 </span>
                 <span>바람·해류 이동 방향</span>
               </div>
+              <div className="navchart-legend-item">
+                <span className="navchart-legend-swatch" aria-hidden="true">
+                  <svg width="24" height="14" viewBox="0 0 24 14">
+                    <circle
+                      cx="12"
+                      cy="7"
+                      r="5.8"
+                      fill="#0797a8"
+                      fillOpacity="0.14"
+                      stroke="#0797a8"
+                      strokeWidth="1.2"
+                    />
+                    <path
+                      d="M 12 7 L 17.8 7 A 5.8 5.8 0 0 0 14.6 1.8 Z"
+                      fill="#0797a8"
+                      fillOpacity="0.5"
+                    />
+                  </svg>
+                </span>
+                <span>워싱턴 레이더 엄호 (7.5km)</span>
+              </div>
             </div>
             <div className="navchart-legend-note">
               연막은 함선을 숨기지 않으며 통과 사격 시 아군·적군 양측 포격
@@ -4028,6 +4182,30 @@ export default function Chart({
                 <span>{smokeBtnLabel}</span>
               </button>
             </>
+          )}
+          {hasRadar && (
+            <button
+              type="button"
+              className="navchart-btn--smoke"
+              onClick={() => act('radar')}
+              disabled={!canRadar}
+              title="레이더 작동 · 7.5km 안의 아군까지 날씨·연막 흩어짐 감소"
+              aria-label={radarBtnLabel}
+            >
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <circle cx="10" cy="10" r="7.5" />
+                <path d="M10 10 15.3 4.7" />
+                <circle cx="10" cy="10" r="1.2" fill="currentColor" />
+              </svg>
+              <span>{radarBtnLabel}</span>
+            </button>
           )}
         </div>
 

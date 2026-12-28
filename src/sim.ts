@@ -1,14 +1,21 @@
 export type Mode = 'training' | 'duel'
 export type Difficulty = 'easy' | 'normal'
-export type ShipClass = 'iowa' | 'bismarck' | 'tiger' | 'asashio'
+export type ShipClass = 'iowa' | 'washington' | 'bismarck' | 'tiger' | 'asashio'
 export const PLAYABLE_SHIPS: readonly ShipClass[] = [
   'iowa',
+  'washington',
   'tiger',
   'bismarck',
   'asashio',
 ]
 export function isShipClass(v: unknown): v is ShipClass {
-  return v === 'iowa' || v === 'bismarck' || v === 'tiger' || v === 'asashio'
+  return (
+    v === 'iowa' ||
+    v === 'washington' ||
+    v === 'bismarck' ||
+    v === 'tiger' ||
+    v === 'asashio'
+  )
 }
 export type Outcome = 'playing' | 'win' | 'lose' | 'draw'
 export type ShotResult = 'flying' | 'hit' | 'glance' | 'miss' | 'terrain'
@@ -58,6 +65,10 @@ export const TORP_SPREAD = 0.095
 export const TORP_RELOAD = 18
 export const SMOKE_RELOAD = 26
 export const SMOKE_DURATION = 11
+export const RADAR_DURATION = 10
+export const RADAR_RELOAD = 24
+export const RADAR_RANGE = 240
+export const ESCORT_RADAR_RADIUS = 75
 
 const TORP_MAX_AGE = TORP_RANGE / TORP_SPEED
 const TORP_RESOLVED_TTL = 0.65
@@ -68,6 +79,9 @@ const TORP_HULL_PAD = 0.75
 const TORP_BUOY_RADIUS = 5.5
 const SMOKE_START_RADIUS = 13
 const SMOKE_END_RADIUS = 24
+// Share of the extra spread that remains while a radar lock is held.
+const RADAR_WEATHER_KEEP = 0.3
+const RADAR_SMOKE_KEEP = 0.25
 
 export type ShipSimStat = {
   team: 0 | 1
@@ -94,6 +108,7 @@ export type ShipSimStat = {
   ramArmorMult: number
   aftSalvoMult: number
   hasScout: boolean
+  hasRadar: boolean
   turrets: readonly TurretSpec[]
 }
 
@@ -123,10 +138,43 @@ export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
     ramArmorMult: 1.0,
     aftSalvoMult: 0.85,
     hasScout: true,
+    hasRadar: false,
     turrets: [
       { fore: true, restYaw: 0, arcLimit: 1.92, traverseRate: 1.05 },
       { fore: true, restYaw: 0, arcLimit: 1.92, traverseRate: 1.05 },
       { fore: false, restYaw: Math.PI, arcLimit: 1.92, traverseRate: 1.05 },
+    ],
+  },
+  washington: {
+    team: 0,
+    maxHp: 108,
+    topSpeed: 7.05,
+    turnMult: 1.14,
+    mainRange: 265,
+    minMainRange: 38,
+    mainReload: 2.95,
+    mainDmg: 24,
+    aiEasyReload: 5.4,
+    aiNormalReload: 3.6,
+    aiEasyDmg: 16,
+    aiNormalDmg: 20,
+    secRange: 132,
+    secReload: 1.85,
+    secDmg: 6,
+    aiEasySecDmg: 4,
+    aiNormalSecDmg: 5,
+    halfL: 13.15,
+    halfB: 3.15,
+    beamWater: 1.92,
+    beltMult: 0.94,
+    ramArmorMult: 0.92,
+    aftSalvoMult: 0.9,
+    hasScout: true,
+    hasRadar: true,
+    turrets: [
+      { fore: true, restYaw: 0, arcLimit: 1.96, traverseRate: 1.14 },
+      { fore: true, restYaw: 0, arcLimit: 1.96, traverseRate: 1.14 },
+      { fore: false, restYaw: Math.PI, arcLimit: 1.96, traverseRate: 1.14 },
     ],
   },
   bismarck: {
@@ -154,6 +202,7 @@ export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
     ramArmorMult: 0.9,
     aftSalvoMult: 1.0,
     hasScout: true,
+    hasRadar: false,
     turrets: [
       { fore: true, restYaw: 0, arcLimit: 2.05, traverseRate: 1.1 },
       { fore: true, restYaw: 0, arcLimit: 2.05, traverseRate: 1.1 },
@@ -186,6 +235,7 @@ export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
     ramArmorMult: 1.15,
     aftSalvoMult: 1.0,
     hasScout: false,
+    hasRadar: false,
     turrets: [
       { fore: true, restYaw: 0, arcLimit: 2.15, traverseRate: 1.65 },
       { fore: false, restYaw: Math.PI, arcLimit: 2.15, traverseRate: 1.65 },
@@ -216,6 +266,7 @@ export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
     ramArmorMult: 1.25,
     aftSalvoMult: 1.0,
     hasScout: false,
+    hasRadar: false,
     turrets: [
       { fore: true, restYaw: 0, arcLimit: 2.2, traverseRate: 1.95 },
       { fore: false, restYaw: Math.PI, arcLimit: 2.2, traverseRate: 1.95 },
@@ -226,6 +277,7 @@ export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
 
 export const TURRET_SPECS: Record<ShipClass, readonly TurretSpec[]> = {
   iowa: SHIP_STATS.iowa.turrets,
+  washington: SHIP_STATS.washington.turrets,
   bismarck: SHIP_STATS.bismarck.turrets,
   tiger: SHIP_STATS.tiger.turrets,
   asashio: SHIP_STATS.asashio.turrets,
@@ -448,6 +500,8 @@ export type Boat = {
   secReload: number
   torpReload: number
   smokeReload: number
+  radar: number
+  radarCd: number
   ramCd: number
   flight: number
   score: number
@@ -578,6 +632,8 @@ export const spawn = (
     secReload: 0,
     torpReload: 0,
     smokeReload: 0,
+    radar: 0,
+    radarCd: 0,
     ramCd: 0,
     flight: 0,
     score: 0,
@@ -599,6 +655,7 @@ export const spawn = (
 }
 const DEFAULT_RIVAL: Record<ShipClass, ShipClass> = {
   iowa: 'bismarck',
+  washington: 'bismarck',
   bismarck: 'iowa',
   tiger: 'asashio',
   asashio: 'tiger',
@@ -880,6 +937,27 @@ function nearestEnemy(w: World, b: Boat): Boat | undefined {
   return best
 }
 
+// The boat whose radar currently guides b's guns: itself, or the nearest escort.
+export function radarShareSource(w: World, b: Boat): Boat | null {
+  if (b.hp <= 0) return null
+  if (b.radar > 0) return b
+  let best: Boat | null = null
+  let bestDist = Infinity
+  for (const o of w.boats) {
+    if (o === b || o.team !== b.team || o.hp <= 0 || o.radar <= 0) continue
+    const d = Math.hypot(o.x - b.x, o.z - b.z)
+    if (d <= ESCORT_RADAR_RADIUS && d < bestDist) {
+      bestDist = d
+      best = o
+    }
+  }
+  return best
+}
+
+export function hasRadarLock(w: World, b: Boat): boolean {
+  return radarShareSource(w, b) !== null
+}
+
 function navigate(
   b: Boat,
   dt: number,
@@ -1099,6 +1177,22 @@ function stepAi(w: World, b: Boat, dt: number) {
       pz = dx / len
     b.goal = steerAround(w.mode, b, b.x + px * 85, b.z + pz * 85)
   }
+  // Switch the radar on before firing so this salvo already benefits.
+  if (
+    b.ai === 'normal' &&
+    SHIP_STATS[b.ship].hasRadar &&
+    b.radar <= 0 &&
+    b.radarCd <= 0 &&
+    w.boats.some(
+      (o) =>
+        o.team !== b.team &&
+        o.hp > 0 &&
+        Math.hypot(o.x - b.x, o.z - b.z) <= RADAR_RANGE &&
+        (w.weather !== 'clear' || smokeBetween(w, b.x, b.z, o.x, o.z)),
+    )
+  ) {
+    command(w, b, 'radar')
+  }
   if (w.time >= grace && b.reload <= 0 && inRange && !blocked) {
     command(w, b, 'fire', foe.slot)
   }
@@ -1189,20 +1283,29 @@ export function smokeBetween(
   return smokeCoverCount(w, x, z, tx, tz) > 0
 }
 
+// Radar only shrinks these spreads and never zeroes a penalty, so every shot
+// draws the same number of random values with or without a lock.
 function smokeGunSpread(
   w: World,
-  x: number,
-  z: number,
+  b: Boat,
   tx: number,
   tz: number,
   caliber: Caliber,
 ): number {
-  const count = smokeCoverCount(w, x, z, tx, tz)
+  const count = smokeCoverCount(w, b.x, b.z, tx, tz)
   if (count <= 0) return 0
-  if (caliber === 'secondary') {
-    return Math.min(9.5, 6.0 + (count - 1) * 2.5)
-  }
-  return Math.min(9.0, 5.5 + (count - 1) * 2.5)
+  const spread =
+    caliber === 'secondary'
+      ? Math.min(9.5, 6.0 + (count - 1) * 2.5)
+      : Math.min(9.0, 5.5 + (count - 1) * 2.5)
+  return hasRadarLock(w, b) ? spread * RADAR_SMOKE_KEEP : spread
+}
+
+function weatherSpreadMult(w: World, b: Boat): number {
+  const { spreadMult } = weatherParams(w.weather)
+  return hasRadarLock(w, b)
+    ? 1 + (spreadMult - 1) * RADAR_WEATHER_KEEP
+    : spreadMult
 }
 
 function torpedoAngles(w: World, b: Boat, target: unknown): number[] {
@@ -1670,7 +1773,7 @@ function launchMainShot(
     if (typeof target !== 'number' || !Number.isInteger(target)) return false
     const t = w.targets[target]
     if (!t?.hp) return false
-    const smokeSpread = smokeGunSpread(w, b.x, b.z, t.x, t.z, 'main')
+    const smokeSpread = smokeGunSpread(w, b, t.x, t.z, 'main')
     const tx = smokeSpread
       ? clamp(t.x + (nextRand(w) * 2 - 1) * smokeSpread, lim)
       : t.x
@@ -1707,8 +1810,8 @@ function launchMainShot(
     const waveScatter =
       w.weather === 'typhoon' ? 2.4 : w.weather === 'storm' ? 1.1 : 0
     const totalScatter =
-      waveScatter +
-      smokeGunSpread(w, b.x, b.z, target[0], target[1], 'main')
+      waveScatter * (hasRadarLock(w, b) ? RADAR_WEATHER_KEEP : 1) +
+      smokeGunSpread(w, b, target[0], target[1], 'main')
     const tx = totalScatter
       ? clamp(target[0] + (nextRand(w) * 2 - 1) * totalScatter, lim)
       : target[0]
@@ -1762,8 +1865,8 @@ function launchMainShot(
   const extraRangeSpread =
     w.difficulty === 'normal' && dist > 210 ? (dist - 210) * 0.012 : 0
   const spread =
-    (baseSpread + extraRangeSpread) * weatherParams(w.weather).spreadMult +
-    smokeGunSpread(w, b.x, b.z, foe.x, foe.z, 'main')
+    (baseSpread + extraRangeSpread) * weatherSpreadMult(w, b) +
+    smokeGunSpread(w, b, foe.x, foe.z, 'main')
   const tx = clamp(
     foe.x +
       Math.cos(foe.yaw) * foe.speed * duration +
@@ -1828,6 +1931,12 @@ export function command(w: World, b: Boat, kind: string, v?: unknown) {
   }
   if (kind === 'scout') {
     if (SHIP_STATS[b.ship].hasScout && !b.flight) b.flight = 16
+    return
+  }
+  if (kind === 'radar') {
+    if (!SHIP_STATS[b.ship].hasRadar || b.radar > 0 || b.radarCd > 0) return
+    b.radar = RADAR_DURATION
+    b.radarCd = RADAR_RELOAD
     return
   }
   if (kind === 'torpedo') {
@@ -1932,12 +2041,16 @@ export function step(w: World, dt: number) {
       b.yawRate = 0
       b.queued = null
       b.cancelNote = null
+      b.radar = 0
+      b.radarCd = 0
       continue
     }
     b.reload = Math.max(0, b.reload - dt)
     b.secReload = Math.max(0, b.secReload - dt)
     b.torpReload = Math.max(0, b.torpReload - dt)
     b.smokeReload = Math.max(0, b.smokeReload - dt)
+    b.radar = Math.max(0, b.radar - dt)
+    b.radarCd = Math.max(0, b.radarCd - dt)
     b.ramCd = Math.max(0, b.ramCd - dt)
     b.flight = Math.max(0, b.flight - dt)
     if (b.cancelNote) {
@@ -1959,8 +2072,8 @@ export function step(w: World, dt: number) {
           b.secReload = stat.secReload
           const duration = Math.min(1.8, Math.max(1.0, 1.0 + dist / 110))
           const secSpread =
-            3.6 * weatherParams(w.weather).spreadMult +
-            smokeGunSpread(w, b.x, b.z, foe.x, foe.z, 'secondary')
+            3.6 * weatherSpreadMult(w, b) +
+            smokeGunSpread(w, b, foe.x, foe.z, 'secondary')
           const tx = clamp(
             foe.x +
               Math.cos(foe.yaw) * foe.speed * duration +
@@ -2297,6 +2410,10 @@ export function step(w: World, dt: number) {
     }
   }
   if (w.outcome !== 'playing') {
-    for (const b of w.boats) b.queued = null
+    for (const b of w.boats) {
+      b.queued = null
+      // The next step returns early, so a ship sunk this tick is cleared here.
+      if (b.hp <= 0) b.radar = b.radarCd = 0
+    }
   }
 }

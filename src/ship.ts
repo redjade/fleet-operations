@@ -75,6 +75,37 @@ export const SHIP_SPECS: Record<ShipClass, ShipSpec> = {
       },
     ],
   },
+  washington: {
+    name: '워싱턴',
+    en: 'USS WASHINGTON',
+    year: '1941',
+    code: 'BB-56',
+    role: '전함',
+    era: '1941년 취역 (노스캐롤라이나급)',
+    lengthM: 222.1,
+    beamM: 33.0,
+    displacementT: 44800,
+    speedKn: 28,
+    mainGuns: '16인치(40.6cm) 3연장 × 3 (9문)',
+    secondaryGuns: '5인치(12.7cm) 2연장 × 10 (20문)',
+    aaGuns: '28mm 4연장 (1943년부터 40mm 보포스 4연장) · 20mm 기관포 다수',
+    aircraft: '수상정찰기 최대 3기 (함미 사출기 2기)',
+    armorNote:
+      '빠르고 멀리 쏘는 아이오와와 달리, 친구 배 곁을 지키며 레이더로 어두운 바다를 살피는 전함이에요. 1942년 11월 과달카날 근처의 밤바다에서 실제로 레이더의 도움을 받아 포격했어요. 7.5 km 안의 아군과 레이더를 나누는 효과는 함께 놀기 위해 만든 게임 규칙이에요',
+    gameRangeKm: 26.5,
+    gameReloadS: 2.95,
+    gameSpeedKn: 28,
+    sources: [
+      {
+        label: 'US Navy DANFS (USS Washington BB-56)',
+        url: 'https://www.history.navy.mil/research/histories/ship-histories/danfs/w/washington-viii.html',
+      },
+      {
+        label: 'NHHC 사진 자료 (Washington BB-56)',
+        url: 'https://www.history.navy.mil/our-collections/photography/us-navy-ships/battleships/washington-bb-56.html',
+      },
+    ],
+  },
   bismarck: {
     name: '비스마르크',
     en: 'BISMARCK',
@@ -224,6 +255,62 @@ export const SHIP_PARTS: Record<ShipClass, ShipPart[]> = {
       desc: '함미 발사기로 정찰용 수상기를 하늘로 띄워요. 임무를 마친 수상기는 바다에 내린 뒤 크레인으로 끌어올려요.',
       pos: [-14.0, 2.55, 0.5],
       cam: [-6.5, 4.2, 8.5],
+    },
+  ],
+  washington: [
+    {
+      id: 'main',
+      label: '주포',
+      title: '16인치(40.6cm) 3연장 주포',
+      spec: '실제 9문 (앞 2·뒤 1) · 게임 사거리 26.5 km',
+      desc: '포탑 하나에 포신 세 개가 들어 있고, 하나씩 따로 뒤로 밀리며 발사돼요. 아이오와의 주포와 굵기는 같지만 포신이 조금 더 짧아요.',
+      pos: [6.95, 2.3, 0],
+      cam: [5.0, 4.0, 7.6],
+    },
+    {
+      id: 'secondary',
+      label: '부포',
+      title: '5인치(12.7cm) 2연장 부포',
+      spec: '한쪽에 5포탑씩 모두 10포탑 · 게임 자동 사격 13.2 km',
+      desc: '아래층에 세 기, 위층에 두 기를 엇갈리게 놓아 서로 가리지 않아요. 게임에서는 아이오와보다 조금 더 먼 곳부터 친구 배를 지켜 줘요.',
+      pos: [0.62, 2.35, 1.06],
+      cam: [2.9, 3.0, 6.8],
+    },
+    {
+      id: 'aa',
+      label: '대공포',
+      title: '4연장 대공포좌',
+      spec: '둥근 방호벽 안에 총신 4개 · 1943년부터 40mm 보포스',
+      desc: '둥근 벽 안에 총신 네 개를 묶어 놓은 방공 무기예요. 1942년에는 28mm 포를 썼고, 1943년 4월에 모형처럼 40mm 보포스로 바꿨어요.',
+      pos: [3.5, 1.65, 1.5],
+      cam: [2.6, 2.6, 5.8],
+    },
+    {
+      id: 'bridge',
+      label: '함교',
+      title: '네모난 탑 모양의 장갑 함교',
+      spec: '층층이 쌓은 탑 · 양옆 망보기 날개 · 사격지휘기',
+      desc: '네모난 상자를 높이 쌓은 듯한 함교예요. 양옆으로 튀어나온 자리에서 망을 보고, 앞쪽 원통형 사령탑은 두꺼운 강철로 감쌌어요.',
+      pos: [1.8, 3.7, 0],
+      cam: [4.0, 2.8, 7.4],
+    },
+    {
+      id: 'radar',
+      label: '레이더',
+      title: 'SG 수상 레이더와 CXAM 대공 레이더',
+      spec: '실제: 탐색·조준 레이더가 따로 · 게임: 레이더 (E) 10초',
+      desc: '함교 앞의 작은 SG는 바다 위의 배를, 마스트 꼭대기의 큰 CXAM은 하늘을 살폈어요. 주포 조준은 다른 레이더가 도왔고요. 7.5 km 안의 아군도 함께 잘 맞히는 효과는 게임에서 만든 규칙이에요.',
+      pos: [1.2, 6.1, 0],
+      cam: [4.2, 1.6, 6.6],
+    },
+    {
+      id: 'catapult',
+      label: '사출기',
+      title: '함미 수상기 사출기와 크레인',
+      spec: '발사대 2기 · 회수용 격자 크레인 1기',
+      desc: '배 뒤쪽 양옆의 발사대에서 정찰용 수상기를 띄워요. 돌아온 수상기가 바다에 내리면 가운데 크레인으로 끌어올려요.',
+      pos: [-11.6, 2.1, 0.72],
+      cam: [-5.4, 3.8, 7.2],
     },
   ],
   bismarck: [
@@ -434,6 +521,12 @@ const steel = 0x9babb4,
   white = 0xc3c9c7,
   glass = 0x142833,
   blue = 0x607381
+// US Navy 1941-42 graded finish: haze-gray uprights, ocean-gray trim, deck-blue steel decks.
+const ncHaze = 0xa6b2b9,
+  ncOcean = 0x6f808d,
+  ncDeck = 0x4d5e6d,
+  ncDark = 0x29333c,
+  ncWhite = 0xd2d7d5
 const bisHull = 0x7d8992,
   bisMid = 0x5c6872,
   bisRoof = 0x2c343b,
@@ -456,6 +549,10 @@ function smoothstep01(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t)
 }
 const sheer = (x: number) => 1.22 + 0.28 * Math.pow(Math.max(0, (x - 8) / 8), 2)
+const washSheer = (x: number) =>
+  1.22 +
+  0.4 * Math.pow(Math.max(0, (x - 4) / 9.14), 1.9) +
+  0.06 * Math.pow(Math.max(0, (-8.5 - x) / 4.64), 2)
 const bisSheer = (x: number) =>
   1.18 + 0.26 * Math.pow(Math.max(0, (x - 8) / 8), 2)
 const tigerSheer = (x: number) => {
@@ -499,6 +596,36 @@ export const HULL_PROFILES: Record<ShipClass, HullProfile> = {
     rakeFactor: 0.36,
     rakeTop: 1.5,
     rakePow: 5.0,
+  },
+  washington: {
+    stations: [
+      [-13.14, 0.68],
+      [-12.92, 1.02],
+      [-12.3, 1.29],
+      [-10.6, 1.62],
+      [-7.8, 1.87],
+      [-4.4, 1.97],
+      [2.6, 1.98],
+      [4.9, 1.94],
+      [7.2, 1.72],
+      [9.0, 1.34],
+      [11.2, 0.68],
+      [12.4, 0.27],
+      [13.14, 0.012],
+    ],
+    deckSheer: washSheer,
+    halfLength: 13.14,
+    maxHalfBeam: 1.98,
+    maxBeam: 3.96,
+    waterlineHalfBeam: 1.88,
+    maxKeelDepth: -1.5,
+    sternCutStart: -8.5,
+    bowRiseStart: 11.15,
+    bottomY: -0.86,
+    bottomBeamMult: 0.76,
+    rakeFactor: 0.42,
+    rakeTop: 1.62,
+    rakePow: 4.6,
   },
   bismarck: {
     stations: [
@@ -1213,6 +1340,750 @@ export function battleship(slot = 0): ShipModel {
     }
   })
   return { root, turrets, scoutPos: [-14, 2.045, 0.59] }
+}
+
+// ---------------------------------------------------------------------------
+// USS Washington (BB-56 · 1941 North Carolina-class battleship)
+// True scale: 222.1m -> 26.28u (x in [-13.14, +13.14]), maxHalfBeam 1.98u
+// ---------------------------------------------------------------------------
+function buildWashingtonHull(p: Parts) {
+  const prof = HULL_PROFILES.washington
+  const st = prof.stations
+  const L = prof.halfLength
+  const hull: number[] = [],
+    deck: number[] = [],
+    waterway: number[] = []
+  function quad(out: number[], a: Pt, b: Pt, c: Pt, d: Pt) {
+    out.push(...a, ...b, ...c, ...a, ...c, ...d)
+  }
+  function point(x: number, s: number, j: number): Pt {
+    const sy = washSheer(x)
+    const y = [prof.bottomY, -0.03, sy * 0.52, sy - 0.07, sy][j]
+    const rake =
+      (prof.rakeTop - y) * Math.pow(Math.max(0, x / L), prof.rakePow)
+    // Flared bow: the sides pull in toward the waterline while the deck edge stays wide.
+    const flare =
+      1 - [0, 0.12, 0.07, 0, 0][j] * smoothstep01(6.5, 11.5, x)
+    const beam =
+      width(x, st) * [prof.bottomBeamMult, 0.95, 0.987, 1, 0.985][j] * flare
+    return [x - prof.rakeFactor * rake, y, s * beam]
+  }
+  // Teak stops short of the edge; a painted steel waterway finishes the gunwale.
+  const inner = (x: number, s: number): Pt => {
+    const edge = point(x, s, 4)
+    return [edge[0], edge[1], s * Math.max(0, Math.abs(edge[2]) - 0.085)]
+  }
+  for (const s of sides) {
+    for (let i = 1; i < st.length; i++) {
+      const a = st[i - 1][0],
+        b = st[i][0]
+      const count = Math.max(2, Math.ceil((b - a) / 0.5))
+      for (let k = 0; k < count; k++) {
+        const x = T.MathUtils.lerp(a, b, k / count),
+          X = T.MathUtils.lerp(a, b, (k + 1) / count)
+        for (let j = 0; j < 4; j++)
+          quad(
+            hull,
+            point(x, s, j),
+            point(X, s, j),
+            point(X, s, j + 1),
+            point(x, s, j + 1),
+          )
+        const e0 = inner(x, s),
+          e1 = inner(X, s)
+        quad(waterway, point(x, s, 4), point(X, s, 4), e1, e0)
+        quad(deck, e0, e1, [e1[0], e1[1], 0], [e0[0], e0[1], 0])
+        const rail = (u: number, h: number): Pt => {
+          const e = point(u, s, 4)
+          return [e[0], e[1] + h, e[2] * 0.985]
+        }
+        p.rod(ncOcean, rail(x, -0.04), rail(x, 0.16), 0.011)
+        p.rod(ncOcean, rail(x, 0.01), rail(X, 0.01), 0.026)
+        for (const h of [0.085, 0.155])
+          p.rod(ncHaze, rail(x, h), rail(X, h), 0.009)
+      }
+    }
+    // Bollards along the weatherdeck edge.
+    for (const x of [-12.1, -10.2, -8.6, -5.9, 2.7, 5.6, 8.1, 9.7, 11.2]) {
+      const z = s * (width(x, st) - 0.2)
+      const sy = washSheer(x)
+      p.box(ncOcean, x, sy + 0.03, z, 0.3, 0.06, 0.16)
+      for (const dx of [-0.08, 0.08])
+        p.tube(ncDark, x + dx, sy + 0.11, z, 0.043, 0.12)
+    }
+    // Hawsepipe, stockless anchor, chain run and wildcat.
+    const az = (width(11.5, st) - 0.01) * s
+    p.rod(ncDark, [11.24, 1.2, az], [11.62, 0.86, az - 0.05 * s], 0.042)
+    p.rod(
+      ncOcean,
+      [11.32, 0.82, az + 0.02 * s],
+      [11.86, 0.95, az - 0.14 * s],
+      0.05,
+    )
+    p.rod(
+      ncDark,
+      [9.75, washSheer(9.75) + 0.06, s * 0.36],
+      [11.5, washSheer(11.5) + 0.05, s * 0.24],
+      0.042,
+    )
+    p.tube(ncDark, 9.75, washSheer(9.75) + 0.09, s * 0.36, 0.16, 0.18)
+    p.tube(ncHaze, 9.75, washSheer(9.75) + 0.19, s * 0.36, 0.17, 0.04)
+    // Breakwater ahead of Turret 1.
+    p.rod(
+      ncOcean,
+      [9.3, washSheer(9.3) + 0.1, 0],
+      [8.45, washSheer(8.45) + 0.09, s * 1.02],
+      0.062,
+    )
+    p.rod(
+      ncDark,
+      [9.3, washSheer(9.3) + 0.17, 0],
+      [8.45, washSheer(8.45) + 0.16, s * 1.02],
+      0.023,
+    )
+  }
+  for (const x of [-L, L])
+    for (let j = 0; j < 4; j++)
+      quad(
+        hull,
+        point(x, 1, j),
+        point(x, -1, j),
+        point(x, -1, j + 1),
+        point(x, 1, j + 1),
+      )
+  p.surface(hull, 1, 0xffffff)
+  p.surface(deck, 2, 0xffffff)
+  p.surface(waterway, 0, ncDeck)
+}
+
+// Enclosed twin 5"/38 mount. yaw 0 trains to the bow; +/-PI/2 trains outboard.
+function washingtonTwin5Inch(
+  p: Parts,
+  x: number,
+  y: number,
+  z: number,
+  yaw: number,
+) {
+  const c = Math.cos(yaw),
+    sn = Math.sin(yaw)
+  const at = (lx: number, ly: number, lz: number): Pt => [
+    x + lx * c - lz * sn,
+    y + ly,
+    z + lx * sn + lz * c,
+  ]
+  const block = (
+    color: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    l: number,
+    h: number,
+    w: number,
+  ) => {
+    const [bx, by, bz] = at(lx, ly, lz)
+    p.add(new T.BoxGeometry(l, h, w), color, bx, by, bz, 0, -yaw)
+  }
+  p.tube(ncOcean, x, y + 0.04, z, 0.31, 0.08)
+  p.tube(ncDark, x, y + 0.1, z, 0.28, 0.05)
+  // Boxy gunhouse with a sloped face plate.
+  const shell = new T.Shape(
+    (
+      [
+        [-0.34, 0],
+        [0.33, 0],
+        [0.33, 0.2],
+        [0.17, 0.44],
+        [-0.3, 0.44],
+        [-0.34, 0.38],
+      ] as [number, number][]
+    ).map(([u, v]) => new T.Vector2(u, v)),
+  )
+  const house = new T.ExtrudeGeometry(shell, {
+    depth: 0.54,
+    bevelSegments: 1,
+    bevelThickness: 0.012,
+    bevelSize: 0.012,
+  }).translate(0, 0, -0.27)
+  p.add(house, ncHaze, x, y + 0.13, z, 0, -yaw)
+  block(ncDeck, -0.07, 0.59, 0, 0.44, 0.018, 0.52)
+  block(ncOcean, -0.16, 0.615, 0.14, 0.12, 0.05, 0.1)
+  block(ncDark, -0.36, 0.34, 0, 0.02, 0.26, 0.2)
+  for (const dz of [-0.12, 0.12]) {
+    block(ncDark, 0.27, 0.4, dz, 0.12, 0.2, 0.09)
+    p.rod(ncOcean, at(0.26, 0.41, dz), at(0.55, 0.47, dz), 0.042)
+    p.rod(ncHaze, at(0.5, 0.46, dz), at(1.02, 0.57, dz), 0.029)
+  }
+}
+
+// Quad 40mm mount in a round splinter tub, trained outboard.
+function washingtonQuad40(p: Parts, x: number, y: number, z: number) {
+  const s = Math.sign(z)
+  const wall = new T.CylinderGeometry(0.31, 0.31, 0.26, 20, 1, true)
+  p.add(wall, ncHaze, x, y + 0.13, z)
+  p.tube(ncDeck, x, y + 0.03, z, 0.305, 0.05)
+  p.add(
+    new T.TorusGeometry(0.31, 0.014, 6, 20),
+    ncOcean,
+    x,
+    y + 0.26,
+    z,
+    Math.PI / 2,
+  )
+  p.tube(ncDark, x, y + 0.14, z, 0.12, 0.2)
+  p.box(ncOcean, x, y + 0.31, z, 0.34, 0.15, 0.2)
+  for (const dx of [-0.125, -0.055, 0.055, 0.125]) {
+    p.rod(
+      ncDark,
+      [x + dx, y + 0.34, z + s * 0.06],
+      [x + dx, y + 0.56, z + s * 0.56],
+      0.015,
+    )
+    p.rod(
+      ncDark,
+      [x + dx, y + 0.53, z + s * 0.49],
+      [x + dx, y + 0.57, z + s * 0.58],
+      0.022,
+    )
+  }
+}
+
+// Mk 37 secondary-battery director with its Mk 4 radar frame on the roof.
+function washingtonMk37(p: Parts, x: number, foot: number, y: number, s: number) {
+  p.tube(ncOcean, x, (foot + y) / 2, 0, 0.25, y - foot)
+  p.tube(ncDark, x, y + 0.02, 0, 0.27, 0.05)
+  p.slab(ncHaze, x, y + 0.2, 0, 0.5, 0.31, 0.5, 0.08)
+  p.slab(ncDeck, x, y + 0.37, 0, 0.44, 0.025, 0.44, 0.08)
+  p.box(glass, x + s * 0.262, y + 0.25, 0, 0.02, 0.07, 0.24)
+  // Optical rangefinder arms reach out on both beams.
+  p.add(
+    new T.CylinderGeometry(0.05, 0.05, 0.82, 10),
+    ncOcean,
+    x,
+    y + 0.24,
+    0,
+    Math.PI / 2,
+  )
+  for (const z of [-0.12, 0.12])
+    p.rod(ncDark, [x, y + 0.36, z], [x, y + 0.56, z], 0.018)
+  for (const dy of [0.5, 0.63])
+    p.box(ncWhite, x + s * 0.03, y + dy, 0, 0.07, 0.09, 0.46)
+  for (const dz of [-0.23, 0, 0.23])
+    p.box(ncDark, x + s * 0.02, y + 0.565, dz, 0.05, 0.24, 0.02)
+}
+
+// Mk 38 main-battery director with its Mk 3 fire-control radar.
+function washingtonMk38(p: Parts, x: number, y: number, s: number) {
+  p.tube(ncDark, x, y + 0.05, 0, 0.27, 0.1)
+  p.slab(ncHaze, x, y + 0.24, 0, 0.6, 0.28, 0.56, 0.07)
+  p.slab(ncDeck, x, y + 0.395, 0, 0.54, 0.025, 0.5, 0.07)
+  p.add(
+    new T.CylinderGeometry(0.062, 0.062, 1.2, 12),
+    ncOcean,
+    x - s * 0.06,
+    y + 0.25,
+    0,
+    Math.PI / 2,
+  )
+  for (const z of [-0.6, 0.6])
+    p.box(ncDark, x - s * 0.06, y + 0.25, z, 0.13, 0.12, 0.05)
+  p.box(ncDark, x, y + 0.44, 0, 0.1, 0.08, 0.2)
+  p.box(ncWhite, x + s * 0.05, y + 0.53, 0, 0.09, 0.14, 0.62)
+  for (let i = -3; i <= 3; i++)
+    p.box(ncDark, x + s * 0.1, y + 0.53, i * 0.085, 0.014, 0.12, 0.014)
+}
+
+// SG surface-search set: a small curved reflector on a turning post.
+function washingtonSG(p: Parts, x: number, y: number) {
+  p.tube(ncDark, x, y + 0.09, 0, 0.045, 0.18)
+  p.tube(ncOcean, x, y + 0.2, 0, 0.075, 0.07)
+  const dish = new T.CylinderGeometry(0.27, 0.27, 0.17, 16, 1, true, Math.PI, Math.PI)
+    .scale(0.55, 1, 1)
+    .translate(0.1, 0, 0)
+  p.add(dish, ncWhite, x, y + 0.34, 0)
+  for (const dy of [-0.085, 0.085])
+    p.rod(ncDark, [x + 0.1, y + 0.34 + dy, -0.27], [x + 0.1, y + 0.34 + dy, 0.27], 0.011)
+  p.rod(ncDark, [x - 0.04, y + 0.34, 0], [x + 0.2, y + 0.34, 0], 0.014)
+  p.box(ncDark, x + 0.2, y + 0.34, 0, 0.04, 0.06, 0.12)
+}
+
+// CXAM air-search "bedspring": open frame, wire grid and rows of dipoles.
+function washingtonCXAM(p: Parts, x: number, y: number) {
+  const { box, rod } = p
+  const w = 1.24,
+    h = 0.84
+  for (const z of [-w / 2, 0, w / 2]) box(ncHaze, x, y, z, 0.06, h, 0.036)
+  for (const dy of [-h / 2, 0, h / 2])
+    box(ncHaze, x, y + dy, 0, 0.06, 0.036, w + 0.04)
+  for (let i = -7; i <= 7; i++)
+    if (i % 7) box(ncDark, x - 0.02, y, i * (w / 15), 0.018, h, 0.013)
+  for (let j = -4; j <= 4; j++)
+    if (j % 4) box(ncDark, x - 0.02, y + j * (h / 9), 0, 0.018, 0.013, w)
+  for (let i = -3; i <= 3; i++)
+    for (const dy of [-0.3, -0.12, 0.12, 0.3]) {
+      const z = i * 0.165
+      box(ncWhite, x + 0.07, y + dy, z, 0.1, 0.013, 0.013)
+      box(ncWhite, x + 0.12, y + dy, z, 0.016, 0.016, 0.115)
+    }
+  for (const s of sides)
+    for (const dy of [-0.3, 0.3])
+      rod(ncOcean, [x - 0.2, y, 0], [x - 0.02, y + dy, s * 0.42], 0.018)
+}
+
+function washingtonSuperstructure(p: Parts) {
+  const { box, tube, slab, rod } = p
+  // Two-tier deckhouse: wide lower house, narrower upper house.
+  slab(ncHaze, -1.25, 1.5, 0, 8.9, 0.56, 2.24, 0.42)
+  slab(ncDeck, -1.25, 1.8, 0, 9.02, 0.045, 2.36, 0.42)
+  slab(ncHaze, -1.0, 2.01, 0, 7.5, 0.4, 1.34, 0.28)
+  slab(ncDeck, -1.0, 2.23, 0, 7.62, 0.045, 1.46, 0.28)
+
+  const door = (x: number, y: number, z: number) => {
+    const s = Math.sign(z)
+    box(ncDark, x, y, z, 0.15, 0.3, 0.024)
+    box(ncOcean, x, y, z + s * 0.016, 0.12, 0.27, 0.018)
+    box(ncWhite, x + 0.035, y, z + s * 0.029, 0.02, 0.05, 0.014)
+  }
+  // Oval life float lashed flat against a bulkhead.
+  const raft = (x: number, y: number, z: number) => {
+    p.add(
+      new T.TorusGeometry(0.13, 0.036, 6, 16).scale(1.45, 1, 1),
+      ncWhite,
+      x,
+      y,
+      z,
+    )
+    for (const dx of [-0.07, 0, 0.07])
+      box(ncDark, x + dx, y, z, 0.012, 0.2, 0.012)
+  }
+  for (const s of sides) {
+    for (const x of [2.55, 1.2, 0.0, -1.4, -2.6, -4.0, -4.75])
+      door(x, 1.5, s * 1.142)
+    for (const x of [0.62, -1.95, -4.4]) {
+      box(ncOcean, x, 1.52, s * 1.145, 0.34, 0.24, 0.04)
+      for (let j = 0; j < 4; j++)
+        box(ncDark, x, 1.445 + j * 0.05, s * 1.168, 0.3, 0.02, 0.018)
+    }
+    for (const x of [1.3, -1.35, -2.85, -4.2]) door(x, 2.01, s * 0.692)
+    for (const x of [-0.35, -2.3]) raft(x, 1.53, s * 1.175)
+    for (const x of [-0.1, -1.15, -3.95]) raft(x, 2.02, s * 0.72)
+    // Guard rails around both deckhouse roofs.
+    for (const [a, b, y, z] of [
+      [-5.35, 2.85, 1.82, 1.15],
+      [-4.5, 2.5, 2.25, 0.7],
+    ]) {
+      const n = Math.round((b - a) / 0.42)
+      for (let i = 0; i <= n; i++) {
+        const x = a + ((b - a) * i) / n
+        rod(ncHaze, [x, y, s * z], [x, y + 0.15, s * z], 0.009)
+      }
+      for (const h of [0.08, 0.15])
+        rod(ncHaze, [a, y + h, s * z], [b, y + h, s * z], 0.009)
+    }
+  }
+
+  // Armored conning tower and forward Mk 37 director stepped ahead of the bridge.
+  tube(ncHaze, 2.86, 2.32, 0, 0.3, 1.02)
+  tube(ncDark, 2.86, 2.72, 0, 0.306, 0.05)
+  slab(ncDeck, 2.84, 2.85, 0, 0.58, 0.045, 0.72, 0.12)
+  washingtonMk37(p, 2.86, 2.85, 3.06, 1)
+
+  // Tall, square, block-on-block tower bridge.
+  const tower: [number, number, number, number, number, boolean][] = [
+    // x, y-center, length, height, width, glazed
+    [1.86, 2.54, 1.36, 0.6, 1.4, false],
+    [1.8, 3.12, 1.2, 0.56, 1.26, false],
+    [1.8, 3.66, 1.12, 0.5, 1.18, true],
+    [1.72, 4.26, 0.84, 0.72, 0.84, false],
+    [1.72, 4.82, 0.92, 0.38, 0.94, true],
+  ]
+  for (const [x, y, l, h, w, glazed] of tower) {
+    const top = y + h / 2
+    slab(ncHaze, x, y, 0, l, h, w, 0.045)
+    slab(ncDeck, x, top + 0.02, 0, l + 0.14, 0.045, w + 0.16, 0.05)
+    // Square corner stiffeners reinforce the boxy look.
+    for (const sx of sides)
+      for (const sz of sides)
+        box(
+          ncOcean,
+          x + sx * (l / 2 - 0.03),
+          y,
+          sz * (w / 2 + 0.012),
+          0.045,
+          h - 0.03,
+          0.026,
+        )
+    if (!glazed) {
+      // Portholes run through to both beams.
+      for (const dx of [-0.2, 0.04, 0.28])
+        p.add(
+          new T.CylinderGeometry(0.036, 0.036, w + 0.05, 10),
+          ncDark,
+          x + dx,
+          y + 0.08,
+          0,
+          Math.PI / 2,
+        )
+      continue
+    }
+    // Wrap-around windows set in individual steel frames.
+    const wy = top - 0.15,
+      wh = 0.13
+    slab(glass, x, wy, 0, l + 0.02, wh, w + 0.02, 0.045)
+    for (const dy of [-wh / 2 - 0.012, wh / 2 + 0.012])
+      slab(ncOcean, x, wy + dy, 0, l + 0.045, 0.02, w + 0.045, 0.045)
+    const nl = Math.round(l / 0.15),
+      nw = Math.round(w / 0.15)
+    for (const s of sides) {
+      for (let i = 0; i <= nl; i++)
+        box(
+          ncHaze,
+          x - l / 2 + (l * i) / nl,
+          wy,
+          s * (w / 2 + 0.02),
+          0.026,
+          wh + 0.03,
+          0.03,
+        )
+      for (let i = 0; i <= nw; i++)
+        box(
+          ncHaze,
+          x + s * (l / 2 + 0.02),
+          wy,
+          -w / 2 + (w * i) / nw,
+          0.03,
+          wh + 0.03,
+          0.026,
+        )
+    }
+  }
+  // Open lookout wings on the navigating-bridge level.
+  for (const s of sides) {
+    box(ncDeck, 1.98, 3.43, s * 0.84, 0.6, 0.045, 0.56)
+    box(ncHaze, 1.98, 3.53, s * 1.105, 0.6, 0.17, 0.025)
+    for (const dx of [-0.3, 0.3])
+      box(ncHaze, 1.98 + dx, 3.53, s * 0.85, 0.025, 0.17, 0.52)
+    rod(ncOcean, [1.98, 3.41, s * 1.06], [1.98, 3.02, s * 0.64], 0.026)
+    tube(ncDark, 2.08, 3.58, s * 0.95, 0.03, 0.26)
+    p.add(
+      new T.CylinderGeometry(0.032, 0.032, 0.24, 8),
+      ncWhite,
+      2.12,
+      3.73,
+      s * 0.95,
+      0,
+      0,
+      Math.PI / 2,
+    )
+    // Signal lamps on the upper platform.
+    tube(ncDark, 1.42, 4.06, s * 0.52, 0.022, 0.24)
+    p.add(
+      new T.CylinderGeometry(0.075, 0.075, 0.1, 14),
+      ncWhite,
+      1.42,
+      4.22,
+      s * 0.54,
+      Math.PI / 2,
+    )
+    raft(1.72, 2.52, s * 0.745)
+  }
+  washingtonMk38(p, 1.72, 5.05, 1)
+  // SG radar bracketed to the forward face of the tower, as fitted in 1942.
+  box(ncDeck, 2.36, 4.52, 0, 0.46, 0.04, 0.4)
+  for (const s of sides)
+    rod(ncOcean, [2.14, 4.16, s * 0.14], [2.54, 4.5, s * 0.14], 0.02)
+  washingtonSG(p, 2.42, 4.54)
+
+  // Foremast stands between the tower and the first funnel, carrying CXAM.
+  const mast = (x: number, foot: number, top: number, yard: number, w: number) => {
+    tube(ncOcean, x, (foot + top) / 2, 0, 0.066, top - foot, 0, 0.04)
+    for (const s of sides) {
+      rod(ncOcean, [x - 0.2, foot, s * 0.24], [x, foot + (top - foot) * 0.72, 0], 0.028)
+      rod(ncDark, [x, yard, s * w], [x, top - 0.06, 0], 0.008)
+      for (const dz of [0.45, 0.75, 1])
+        rod(ncDark, [x, yard, s * w * dz], [x - 0.05, foot + 0.12, s * 0.5 * dz], 0.005)
+    }
+    box(ncHaze, x, yard, 0, 0.045, 0.045, w * 2)
+    box(ncHaze, x, yard - 0.42, 0, 0.036, 0.036, w * 1.2)
+  }
+  mast(0.98, 2.25, 5.72, 5.34, 0.86)
+  slab(ncDeck, 0.98, 5.74, 0, 0.34, 0.035, 0.34, 0.06)
+  tube(ncDark, 0.98, 5.86, 0, 0.055, 0.24)
+  washingtonCXAM(p, 1.16, 6.2)
+  rod(ncDark, [0.98, 5.9, 0], [0.98, 6.94, 0], 0.014)
+
+  // Two slim, nearly upright funnels standing close together.
+  for (const fx of [0.2, -1.55]) {
+    slab(ncOcean, fx, 2.42, 0, 1.12, 0.36, 0.86, 0.2)
+    const stackX = (y: number) => fx - (y - 2.4) * 0.05
+    for (const [y, r, depth, col] of [
+      [3.22, 1, 1.36, ncHaze],
+      [3.94, 1.05, 0.07, ncOcean],
+      [4.1, 1, 0.28, ncHaze],
+      [4.3, 1.05, 0.14, ncDark],
+      [4.376, 0.88, 0.02, 0x0c1115],
+    ]) {
+      const stack = new T.CylinderGeometry(0.31 * r, 0.31 * r, depth, 28)
+      stack.scale(1.42, 1, 1)
+      p.add(stack, col, stackX(y), y, 0, 0, 0, 0.05)
+    }
+    for (const y of [2.78, 3.1, 3.42]) {
+      const band = new T.CylinderGeometry(0.317, 0.317, 0.022, 28)
+      band.scale(1.42, 1, 1)
+      p.add(band, ncOcean, stackX(y), y, 0, 0, 0, 0.05)
+    }
+    for (const s of sides) {
+      rod(
+        ncOcean,
+        [stackX(2.6) + 0.3, 2.6, s * 0.24],
+        [stackX(4.16) + 0.3, 4.16, s * 0.24],
+        0.03,
+      )
+      for (let j = 0; j < 11; j++)
+        box(ncWhite, stackX(2.7 + j * 0.13) - 0.14, 2.7 + j * 0.13, s * 0.312, 0.16, 0.014, 0.02)
+    }
+    for (let i = -2; i <= 2; i++)
+      box(ncOcean, stackX(4.4) + i * 0.14, 4.395, 0, 0.022, 0.03, 0.5)
+  }
+
+  // Mainmast behind the second funnel with a second search set.
+  mast(-2.58, 2.25, 4.98, 4.62, 0.72)
+  slab(ncDeck, -2.58, 5.0, 0, 0.3, 0.035, 0.3, 0.06)
+  washingtonSG(p, -2.58, 5.02)
+
+  // Aft control tower: square again, with the after Mk 38 and Mk 37 directors.
+  for (const [x, y, l, h, w] of [
+    [-3.6, 2.54, 1.2, 0.6, 1.14],
+    [-3.6, 3.06, 0.86, 0.46, 0.84],
+  ]) {
+    slab(ncHaze, x, y, 0, l, h, w, 0.045)
+    slab(ncDeck, x, y + h / 2 + 0.02, 0, l + 0.12, 0.045, w + 0.14, 0.05)
+    for (const s of sides) door(x + 0.18, y - 0.06, s * (w / 2 + 0.02))
+  }
+  washingtonMk38(p, -3.6, 3.31, -1)
+  washingtonMk37(p, -4.86, 1.82, 2.42, -1)
+
+  for (const s of sides) {
+    // Ten twin 5-inch mounts: three per side on the main deck, two per side one level up.
+    for (const [x, lead] of [
+      [1.95, 0.24],
+      [-0.7, 0],
+      [-3.35, -0.24],
+    ])
+      washingtonTwin5Inch(p, x, 1.23, s * 1.52, s * (Math.PI / 2 - lead))
+    for (const [x, lead] of [
+      [0.62, 0.12],
+      [-2.02, -0.12],
+    ]) {
+      tube(ncHaze, x, 1.53, s * 1.06, 0.34, 0.64)
+      tube(ncDeck, x, 1.84, s * 1.06, 0.4, 0.05)
+      washingtonTwin5Inch(p, x, 1.86, s * 1.06, s * (Math.PI / 2 - lead))
+    }
+    // Quad 40mm tubs on the main deck and deckhouse roof.
+    washingtonQuad40(p, 3.5, 1.23, s * 1.5)
+    washingtonQuad40(p, 2.6, 1.83, s * 0.82)
+    washingtonQuad40(p, -4.85, 1.23, s * 1.5)
+    washingtonQuad40(p, -4.72, 1.83, s * 0.78)
+    // Single 20mm guns with shields along the open decks.
+    for (const x of [10.1, 9.55, -8.95, -9.5]) {
+      const y = washSheer(x),
+        z = s * (width(x, HULL_PROFILES.washington.stations) - 0.34)
+      tube(ncOcean, x, y + 0.11, z, 0.035, 0.22)
+      box(ncHaze, x, y + 0.25, z + s * 0.04, 0.2, 0.16, 0.018)
+      rod(ncDark, [x, y + 0.25, z], [x, y + 0.36, z + s * 0.32], 0.012)
+    }
+    // Ship's boats on cradles, served by a lattice boat crane.
+    for (const x of [-0.7, -3.3]) {
+      const z = s * 0.95
+      for (const dx of [-0.24, 0.24]) box(ncDark, x + dx, 1.87, z, 0.05, 0.1, 0.24)
+      slab(ncHaze, x, 1.98, z, 0.86, 0.13, 0.27, 0.12)
+      slab(ncWhite, x, 2.06, z, 0.74, 0.03, 0.2, 0.09)
+      box(ncOcean, x - 0.12, 2.12, z, 0.26, 0.1, 0.16)
+    }
+    const foot: Pt = [-1.42, 1.83, s * 0.98],
+      tip: Pt = [-0.42, 2.92, s * 1.3]
+    tube(ncOcean, foot[0], 2.18, foot[2], 0.055, 0.72)
+    const head: Pt = [foot[0], 2.54, foot[2]],
+      heel: Pt = [foot[0], 2.06, foot[2]]
+    rod(ncHaze, heel, tip, 0.022)
+    rod(ncHaze, head, tip, 0.016)
+    const mix = (a: Pt, b: Pt, t: number): Pt => [
+      a[0] + (b[0] - a[0]) * t,
+      a[1] + (b[1] - a[1]) * t,
+      a[2] + (b[2] - a[2]) * t,
+    ]
+    for (let j = 0; j < 5; j++)
+      rod(ncOcean, mix(heel, tip, j / 5), mix(head, tip, (j + 0.5) / 5), 0.01)
+    rod(ncDark, tip, [tip[0], 2.62, tip[2]], 0.007)
+  }
+}
+
+function washingtonGunhouse(mat: T.MeshStandardMaterial) {
+  const p = pieces(mat)
+  const { tube, box, slab, rod } = p
+  tube(ncOcean, 0, 0.14, 0, 0.9, 0.31)
+  tube(ncDark, 0, 0.3, 0, 0.92, 0.07)
+  tube(ncHaze, 0, 0.355, 0, 0.9, 0.055)
+  // Broad three-gun house: long flat sides, steep face, square overhanging rear.
+  const profile: [number, number][] = [
+    [-1.12, 0.78],
+    [-1.0, 0.9],
+    [0.62, 0.9],
+    [1.05, 0.76],
+    [1.05, -0.76],
+    [0.62, -0.9],
+    [-1.0, -0.9],
+    [-1.12, -0.78],
+  ]
+  const top = (i: number): Pt => [
+    profile[i][0] * 0.88 - 0.12,
+    0.98,
+    profile[i][1] * 0.95,
+  ]
+  const base = (i: number): Pt => [profile[i][0], 0.36, profile[i][1]]
+  const verts: number[] = []
+  for (let i = 0; i < 8; i++) {
+    const j = (i + 1) % 8
+    verts.push(
+      ...base(i),
+      ...base(j),
+      ...top(i),
+      ...top(i),
+      ...base(j),
+      ...top(j),
+    )
+    verts.push(...top(i), ...top(j), -0.12, 0.98, 0)
+  }
+  p.surface(verts, 0, ncHaze)
+  slab(ncDeck, -0.18, 1.0, 0, 1.74, 0.024, 1.62, 0.12)
+  for (const s of sides) {
+    // Rangefinder ear, sight ports, roof hatch and ventilators.
+    slab(ncHaze, -0.72, 0.76, s * 0.93, 0.42, 0.25, 0.22, 0.04)
+    box(glass, -0.72, 0.79, s * 1.056, 0.26, 0.085, 0.02)
+    box(ncOcean, 0.12, 0.72, s * 0.9, 0.24, 0.13, 0.05)
+    box(glass, 0.14, 0.73, s * 0.93, 0.14, 0.05, 0.016)
+    tube(ncOcean, -0.42, 1.035, s * 0.48, 0.13, 0.05)
+    for (const dx of [-0.8, -0.1, 0.2])
+      box(ncHaze, dx, 1.035, s * 0.7, 0.13, 0.045, 0.09)
+    // Side ladder rungs, grab rail and rear hatch.
+    for (const dy of [0.45, 0.55, 0.65, 0.75, 0.85])
+      box(ncDark, -0.36, dy, s * 0.91, 0.15, 0.018, 0.03)
+    rod(ncWhite, [-0.42, 0.935, s * 0.885], [0.5, 0.935, s * 0.885], 0.012)
+    box(ncDark, -1.115, 0.65, s * 0.32, 0.03, 0.36, 0.18)
+    box(ncOcean, -1.13, 0.65, s * 0.32, 0.022, 0.32, 0.14)
+    rod(ncOcean, [-0.86, 1.045, s * 0.28], [0.5, 1.045, s * 0.28], 0.012)
+  }
+  const barrelZ = [-0.5, 0, 0.5]
+  for (const z of barrelZ) box(ncDark, 0.93, 0.66, z, 0.2, 0.48, 0.34)
+
+  // Bags stay on `guns`; each barrel slides back through its own bag along local -X.
+  const bags = pieces(mat)
+  const barrelObjs: T.Object3D[] = []
+  for (const z of barrelZ) {
+    bags.tube(ncDark, 0.16, 0, z, 0.2, 0.4, -Math.PI / 2, 0.158)
+    const barrel = pieces(mat)
+    for (const [x, l, r, tip, c] of [
+      [0.55, 0.94, 0.138, 0.12, ncOcean],
+      [1.03, 0.05, 0.132, 0.132, ncDark],
+      [1.73, 1.4, 0.112, 0.084, ncHaze],
+      [2.44, 0.05, 0.093, 0.093, ncOcean],
+      [2.468, 0.012, 0.066, 0.066, 0x10161a],
+    ])
+      barrel.tube(c, x, 0, z, r, l, -Math.PI / 2, tip)
+    const slide = new T.Group()
+    slide.add(barrel.build())
+    barrelObjs.push(slide)
+  }
+  const group = new T.Group()
+  group.add(p.build())
+  const guns = new T.Group()
+  guns.position.set(0.94, 0.66, 0)
+  guns.rotation.z = 0.115
+  guns.add(bags.build(), ...barrelObjs)
+  group.add(guns)
+  return {
+    group,
+    guns,
+    barrelObjs,
+    muzzle: [2.475, 0, 0] as [number, number, number],
+    barrels: barrelZ,
+  }
+}
+
+export function washington(): ShipModel {
+  const mat = navalFinish('washington')
+  const root = new T.Group()
+  // Constant height span: the hull sheet is painted in true height, so its bands stay level.
+  const p = pieces(mat, 4.1, () => 1.62, 26.28, 0.38)
+  buildWashingtonHull(p)
+  washingtonSuperstructure(p)
+  // Raised barbette for superfiring Turret 2.
+  p.tube(ncOcean, 4.55, 1.57, 0, 0.9, 0.72)
+
+  // Two stern catapults with the aircraft crane between them.
+  const catY = washSheer(-11.6)
+  for (const s of sides) {
+    const z = s * 0.72
+    p.tube(ncOcean, -11.6, catY + 0.12, z, 0.24, 0.24)
+    p.tube(ncDark, -11.6, catY + 0.25, z, 0.26, 0.04)
+    for (const dz of [-0.08, 0.08]) {
+      p.box(ncHaze, -11.6, catY + 0.38, z + dz, 2.5, 0.035, 0.035)
+      p.box(ncOcean, -11.6, catY + 0.28, z + dz, 2.3, 0.03, 0.03)
+      for (let i = 0; i < 10; i++) {
+        const x = -12.7 + i * 0.22
+        p.rod(
+          ncOcean,
+          [x, catY + (i % 2 ? 0.28 : 0.38), z + dz],
+          [x + 0.22, catY + (i % 2 ? 0.38 : 0.28), z + dz],
+          0.012,
+        )
+      }
+    }
+    for (let i = 0; i < 9; i++)
+      p.box(ncDark, -12.72 + i * 0.28, catY + 0.38, z, 0.035, 0.025, 0.2)
+  }
+  // Aircraft cradle on the starboard catapult.
+  p.box(ncDark, -11.6, catY + 0.45, 0.72, 0.42, 0.1, 0.14)
+  const craneX = -12.72,
+    craneY = washSheer(craneX)
+  const boomTip: Pt = [-11.05, 3.0, -0.98]
+  p.tube(ncOcean, craneX, craneY + 0.4, 0, 0.1, 0.8)
+  p.rod(ncHaze, [craneX, craneY + 0.7, 0], [craneX, craneY + 1.75, 0], 0.042)
+  p.rod(ncHaze, [craneX, craneY + 0.55, 0], boomTip, 0.03)
+  p.rod(ncHaze, [craneX, craneY + 0.85, 0], boomTip, 0.022)
+  p.rod(ncDark, [craneX, craneY + 1.75, 0], boomTip, 0.01)
+  for (let j = 0; j < 8; j++) {
+    const at = (t: number, lift: number): Pt => [
+      T.MathUtils.lerp(craneX, boomTip[0], t),
+      T.MathUtils.lerp(craneY + lift, boomTip[1], t),
+      boomTip[2] * t,
+    ]
+    p.rod(ncOcean, at(j / 8, 0.55), at((j + 0.5) / 8, 0.85), 0.011)
+    p.rod(ncOcean, at((j + 0.5) / 8, 0.85), at((j + 1) / 8, 0.55), 0.011)
+  }
+  p.rod(ncDark, boomTip, [boomTip[0], 2.62, boomTip[2]], 0.008)
+  p.tube(ncOcean, boomTip[0], 2.58, boomTip[2], 0.045, 0.07)
+
+  // Plain blue-and-white naval ensign, no emblems.
+  p.tube(ncOcean, -13.02, 1.96, 0, 0.024, 1.36)
+  p.box(0x1f4f86, -13.31, 2.42, 0, 0.56, 0.33, 0.018)
+  p.box(ncWhite, -13.31, 2.42, 0, 0.562, 0.07, 0.021)
+  root.add(p.build())
+
+  // 2 fore + 1 aft triple 16"/45 turrets, matching SHIP_STATS.washington.
+  const specs: [number, number, boolean][] = [
+    [6.95, 1.24, true],
+    [4.55, 1.92, true],
+    [-7.3, 1.22, false],
+  ]
+  const turrets: TurretRig[] = specs.map(([x, y, fore]) => {
+    const { group, ...rig } = washingtonGunhouse(mat)
+    group.position.set(x, y, 0)
+    const restYaw = fore ? 0 : Math.PI
+    group.rotation.y = restYaw
+    root.add(group)
+    return { obj: group, ...rig, restYaw, arcLimit: 1.96, fore }
+  })
+  return { root, turrets, scoutPos: [-11.6, 2.08, 0.72] }
 }
 
 const bisStations = HULL_PROFILES.bismarck.stations
@@ -2680,6 +3551,8 @@ export function asashio(): ShipModel {
 
 export function createShip(kind: ShipClass, tint = 0): ShipModel {
   switch (kind) {
+    case 'washington':
+      return washington()
     case 'bismarck':
       return bismarck()
     case 'tiger':

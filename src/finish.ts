@@ -61,7 +61,91 @@ function runoff(
   ctx.fillRect(x - radius, y, radius * 2, length)
 }
 
+// Bow (and Iowa's stern) numerals are painted for the starboard side. Each window
+// [min, max] in hull-texture pixels is mirrored in the shader so port reads correctly.
+type NumeralWindow = [number, number]
+const NO_NUMERAL: NumeralWindow = [0, 0]
+const NUMERAL_WINDOWS: Partial<
+  Record<ShipClass, { bow: NumeralWindow; stern: NumeralWindow }>
+> = {
+  iowa: { bow: [3676, 3796], stern: [124, 216] },
+  washington: { bow: [3566, 3690], stern: NO_NUMERAL },
+}
+
 function hullPaint(kind: ShipClass) {
+  if (kind === 'washington') {
+    // 1941-42 US Navy graded finish: navy-blue lower hull, thin ocean-gray step, haze-gray above.
+    // ship.ts maps this sheet in true height (y -0.38..1.62), so every band runs level with the sea.
+    return surface(4096, 256, 5641, (ctx, r) => {
+      const row = (y: number) => (1 - (y + 0.38) / 2) * 256
+      const band = (top: number, bottom: number, c0: string, c1: string) => {
+        const g = ctx.createLinearGradient(0, row(top), 0, row(bottom))
+        g.addColorStop(0, c0)
+        g.addColorStop(1, c1)
+        ctx.fillStyle = g
+        ctx.fillRect(0, row(top), 4096, row(bottom) - row(top) + 1)
+      }
+      band(1.62, 0.74, '#a3b0b8', '#93a1ab')
+      band(0.74, 0.64, '#687a89', '#617382')
+      band(0.64, 0.13, '#3d5168', '#33465b')
+      band(0.13, -0.27, '#141a20', '#10151a')
+      band(-0.27, -0.38, '#6a302a', '#5a2621')
+      ctx.save()
+      ctx.globalAlpha = 0.44
+      plates(ctx, r, 40, 188)
+      ctx.restore()
+      for (let x = 0; x < 4096; x += 2 + r() * 6) {
+        runoff(
+          ctx,
+          x,
+          row(1.24),
+          22 + r() * 80,
+          1 + r() * 3,
+          r() < 0.5 ? '#1c2c3b0d' : '#f2f8fb10',
+        )
+        runoff(
+          ctx,
+          x,
+          row(0.3) + r() * 14,
+          20,
+          r() * 5,
+          r() < 0.5 ? '#13202c36' : '#a9c2c920',
+        )
+      }
+      // Scuppers just below the level midship deck edge.
+      for (let x = 330; x < 3420; x += 104 + Math.round(r() * 52)) {
+        ctx.fillStyle = '#29343d'
+        ctx.fillRect(x - 6, row(1.06), 12, 4)
+        ctx.fillStyle = '#c3cdd2'
+        ctx.fillRect(x - 6, row(1.06) - 2, 12, 2)
+        runoff(ctx, x, row(1.06) + 4, 12 + r() * 20, 2.6, '#30414f30')
+      }
+      for (const [ox, oy, olen] of [
+        [1130, 1.02, 22],
+        [2510, 1.02, 26],
+        [3795, 0.98, 20],
+      ]) {
+        runoff(ctx, ox, row(oy), olen, 4, '#6a3d283a')
+        runoff(ctx, ox - 1, row(oy), olen * 0.8, 1.7, '#90502a70')
+      }
+      for (let j = 0; j < 460; j++) {
+        ctx.fillStyle = r() < 0.5 ? '#2a394638' : '#dbe4e834'
+        ctx.fillRect(r() * 4096, r() * 200, r() * 3.2, 1)
+      }
+      // White bow "56". Texels are narrower than tall here, so widen the glyphs to keep them square.
+      const [from, to] = NUMERAL_WINDOWS.washington!.bow
+      ctx.save()
+      ctx.translate((from + to) / 2, row(0.86))
+      ctx.scale(4096 / 26.28 / 128, 1)
+      ctx.font = '900 70px Arial, sans-serif'
+      ctx.textAlign = 'center'
+      ctx.fillStyle = '#1b2733'
+      ctx.fillText('56', 3, 3)
+      ctx.fillStyle = '#f0f0ea'
+      ctx.fillText('56', 0, 0)
+      ctx.restore()
+    })
+  }
   if (kind === 'tiger') {
     // 1959 postwar Royal Navy Weatherwork light gray with crisp boot-topping & clean lower red-oxide hint.
     return surface(4096, 256, 1959, (ctx, r) => {
@@ -333,6 +417,41 @@ function hullPaint(kind: ShipClass) {
   })
 }
 function timber(kind: ShipClass) {
+  if (kind === 'washington') {
+    // Warm teak planking laid fore-and-aft, caulked seams, contact shadows under the fittings.
+    return surface(4096, 512, 1641, (ctx, r) => {
+      ctx.fillStyle = '#4a4438'
+      ctx.fillRect(0, 0, 4096, 512)
+      for (let z = 0; z < 512; z += 7) {
+        for (let x = -Math.floor(140 * r()); x < 4096; x += 146) {
+          const c = 134 + Math.floor(r() * 32)
+          ctx.fillStyle = 'rgb(' + c + ',' + (c - 17) + ',' + (c - 42) + ')'
+          ctx.fillRect(x, z, 145, 6)
+          ctx.fillStyle = '#ecd9ab4a'
+          ctx.fillRect(x, z, 145, 1)
+          ctx.fillStyle = '#2e261a80'
+          ctx.fillRect(x + 3, z + 3, 1.5, 1.5)
+        }
+      }
+      ctx.save()
+      ctx.scale(4096 / 26.28, 512 / 4.1)
+      ctx.translate(13.14, 2.05)
+      for (const x of [6.95, 4.55, -7.3]) {
+        const g = ctx.createRadialGradient(x, 0, 0.84, x, 0, 1.4)
+        g.addColorStop(0, '#17191ce8')
+        g.addColorStop(1, '#24211c00')
+        ctx.fillStyle = g
+        ctx.fillRect(x - 1.42, -1.42, 2.84, 2.84)
+      }
+      ctx.shadowColor = '#17191c'
+      ctx.shadowBlur = 44
+      ctx.fillStyle = '#25272a'
+      ctx.beginPath()
+      ctx.roundRect(-5.65, -1.1, 8.8, 2.2, 0.55)
+      ctx.fill()
+      ctx.restore()
+    })
+  }
   if (kind === 'tiger') {
     // 1959 Royal Navy clean dark steel weatherdeck (#444d54) with pale non-skid walkways.
     return surface(4096, 512, 5920, (ctx, r) => {
@@ -496,6 +615,7 @@ export function navalFinish(kind: ShipClass = 'iowa') {
   const hull = hullPaint(kind),
     deck = timber(kind),
     steel = (sharedSteel ??= steelPaint())
+  const numerals = NUMERAL_WINDOWS[kind]
   mat.customProgramCacheKey = () => 'naval-' + kind
   mat.onBeforeCompile = (shader) => {
     const vary =
@@ -504,7 +624,11 @@ export function navalFinish(kind: ShipClass = 'iowa') {
       hull: { value: hull },
       deck: { value: deck },
       steel: { value: steel },
-      flipNumeral: { value: kind === 'iowa' ? 1 : 0 },
+      flipNumeral: { value: numerals ? 1 : 0 },
+      bowNumeral: { value: new T.Vector2(...(numerals?.bow ?? NO_NUMERAL)) },
+      sternNumeral: {
+        value: new T.Vector2(...(numerals?.stern ?? NO_NUMERAL)),
+      },
     })
     shader.vertexShader =
       'attribute vec3 finish;\n' +
@@ -517,7 +641,7 @@ export function navalFinish(kind: ShipClass = 'iowa') {
       )
     shader.fragmentShader =
       vary +
-      'uniform sampler2D hull,deck,steel;\nuniform float flipNumeral;\n' +
+      'uniform sampler2D hull,deck,steel;\nuniform float flipNumeral;\nuniform vec2 bowNumeral,sternNumeral;\n' +
       shader.fragmentShader
         .replace(
           '#include <color_fragment>',
@@ -535,8 +659,8 @@ export function navalFinish(kind: ShipClass = 'iowa') {
     vec2 uvHull=vFinish.xy;
     if(flipNumeral>.5&&vPart.z<0.){
       float x=uvHull.x*4096.;
-      if(x>3676.&&x<3796.)uvHull.x=(7472.-x)/4096.;
-      if(x>124.&&x<216.)uvHull.x=(340.-x)/4096.;
+      if(x>bowNumeral.x&&x<bowNumeral.y)uvHull.x=(bowNumeral.x+bowNumeral.y-x)/4096.;
+      if(x>sternNumeral.x&&x<sternNumeral.y)uvHull.x=(sternNumeral.x+sternNumeral.y-x)/4096.;
     }
     diffuseColor.rgb*=texture2D(hull,uvHull).rgb;
     wet=1.-smoothstep(.09,.55,vPart.y);

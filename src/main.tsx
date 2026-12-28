@@ -67,6 +67,10 @@ import {
   SMOKE_DURATION,
   smokeBetween,
   torpedoFan,
+  radarShareSource,
+  RADAR_DURATION,
+  RADAR_RELOAD,
+  ESCORT_RADAR_RADIUS,
   type AimTarget,
   type Boat,
   type World,
@@ -93,10 +97,15 @@ const DUEL_CONTOURS = DUEL_ISLANDS.map((isl) => ({
 
 const SHIP_MENU_LABEL: Record<ShipClass, string> = {
   iowa: '아이오와',
+  washington: '워싱턴',
   tiger: 'HMS 타이거',
   bismarck: '비스마르크',
   asashio: '아사시오',
 }
+
+// Korean object particle: 을 after a final consonant (워싱턴을), 를 otherwise.
+const withObjectMark = (name: string) =>
+  name + ((name.charCodeAt(name.length - 1) - 0xac00) % 28 ? '을' : '를')
 
 let ship: ShipClass = 'iowa'
 const solo = (s: ShipClass = ship) => {
@@ -309,6 +318,25 @@ function SmokeIcon() {
     >
       <path d="M6.5 16.5h11a3.5 3.5 0 0 0 .6-6.95A4.8 4.8 0 0 0 8.8 7.8a3.6 3.6 0 0 0-2.3 8.7Z" />
       <path d="M4 20h10M16.5 20H20" />
+    </svg>
+  )
+}
+
+function RadarIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="4.6" opacity="0.6" />
+      <path d="M12 12 18.4 5.6" />
+      <circle cx="16.4" cy="14.6" r="1" fill="currentColor" />
     </svg>
   )
 }
@@ -775,6 +803,18 @@ function act(k: string, v?: unknown) {
       return
     v = undefined
   }
+  if (k === 'radar') {
+    const selfBoat = me()
+    if (
+      !selfBoat ||
+      !SHIP_STATS[selfBoat.ship].hasRadar ||
+      selfBoat.hp <= 0 ||
+      selfBoat.radar > 0 ||
+      selfBoat.radarCd > 0
+    )
+      return
+    v = undefined
+  }
   if (k === 'fire') {
     const selfBoat = me()
     if (selfBoat?.queued && selfBoat.queued.target === target) return
@@ -880,6 +920,8 @@ function displayState(now: number): World {
     Math.min(1, (now - received) / (interval * 1000)),
   )
   const mix = (a: number, b: number) => a + (b - a) * fraction
+  // Timers only count down, so a rise means a fresh activation: show it at once.
+  const mixTimer = (a: number, b: number) => (b > a ? b : mix(a, b))
   const backDt = (1 - fraction) * interval
   const prevSmokes = prev.smokes ?? []
   return {
@@ -914,6 +956,8 @@ function displayState(now: number): World {
         yaw: mix(a.yaw, b.yaw),
         yawRate: mix(a.yawRate, b.yawRate),
         speed: mix(a.speed, b.speed),
+        radar: mixTimer(a.radar, b.radar),
+        radarCd: mixTimer(a.radarCd, b.radarCd),
         turrets,
         elev,
       }
@@ -976,7 +1020,9 @@ function frame(now: number) {
             sfx.secondarySalvo(dist)
           } else {
             sfx.salvo(
-              shooter?.ship === 'iowa' ? 3 : 2,
+              shooter?.ship === 'iowa' || shooter?.ship === 'washington'
+                ? 3
+                : 2,
               dist,
               s.team !== playerTeam,
               s.salvo === 'broadside',
@@ -1320,12 +1366,14 @@ addEventListener('keydown', (e) => {
         f: 'scout',
         t: 'torpedo',
         g: 'smoke',
+        e: 'radar',
       } as Record<string, string>
     )[e.key.toLowerCase()] ??
     (
       {
         KeyT: 'torpedo',
         KeyG: 'smoke',
+        KeyE: 'radar',
       } as Record<string, string>
     )[e.code]
   if (key) {
@@ -1500,6 +1548,22 @@ function App() {
   const minGunRange = minMainRange(b.ship)
   const hasScout = SHIP_STATS[b.ship].hasScout
   const isAsashio = b.ship === 'asashio'
+  const hasRadar = SHIP_STATS[b.ship].hasRadar
+  // The cooldown runs from activation, so 14 s are left when the radar ends.
+  const radarText =
+    b.radar > 0
+      ? `레이더 ${Math.ceil(b.radar)}초`
+      : b.radarCd > 0
+        ? `레이더 대기 ${Math.ceil(b.radarCd)}초`
+        : '레이더 (E)'
+  const radarSource = radarShareSource(w, b)
+  const radarTag = radarSource && (
+    <span className="tag-radar">
+      {radarSource === b
+        ? '레이더 엄호 · 내 레이더'
+        : `${SHIP_SPECS[radarSource.ship].name} 레이더 엄호 중`}
+    </span>
+  )
   const targetPos = isDuel
     ? enemy && enemy.hp > 0
       ? { x: enemy.x, z: enemy.z }
@@ -1702,7 +1766,7 @@ function App() {
         ) : panel === 'museum' ? (
           <Museum ship={bookShip} onClose={close} />
         ) : (
-          <Chart w={w} b={b} target={target} act={act} />
+          <Chart w={w} b={b} target={target} act={act} reduceFx={reduceFx} />
         )}
       </Suspense>
     )
@@ -1736,7 +1800,7 @@ function App() {
                 <button
                   type="button"
                   className={shipMenu ? 'active' : ''}
-                  title="함선 선택 (4척)"
+                  title="함선 선택 (5척)"
                   aria-expanded={shipMenu}
                   aria-haspopup="menu"
                   onClick={() => act('shipMenu')}
@@ -1748,7 +1812,7 @@ function App() {
                   <div className="ship-pop" role="menu" aria-label="함선 선택">
                     <div className="ship-group">
                       <small>A팀</small>
-                      {(['iowa', 'tiger'] as const).map((id) => (
+                      {(['iowa', 'washington', 'tiger'] as const).map((id) => (
                         <button
                           key={id}
                           type="button"
@@ -2095,6 +2159,7 @@ function App() {
                     {smokeOnLine && (
                       <span className="tag-smoke">연막 · 쌍방 명중↓</span>
                     )}
+                    {radarTag}
                     {(weather === 'storm' || weather === 'typhoon') && (
                       <span className="tag-warn">
                         {weather === 'typhoon'
@@ -2124,9 +2189,12 @@ function App() {
                   </i>
                 ))}
               </div>
-              {smokeOnLine && (
+              {(smokeOnLine || radarTag) && (
                 <div className="tactics">
-                  <span className="tag-smoke">연막 · 주포 명중↓</span>
+                  {smokeOnLine && (
+                    <span className="tag-smoke">연막 · 주포 명중↓</span>
+                  )}
+                  {radarTag}
                 </div>
               )}
             </>
@@ -2174,7 +2242,7 @@ function App() {
               °
             </span>
           </section>
-          <nav className={isAsashio ? 'has-dd-tools' : undefined}>
+          <nav className={isAsashio || hasRadar ? 'has-dd-tools' : undefined}>
             <button title="함선 대백과" onClick={() => act('book')}>
               <BookOpen />
               대백과
@@ -2313,6 +2381,52 @@ function App() {
                 </button>
               </>
             )}
+            {hasRadar && (
+              <button
+                className={
+                  'dd-btn radar-btn' + (b.radar > 0 ? ' radar-active' : '')
+                }
+                title={`레이더 작동 (${RADAR_DURATION}초 · 켠 뒤 ${RADAR_RELOAD}초마다 · ${(ESCORT_RADAR_RADIUS * 0.1).toFixed(1)}km 안의 아군과 공유 · 단축키 E)`}
+                aria-label={radarText}
+                onClick={() => act('radar')}
+                disabled={
+                  blocked ||
+                  overlayOpen ||
+                  b.hp <= 0 ||
+                  b.radar > 0 ||
+                  b.radarCd > 0
+                }
+              >
+                <RadarIcon />
+                <span>레이더</span>
+                <span
+                  className={
+                    'btn-meta' +
+                    (b.radar <= 0 && b.radarCd > 0 ? ' meta-cd' : '')
+                  }
+                >
+                  {b.radar > 0
+                    ? `${Math.ceil(b.radar)}초`
+                    : b.radarCd > 0
+                      ? `${Math.ceil(b.radarCd)}초`
+                      : '(E)'}
+                </span>
+                {(b.radar > 0 || b.radarCd > 0) && (
+                  <span className="cd-bar" aria-hidden="true">
+                    <span
+                      style={{
+                        width:
+                          (b.radar > 0
+                            ? b.radar / RADAR_DURATION
+                            : 1 - b.radarCd / (RADAR_RELOAD - RADAR_DURATION)) *
+                            100 +
+                          '%',
+                      }}
+                    />
+                  </span>
+                )}
+              </button>
+            )}
             {hasScout && (
               <button
                 onClick={() => act('scout')}
@@ -2404,6 +2518,21 @@ function App() {
                     strokeWidth={2.5}
                     strokeDasharray="6 8"
                   />
+                )}
+                {w.boats.map(
+                  (o) =>
+                    o.hp > 0 &&
+                    o.radar > 0 && (
+                      <circle
+                        key={'rd-' + o.slot}
+                        cx={o.x}
+                        cy={o.z}
+                        r={ESCORT_RADAR_RADIUS}
+                        fill={o.team === b.team ? '#4ff5d21f' : '#ff9a7a1f'}
+                        stroke={o.team === b.team ? '#4ff5d2' : '#ff9a7a'}
+                        strokeWidth={3}
+                      />
+                    ),
                 )}
                 {(w.smokes ?? []).map((sm, idx) => (
                   <circle
@@ -2570,7 +2699,7 @@ function App() {
                   type="button"
                   className="book-btn tour-entry"
                   aria-label="3D 전시실 열기"
-                  title="3D 전시실 · 4척 비교와 단면"
+                  title="3D 전시실 · 5척 비교와 단면"
                   onClick={() => act('museum')}
                 >
                   <Ship />
@@ -2745,6 +2874,12 @@ function App() {
                         아사시오: 3발 부채꼴 어뢰 (21km) · 연막 전개 가능
                       </span>
                     </div>
+                    <p className="cmp-note cmp-duo">
+                      <b>아이오와(고속 장거리) vs 워싱턴(근접 호위·SG 레이더)</b>
+                      <br />
+                      아이오와는 더 빠르고 멀리 쏴요. 워싱턴은 더 튼튼하고 잘
+                      돌며, 레이더로 가까운 친구의 포탄까지 잘 모이게 도와줘요.
+                    </p>
                     <p className="cmp-note">
                       실제 제원은 각 함선 기준 연도 기록이며, 게임
                       사거리·재장전은 짧은 해전 템포에 맞춰 조정한 수치예요.
@@ -2775,6 +2910,11 @@ function App() {
                       {bookShip === 'tiger' && (
                         <span className="era-badge era-postwar">
                           전후 취역 (1959) · 2차대전 실전 미참가
+                        </span>
+                      )}
+                      {bookShip === 'washington' && (
+                        <span className="era-badge era-dd">
+                          호위 특기 · 레이더 10초 · 7.5km 안의 아군과 공유
                         </span>
                       )}
                       {bookShip === 'asashio' && (
@@ -2877,7 +3017,7 @@ function App() {
                     {myOutcome === 'win'
                       ? w.boats.length > 2
                         ? '적 함대를 제압했어요.'
-                        : (enemySpec ? enemySpec.name + '를' : '적함을') +
+                        : (enemySpec ? withObjectMark(enemySpec.name) : '적함을') +
                           ' 제압했어요.'
                       : myOutcome === 'draw'
                         ? '양측이 동시에 전투력을 잃었어요.'
@@ -3199,7 +3339,7 @@ function App() {
                     {!room && (
                       <p>
                         <b>항모</b>에서 와스프·다이호 출격 훈련을 시작해요. 함선
-                        4척과 항공모함을 구석구석 살펴보려면{' '}
+                        5척과 항공모함을 구석구석 살펴보려면{' '}
                         <b>대백과 → 3D 전시실</b>을 눌러요. 돌아올 때까지 혼자
                         하던 전투는 멈춰요.
                       </p>
@@ -3242,6 +3382,12 @@ function App() {
                       경보가 뜨면 바로 옆으로 크게 꺾어 피하세요!
                     </p>
                     <p>
+                      <b>워싱턴(전함)</b>은 <b>레이더(E)</b>를 10초 동안 켜요.
+                      날씨와 연막 때문에 흩어지던 포탄이 잘 모이고,{' '}
+                      <b>7.5 km</b> 안의 아군도 함께 도움을 받아요. 켠 순간부터
+                      24초 뒤에 다시 쓸 수 있어요.
+                    </p>
+                    <p>
                       해전에서 적함과 <b>충돌</b>하면 상대 속도에 따라 양쪽
                       내구도가 깎이고 배가 밀려나요. 아군이나 협동 훈련에서는
                       피해 없이 살짝 밀려나요.
@@ -3257,7 +3403,7 @@ function App() {
                       다음 판 함선을 바로 바꿀 수 있어요.
                     </p>
                     <p>
-                      M 해도　 R 시점 복귀　 F 수상기　 T 어뢰　 G 연막
+                      M 해도　 R 시점 복귀　 F 수상기　 T 어뢰　 G 연막　 E 레이더
                       <br />
                       {room
                         ? '함께 플레이할 때는 시간이 계속 흘러요.'

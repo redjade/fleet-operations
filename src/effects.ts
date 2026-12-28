@@ -1,5 +1,12 @@
 import * as T from 'three'
-import { FULL_SPEED, shellArcHeight, type Boat, type World } from './sim'
+import {
+  ESCORT_RADAR_RADIUS,
+  FULL_SPEED,
+  RADAR_DURATION,
+  shellArcHeight,
+  type Boat,
+  type World,
+} from './sim'
 import { HULL_PROFILES, type TurretRig } from './ship'
 import { seaHeight, seaState, type Weather } from './sea'
 
@@ -765,4 +772,148 @@ export function effects(scene: T.Scene) {
     fire.flush(dusk, 0)
   }
   return { salvo, reset, glare, impact }
+}
+
+const RADAR_SEGS = 120
+const RADAR_LIFT = 0.55
+const PULSE_PERIOD = 2
+const PULSE_WIDTH = 4.5
+const SWEEP_PERIOD = 2.5
+const SWEEP_ARC = 1.15
+const SWEEP_SEGS = 14
+const SWEEP_RADII = [0.09, 0.27, 0.45, 0.63, 0.81, 1]
+
+// Grid mesh whose vertices are laid on the sea every frame, with per-vertex alpha.
+function radarSheet(scene: T.Scene, cols: number, rows: number) {
+  const geo = new T.BufferGeometry()
+  const count = (cols + 1) * rows
+  const pos = new T.BufferAttribute(
+    new Float32Array(count * 3),
+    3,
+  ).setUsage(T.DynamicDrawUsage)
+  const col = new T.BufferAttribute(
+    new Float32Array(count * 4).fill(1),
+    4,
+  ).setUsage(T.DynamicDrawUsage)
+  const index: number[] = []
+  for (let i = 0; i < cols; i++) {
+    for (let j = 0; j < rows - 1; j++) {
+      const a = i * rows + j,
+        b = a + rows
+      index.push(a, b, a + 1, a + 1, b, b + 1)
+    }
+  }
+  geo.setAttribute('position', pos)
+  geo.setAttribute('color', col)
+  geo.setIndex(index)
+  const mat = new T.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    side: T.DoubleSide,
+    depthWrite: false,
+    fog: false,
+  })
+  const mesh = new T.Mesh(geo, mat)
+  mesh.frustumCulled = false
+  mesh.renderOrder = 3
+  mesh.visible = false
+  scene.add(mesh)
+  return { mesh, mat, pos, col }
+}
+
+// Washington's SG radar: a steady 7.5 km escort ring, an expanding pulse and a
+// rotating sweep. Everything is a pure function of Boat.radar and sim time, so
+// it freezes on pause and needs no reset.
+export function createRadarFx(scene: T.Scene) {
+  const make = () => ({
+    aura: radarSheet(scene, RADAR_SEGS, 4),
+    pulse: radarSheet(scene, RADAR_SEGS, 2),
+    sweep: radarSheet(scene, SWEEP_SEGS, SWEEP_RADII.length),
+  })
+  const rigs: ReturnType<typeof make>[] = []
+
+  function update(
+    w: World,
+    team: 0 | 1,
+    weather: Weather,
+    hidden: boolean,
+    reduceFx: boolean,
+  ) {
+    let used = 0
+    if (!hidden) {
+      for (const b of w.boats) {
+        if (b.hp <= 0 || !(b.radar > 0)) continue
+        const rig = (rigs[used++] ??= make())
+        const age = Math.max(0, RADAR_DURATION - b.radar)
+        const fade = sat(age / 0.3) * sat(b.radar / 0.6)
+        const color = b.team === team ? 0x4ff5d2 : 0xff9a7a
+        const lay = (
+          sheet: ReturnType<typeof radarSheet>,
+          i: number,
+          ang: number,
+          r: number,
+          alpha: number,
+        ) => {
+          const x = b.x + Math.cos(ang) * r,
+            z = b.z + Math.sin(ang) * r
+          sheet.pos.setXYZ(
+            i,
+            x,
+            seaHeight(x, z, w.time, weather, w.mode) + RADAR_LIFT,
+            z,
+          )
+          sheet.col.setW(i, alpha)
+        }
+        const show = (sheet: ReturnType<typeof radarSheet>, alpha: number) => {
+          sheet.mesh.visible = true
+          sheet.mat.color.set(color)
+          sheet.mat.opacity = alpha * fade
+          sheet.pos.needsUpdate = sheet.col.needsUpdate = true
+        }
+
+        const R = ESCORT_RADAR_RADIUS
+        for (let i = 0; i <= RADAR_SEGS; i++) {
+          const ang = (i / RADAR_SEGS) * Math.PI * 2
+          lay(rig.aura, i * 4, ang, R - 7, 0)
+          lay(rig.aura, i * 4 + 1, ang, R - 0.75, 0.24)
+          lay(rig.aura, i * 4 + 2, ang, R - 0.7, 1)
+          lay(rig.aura, i * 4 + 3, ang, R, 1)
+        }
+        show(rig.aura, reduceFx ? 0.5 : 0.72)
+
+        rig.pulse.mesh.visible = rig.sweep.mesh.visible = false
+        if (reduceFx) continue
+
+        const from = HULL_PROFILES[b.ship].halfLength + 1.5
+        const u = fract(age / PULSE_PERIOD)
+        const r = from + (R - from) * u
+        for (let i = 0; i <= RADAR_SEGS; i++) {
+          const ang = (i / RADAR_SEGS) * Math.PI * 2
+          lay(rig.pulse, i * 2, ang, Math.max(from - 1, r - PULSE_WIDTH), 0)
+          lay(rig.pulse, i * 2 + 1, ang, r, 1)
+        }
+        show(rig.pulse, 0.85 * (1 - u) ** 0.7)
+
+        const lead = (age / SWEEP_PERIOD) * Math.PI * 2 + b.yaw
+        for (let i = 0; i <= SWEEP_SEGS; i++) {
+          const k = i / SWEEP_SEGS
+          SWEEP_RADII.forEach((f, j) =>
+            lay(
+              rig.sweep,
+              i * SWEEP_RADII.length + j,
+              lead - SWEEP_ARC * (1 - k),
+              R * f,
+              k * k * (1 - 0.55 * f),
+            ),
+          )
+        }
+        show(rig.sweep, 0.42)
+      }
+    }
+    for (let i = used; i < rigs.length; i++) {
+      const { aura, pulse, sweep } = rigs[i]
+      aura.mesh.visible = pulse.mesh.visible = sweep.mesh.visible = false
+    }
+  }
+  return { update }
 }
