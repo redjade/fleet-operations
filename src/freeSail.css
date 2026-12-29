@@ -892,6 +892,10 @@
     border-radius: 16px;
     font-size: 12px;
   }
+}
+/* Tablets too: the nearer to square, the less room beside the eyepiece. */
+@media (min-aspect-ratio: 5/4) and (max-width: 1100px),
+  (min-aspect-ratio: 5/4) and (max-aspect-ratio: 3/2) and (max-width: 1440px) {
   .free .scope-row .scope-target {
     flex-direction: column;
     gap: 1px;

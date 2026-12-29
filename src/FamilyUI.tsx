@@ -1,9 +1,17 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { LogOut, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react'
+import { Coffee, LogOut, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react'
 import { SPOTS, type SpotId } from './rescue'
 import { SHIP_SPECS } from './ship'
 import type { ShipClass } from './sim'
 import { SpotIcon } from './spots'
+
+export type FamilySignal = {
+  kind: 'look' | 'wait' | 'follow' | 'praise' | 'help'
+  // Only 'look' points at a place.
+  spot: SpotId | null
+  // Voyage time in seconds.
+  at: number
+}
 
 export type FamilyInfo = {
   code: string
@@ -16,6 +24,10 @@ export type FamilyInfo = {
   leader: 0 | 1 | null
   discoveries: { subject: 'light' | 'fishing'; by: 0 | 1 }[]
   home: [boolean, boolean]
+  // The last signal of each sender.
+  signals: [FamilySignal | null, FamilySignal | null]
+  // `asked` is the ship that asked for a rest and still waits for an answer.
+  rest: { asked: 0 | 1 | null; paused: boolean; ready: [boolean, boolean] }
 }
 
 type Act = (k: string, v?: unknown) => void
@@ -35,7 +47,7 @@ export function mateName({ ships, self }: FamilyInfo) {
 const HULL =
   'M0 20H96L86 36H11Q3 32 0 20ZM30 20V10H38V2H46V10H60V20ZM64 20V13H76V20ZM14 20V15H24V20Z'
 
-function Scene({ mate }: { mate: 'here' | 'awaited' | 'gone' }) {
+export function Scene({ mate }: { mate: 'here' | 'awaited' | 'gone' }) {
   return (
     <svg
       className="fam-art"
@@ -231,12 +243,14 @@ export function FamilyMenu({
   muted,
   volume,
   reduceFx,
+  canRest,
   act,
 }: {
   chart: boolean
   muted: boolean
   volume: number
   reduceFx: boolean
+  canRest: boolean
   act: Act
 }) {
   return (
@@ -283,6 +297,14 @@ export function FamilyMenu({
             시점 복귀
           </button>
         )}
+        <button
+          type="button"
+          disabled={!canRest}
+          onClick={() => act('rest', 'ask')}
+        >
+          <Coffee />
+          함께 쉬기
+        </button>
         <button type="button" onClick={() => act('leave')}>
           <LogOut />
           나가기

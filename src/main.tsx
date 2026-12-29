@@ -834,11 +834,29 @@ function endFamily() {
   panel = ''
 }
 
+// What passes between the two players, to redraw as soon as it changes.
+const familyTalk = (info: FamilyUpdate['info'] | null) =>
+  JSON.stringify([info?.signals, info?.rest])
+
+// Only the five known pictures are ever sent, and only 'look' names a place.
+function signalFor(v: unknown) {
+  if (!v || typeof v !== 'object') return null
+  const { kind, spot } = v as { kind?: unknown; spot?: unknown }
+  if (kind === 'look') return isSpot(spot) ? { kind, spot } : null
+  return kind === 'wait' ||
+    kind === 'follow' ||
+    kind === 'praise' ||
+    kind === 'help'
+    ? { kind }
+    : null
+}
+
 function updateFamily(
   { session }: NonNullable<typeof family>,
   update: FamilyUpdate,
 ) {
   const before = session.info()?.phase
+  const talk = familyTalk(session.info())
   const wasOpen = !!rescue?.free?.scope.open
   const fresh = session.receive(update, performance.now())
   const r = session.voyage()
@@ -858,8 +876,23 @@ function updateFamily(
     if (rescueChart) pendingReset = true
     rescuePaused = rescueChart = freeSky = freeHidden = false
   }
+  // The break card takes the place of this player's own menu and sheet.
+  if (session.resting()) {
+    rescuePaused = freeSky = false
+    // The break came before the chart could put the telescope away.
+    if (rescueChart && r?.free?.scope.open) {
+      rescueChart = false
+      pendingReset = true
+    }
+  }
   if (phase === 'done' && before === 'playing') blowHorn('ship')
-  if (fresh || phase !== before || wasOpen !== !!r?.free?.scope.open) bumpUi()
+  if (
+    fresh ||
+    phase !== before ||
+    wasOpen !== !!r?.free?.scope.open ||
+    talk !== familyTalk(update.info)
+  )
+    bumpUi()
 }
 
 function familyAct(
@@ -879,6 +912,18 @@ function familyAct(
   }
   const free = rescue?.free
   if (phase !== 'playing' || !free) return
+  // These work from every screen, even with this player's own menu open.
+  if (k === 'signal') {
+    const signal = signalFor(v)
+    if (signal) session.order(k, signal)
+    return
+  }
+  if (k === 'rest') {
+    if (v === 'ask' || v === 'yes' || v === 'no' || v === 'ready')
+      session.order(k, v)
+    return
+  }
+  if (session.resting()) return
   const leaveChart = () => {
     // The 3D view was not drawn meanwhile, so bring the camera back to the ship.
     if (rescueChart) pendingReset = true
@@ -1142,7 +1187,8 @@ function rescueFrame(dt: number, now: number) {
   family?.session.advance(now, dt)
   const r = rescue
   const boat = r?.world.boats[0]
-  const running = !!r && (!!family || !rescuePaused)
+  const running =
+    !!r && !(family ? family.session.resting() : rescuePaused)
   if (r && running && !family) {
     stepRescue(r, dt)
     rescueClock += dt

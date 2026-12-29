@@ -39,6 +39,7 @@ import {
   useSearch,
 } from './SearchAids'
 import { SHIP_SPECS } from './ship'
+import { RestDialog, SignalButton, SignalTray, useSignals } from './Signals'
 import { SHIP_STATS, type Boat, type Weather } from './sim'
 import { SPOTS, type Point, type Rescue } from './rescue'
 import { SPOT_IDS, SpotIcon } from './spots'
@@ -430,11 +431,26 @@ export default function FreeSailUI({
   const { scope } = free
   const { tracks, reporting } = useSearch(useVoyage(r, family), scope)
   const news = useNews(r.world.time, family)
+  const signals = useSignals(r.world.time, family)
   const scoping = scope.open && !chart && !paused
+  const [b, mate] = r.world.boats
+  const look = signals?.received?.spot
+  const tray = family && signals && (
+    <SignalTray
+      s={signals}
+      family={family}
+      side={look ? TURNS[turnIndex(bearing(b, SPOTS[look]))] : null}
+      sky={sky}
+      act={act}
+    />
+  )
+  const resting = family?.rest.paused && <RestDialog family={family} act={act} />
   if (hidden && !scoping)
     return (
       <div className="rsq free" data-calm={calm}>
+        {resting}
         <div className="rsq-top">
+          {tray}
           <button
             type="button"
             className="rsq-pill free-show"
@@ -448,7 +464,6 @@ export default function FreeSailUI({
       </div>
     )
 
-  const [b, mate] = r.world.boats
   const spec = SHIP_SPECS[b.ship]
   const knots = Math.round(
     (b.speed / (SHIP_STATS[b.ship].topSpeed || 1)) * spec.speedKn,
@@ -485,10 +500,14 @@ export default function FreeSailUI({
       className="rsq free"
       data-chart={chart || undefined}
       data-scope={scoping || undefined}
+      data-tray={signals?.showing || undefined}
+      data-own-menu={(family && paused) || undefined}
       data-calm={calm}
     >
+      {resting}
       {scoping && <ScopeSight scope={scope} sky={sky} act={act} />}
       <div className="rsq-top">
+        {tray}
         {scoping ? (
           <button
             type="button"
@@ -510,6 +529,8 @@ export default function FreeSailUI({
           </div>
         )}
         <div className="rsq-top-tools">
+          {/* The leftmost tool, so the others stay put when the menu hides it. */}
+          {signals && !paused && <SignalButton s={signals} sky={sky} act={act} />}
           <button
             type="button"
             className="rsq-pill free-sky-btn"
@@ -585,13 +606,14 @@ export default function FreeSailUI({
                     yaw: mate.yaw,
                     name: mateName(family),
                     target: family.target,
+                    looks: [signals?.sent?.spot ?? null, look ?? null],
                   }
                 : undefined
             }
             onSail={(p) => act('sail', p)}
             onVisit={(id) => act('visit', id)}
           />
-          {say && !paused && (
+          {say && !paused && !signals?.showing && (
             <div className="free-chart-say">
               <b role="status">{say.title}</b>
               <span>{say.sub}</span>
@@ -615,6 +637,7 @@ export default function FreeSailUI({
               muted={muted}
               volume={volume}
               reduceFx={reduceFx}
+              canRest={!!signals?.canAsk}
               act={act}
             />
           ) : paused ? (

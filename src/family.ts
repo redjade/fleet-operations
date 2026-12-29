@@ -54,6 +54,9 @@ export function createFamily(send: (k: string, v?: unknown) => void) {
   let closedUntil = 0
   let zoomed: { zoom: 2 | 4; until: number } | null = null
 
+  // Both players agreed to a break: the shared sea stands still.
+  const resting = () => info?.phase === 'playing' && info.rest.paused
+
   function flushPan(now: number) {
     if (!pan[0] && !pan[1]) return
     send('pan', pan)
@@ -112,6 +115,12 @@ export function createFamily(send: (k: string, v?: unknown) => void) {
     const round = info?.round
     info = news
     receivedAt = now
+    if (resting()) {
+      // Orders still on their way are refused, so only the report counts.
+      pan = [0, 0]
+      closedUntil = 0
+      zoomed = null
+    }
     let fresh = false
     if (news.phase === 'waiting') {
       shown = null
@@ -142,9 +151,12 @@ export function createFamily(send: (k: string, v?: unknown) => void) {
       clock += dt
       return
     }
-    const since = Math.min(0.2, (now - receivedAt) / 1000)
+    const still = resting()
+    const since = still ? 0 : Math.min(0.2, (now - receivedAt) / 1000)
     const lag = newest + since - DELAY - clock
-    clock += lag > MAX_LAG ? lag : dt * clamp(1 + lag * 3, 0.5, 1.5)
+    // A break holds the clock where it is, so the glide goes on from there.
+    if (lag > MAX_LAG) clock += lag
+    else if (!still) clock += dt * clamp(1 + lag * 3, 0.5, 1.5)
     clock = Math.min(clock, newest)
   }
 
@@ -225,6 +237,7 @@ export function createFamily(send: (k: string, v?: unknown) => void) {
   }
 
   function order(k: string, v?: unknown) {
+    if (resting() && !(k === 'rest' && v === 'ready')) return
     const now = performance.now()
     if (k === 'pan') {
       look(v, now)
@@ -249,6 +262,7 @@ export function createFamily(send: (k: string, v?: unknown) => void) {
   return {
     info: () => info,
     voyage: () => shown,
+    resting,
     receive,
     advance,
     order,

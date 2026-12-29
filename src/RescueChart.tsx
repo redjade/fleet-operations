@@ -316,7 +316,13 @@ function RouteLine({ pts, route, faint }: { pts: Point[]; route: Route; faint?: 
 const deg = (rad: number) => (rad * 180) / Math.PI
 
 // The other ship of a family voyage, and the place both were asked to visit.
-type Mate = Point & { yaw: number; name: string; target: SpotId | null }
+type Mate = Point & {
+  yaw: number
+  name: string
+  target: SpotId | null
+  // Places being pointed at right now, by our ship and by the other one.
+  looks: readonly [SpotId | null, SpotId | null]
+}
 
 // Left, top, right, bottom on the chart.
 type Box = readonly [number, number, number, number]
@@ -849,6 +855,27 @@ export default function RescueChart({
           strokeWidth={2.4}
           strokeLinejoin="round"
         />
+      )}
+
+      {mate?.looks.map(
+        (id, i) =>
+          id && (
+            <g
+              key={i}
+              data-look={id}
+              transform={`translate(${SPOTS[id].x} ${SPOTS[id].z})`}
+              fill={i ? '#1f8f7a' : '#17384c'}
+              stroke="#fffaf0"
+              strokeWidth={3}
+              strokeLinejoin="round"
+              pointerEvents="none"
+            >
+              <path
+                className="free-spot-ring"
+                d="M0-21-15-40H-6V-58H6V-40H15Z"
+              />
+            </g>
+          ),
       )}
 
       {free && free.scope.planes.length > 0 && (

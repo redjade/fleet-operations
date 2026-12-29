@@ -1,0 +1,305 @@
+/* Family signals and the shared rest. Loaded before rescue.css and freeSail.css,
+   so every rule that overrides them starts with .free. */
+.free .sig-btn[data-sent] svg {
+  color: #8fe0c8;
+}
+.sig-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Choosing a signal */
+.free .sig-sheet {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(320px, 100%);
+  gap: 8px;
+  padding: 10px;
+  outline: none;
+  background: #0a2435f7;
+}
+.sig-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sig-head b {
+  flex: 1;
+  min-width: 0;
+  padding-left: 4px;
+  font-size: 15px;
+}
+.free .sig-head button {
+  flex: none;
+  gap: 6px;
+  min-width: 44px;
+  padding: 8px 10px;
+  border: 0;
+  background: #ffffff14;
+  white-space: nowrap;
+}
+.sig-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.free .sig-grid button {
+  flex-direction: column;
+  gap: 4px;
+  min-height: 62px;
+  padding: 7px 2px;
+  border: 1px solid transparent;
+  background: #ffffff14;
+  white-space: nowrap;
+}
+.free .sig-grid svg {
+  width: 24px;
+  height: 24px;
+  color: var(--lamp);
+}
+.free .sig-grid .sig-rest-btn {
+  border-color: #2fb59a;
+}
+.free .sig-grid .sig-rest-btn svg {
+  color: #8fe0c8;
+}
+
+/* What the other ship says */
+.sig-tray {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+.sig-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+  max-width: min(300px, 100%);
+  padding: 7px 12px 7px 10px;
+  border: 1px solid #2fb59a;
+  border-radius: 16px;
+  background: var(--glass);
+  animation: rsq-rise 0.25s ease-out;
+}
+.sig-note > svg {
+  flex: none;
+  color: #8fe0c8;
+}
+.sig-note > div:not(.sig-acts) {
+  flex: 99 1 92px;
+  min-width: 0;
+}
+.sig-note b,
+.sig-note span {
+  display: block;
+  line-height: 1.35;
+}
+.sig-note b {
+  font-size: 15px;
+}
+.sig-note span {
+  font-size: 13px;
+  color: #cfe0e8;
+}
+.sig-ask {
+  max-width: min(360px, 100%);
+  padding-right: 10px;
+  pointer-events: auto;
+}
+.sig-acts {
+  display: flex;
+  flex: 1 1 122px;
+  gap: 6px;
+}
+.free .sig-acts button {
+  flex: 1;
+  padding: 8px 6px;
+  border: 0;
+  background: #ffffff1f;
+  white-space: nowrap;
+}
+.free .sig-acts .is-yes,
+.free .sig-acts .is-yes:hover:enabled {
+  color: #35190a;
+  background: var(--lamp);
+}
+
+/* Five tools do not fit beside a ship name here, so this one hangs below them. */
+@media (max-width: 389px) {
+  .free .rsq-top-tools:has(.free-hide) .sig-btn {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+  }
+  .free .rsq-top-tools:has(.free-hide) .sig-sheet {
+    top: calc(100% + 62px);
+  }
+  .rsq-top:has(.free-hide) .sig-tray {
+    right: 54px;
+  }
+}
+@media (min-width: 601px) and (max-width: 660px) {
+  .free .rsq-top-tools:has(.sig-btn) .rsq-pill {
+    padding-inline: 9px;
+  }
+}
+
+/* Upright telescope: the tray takes the place of the help line, never of the
+   button beside it. */
+@media not all and (min-aspect-ratio: 5/4) {
+  .rsq[data-scope][data-tray] .scope-say > div {
+    visibility: hidden;
+  }
+  .rsq[data-scope]:has(.scope-closer) .sig-tray {
+    right: 132px;
+  }
+}
+/* Wide: beside the eyepiece, or in the column next to the chart. */
+@media (min-aspect-ratio: 5/4) {
+  .rsq[data-scope] .sig-tray {
+    right: auto;
+    width: calc(50vw - var(--r) - var(--edge));
+  }
+  .rsq[data-chart] .sig-tray {
+    left: auto;
+    /* Wide enough to keep a question and its answers on one line. */
+    width: 300px;
+  }
+}
+/* The column beside the eyepiece can be as narrow as 136 px. */
+@media (min-aspect-ratio: 5/4) and (max-width: 1100px) {
+  .rsq[data-scope] .sig-note {
+    padding-inline: 8px;
+  }
+  .rsq[data-scope] .sig-note > div:not(.sig-acts) {
+    flex-basis: 64px;
+  }
+  .rsq[data-scope] .sig-acts {
+    flex-basis: 100px;
+  }
+  .free[data-scope] .sig-acts button {
+    padding-inline: 2px;
+  }
+}
+/* Small screens show one message at a time, a question before any signal. The
+   chart still points at the place meanwhile. */
+@media (max-width: 600px), (max-height: 520px) {
+  .sig-tray > .sig-note:not(:first-child) {
+    display: none;
+  }
+}
+/* Phone, sideways */
+@media (max-height: 520px) and (min-width: 541px) {
+  .rsq[data-scope][data-tray] .scope-say > div {
+    visibility: hidden;
+  }
+  /* Beside this player's own menu, which is min(360px, 54%) wide. */
+  .rsq[data-own-menu]:not([data-chart]) .sig-tray {
+    left: auto;
+    width: calc(100% - min(360px, 54%) - 8px);
+  }
+  /* The chart and the menu fill everything below the top bar, so the tray takes
+     the place of the ship's name. The name keeps its height: nothing moves. */
+  .rsq[data-own-menu][data-chart][data-tray] .free-ship {
+    width: 0;
+    padding-inline: 0;
+    visibility: hidden;
+  }
+  .rsq[data-own-menu][data-chart] .sig-tray {
+    position: static;
+    flex: 1;
+    width: auto;
+    min-width: 0;
+    margin-block: -10px;
+  }
+  .rsq[data-own-menu][data-chart] .sig-note {
+    padding-block: 4px;
+  }
+}
+
+/* Resting together */
+.free .sig-rest {
+  position: fixed;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  color: #fff;
+  background: #061927b3;
+}
+.sig-rest .fam-crew svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  color: #12776f;
+}
+
+.rsq[data-calm] .sig-note {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sig-note {
+    animation: none;
+  }
+}
+
+/* Shortest sideways phone: the whole menu fits above the bottom edge. */
+@media (max-height: 340px) and (min-width: 541px) {
+  .free[data-own-menu] .rsq-pause {
+    gap: 5px;
+    padding-block: 6px;
+  }
+  .free[data-own-menu] .rsq-pause .rsq-main {
+    min-height: 44px;
+  }
+}
+
+/* Upright telescope on a small phone: a question beside the closer button stays
+   above the eyepiece. 67 px high: 18 + 1 + 44, plus padding and border. */
+@media (max-width: 480px) and (max-height: 760px) and (orientation: portrait) {
+  .free[data-scope]:has(.scope-closer) .sig-ask {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1px;
+    width: 100%;
+    padding: 1px 4px;
+  }
+  .free[data-scope]:has(.scope-closer) .sig-ask > svg {
+    display: none;
+  }
+  .free[data-scope]:has(.scope-closer) .sig-ask b {
+    font-size: 15px;
+    line-height: 18px;
+    text-align: center;
+    white-space: nowrap;
+  }
+  /* Who is asking: still there for screen readers. */
+  .free[data-scope]:has(.scope-closer) .sig-ask > div:not(.sig-acts) > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .free[data-scope]:has(.scope-closer) .sig-acts button {
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding-block: 0;
+  }
+}
