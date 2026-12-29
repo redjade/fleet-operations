@@ -151,9 +151,10 @@ const SCALE_SHIP_Z: Record<ShipClass, number> = {
   iowa: -4.6,
   washington: -11.0,
   tiger: -16.8,
-  bismarck: 4.8,
-  mizuho: 10.6,
-  asashio: 15.2,
+  bismarck: 4.5,
+  fuso: 10.3,
+  mizuho: 15.1,
+  asashio: 18.8,
   wasp: -8.6,
   shinano: 2.2,
   taiho: 9.0,
@@ -167,6 +168,7 @@ const SCALE_HUMAN_XZ: Record<ShipClass, [number, number]> = {
   bismarck: [10.55, 1.2],
   mizuho: [7.4, 0.62],
   asashio: [3.8, 0.44],
+  fuso: [7.7, 1.18],
   wasp: [1.35, -1.12],
   taiho: [1.15, -1.12],
   shinano: [1.15, -1.45],
@@ -180,6 +182,7 @@ const BOW_BULB: Record<ShipClass, [number, number]> = {
   tiger: [0.09, 0.035],
   asashio: [0.04, 0.015],
   mizuho: [0.05, 0.02],
+  fuso: [0.12, 0.045],
   // taiho.ts lofts complete carrier hulls, bow included
   wasp: [0, 0],
   taiho: [0, 0],
@@ -235,6 +238,11 @@ const PROPULSION_TEXT: Record<
     title: '야마토 선체를 미는 4개의 프로펠러',
     desc: '시나노는 야마토급 전함의 넓은 선체를 4개의 프로펠러로 밀어 27노트를 내도록 만들어졌어요.',
   },
+  fuso: {
+    pin: '4축 프로펠러 · 중앙타',
+    title: '4개의 청동 프로펠러와 추진축',
+    desc: '후소는 4개의 청동 프로펠러로 묵직한 전함 선체를 밀어 24.5노트로 항해했어요. 함미 아래 4개의 추진축과 방향타가 배치돼 있어요.',
+  },
 }
 
 const MUSEUM_SHIP_LABELS: Record<ShipClass, string> = {
@@ -247,6 +255,7 @@ const MUSEUM_SHIP_LABELS: Record<ShipClass, string> = {
   wasp: '와스프',
   taiho: '다이호',
   shinano: '시나노',
+  fuso: '후소',
 }
 
 // Planes, crew and plaques dressing each carrier (deck spots are carrier-local x, z)
@@ -610,8 +619,8 @@ function createRulerTexture(ownedTextures: Set<T.Texture>): T.CanvasTexture {
       )
     }
   }
-  // Exact 6-ship length marks. Each label clears the ticks behind it, and 222.1m reads to the
-  // right of its own mark so it never touches the 200m tick.
+  // Exact 7-ship length marks. Each label clears the ticks behind it, and 222.1m reads to the
+  // right of its own mark so it never touches the 200m tick or Fuso's 212.8m mark.
   const marks: [
     ShipClass,
     string,
@@ -623,6 +632,7 @@ function createRulerTexture(ownedTextures: Set<T.Texture>): T.CanvasTexture {
     ['asashio', '아사시오', '#ffd166', 24, 205, 'right'],
     ['tiger', '타이거', '#6cf0c2', 24, 82, 'right'],
     ['mizuho', '미즈호', '#ffb3d1', 22, 205, 'right'],
+    ['fuso', '후소', '#f7b267', 23, 82, 'right'],
     ['washington', '워싱턴', '#a9c8ff', 24, 82, 'left'],
     ['bismarck', '비스마르크', '#ff9878', 22, 212, 'right'],
   ]
@@ -1391,6 +1401,63 @@ function buildUnderwaterHull(
       shaftMat,
     )
     stock.position.set(-10.24, -0.66, 0)
+    group.add(stock)
+  } else if (kind === 'fuso') {
+    // Fuso: 4 shafts (2 inboard + 2 outboard with struts) with 4-blade bronze screws + centerline rudder
+    for (const side of [-1, 1]) {
+      const skeg = new T.Mesh(new T.BoxGeometry(2.5, 0.34, 0.13), hullRedMat)
+      skeg.position.set(-8.6, -0.88, side * 0.48)
+      group.add(skeg)
+
+      const inShaft = new T.Mesh(
+        new T.CylinderGeometry(0.04, 0.04, 1.7, 10),
+        shaftMat,
+      )
+      inShaft.rotation.z = Math.PI / 2
+      inShaft.position.set(-9.75, -1.04, side * 0.48)
+      group.add(inShaft)
+
+      const inProp = buildPropeller(4, 0.27, bronzeMat)
+      inProp.position.set(-10.65, -1.04, side * 0.48)
+      group.add(inProp)
+      propellers.push(inProp)
+
+      const outShaft = new T.Mesh(
+        new T.CylinderGeometry(0.04, 0.04, 2.9, 10),
+        shaftMat,
+      )
+      outShaft.rotation.z = Math.PI / 2
+      outShaft.position.set(-7.95, -0.98, side * 0.98)
+      group.add(outShaft)
+
+      for (const [y, z, lean] of [
+        [-0.82, 0.88, 0.46],
+        [-0.86, 1.08, -0.4],
+      ]) {
+        const strut = new T.Mesh(
+          new T.CylinderGeometry(0.023, 0.023, 0.42, 8),
+          hullRedMat,
+        )
+        strut.position.set(-9.05, y, side * z)
+        strut.rotation.x = side * lean
+        group.add(strut)
+      }
+
+      const outProp = buildPropeller(4, 0.27, bronzeMat)
+      outProp.position.set(-9.45, -0.98, side * 0.98)
+      group.add(outProp)
+      propellers.push(outProp)
+    }
+    const rudder = new T.Mesh(new T.BoxGeometry(0.64, 0.56, 0.085), hullRedMat)
+    rudder.position.set(-11.45, -0.95, 0)
+    rudder.castShadow = true
+    group.add(rudder)
+
+    const stock = new T.Mesh(
+      new T.CylinderGeometry(0.042, 0.042, 0.34, 10),
+      shaftMat,
+    )
+    stock.position.set(-11.35, -0.66, 0)
     group.add(stock)
   } else {
     // Asashio: high-speed twin-shaft destroyer propulsion + single centerline rudder
@@ -2700,21 +2767,21 @@ export default function Museum({
         if (nextScaleFocus === 'beam') {
           return frameGoalForViewport(
             {
-              pos: new T.Vector3(39.0, 12.0, 0.1),
-              target: new T.Vector3(2.0, 0.6, -0.4),
+              pos: new T.Vector3(41.0, 12.5, 0.8),
+              target: new T.Vector3(2.0, 0.6, 0.8),
             },
             1.26,
-            2.6,
+            2.7,
             free,
           )
         }
         return frameGoalForViewport(
           {
-            pos: new T.Vector3(8.6, 48.5, 29.5),
-            target: new T.Vector3(2.6, -0.8, -1.0),
+            pos: new T.Vector3(8.8, 52.0, 32.5),
+            target: new T.Vector3(2.6, -0.8, 0.8),
           },
           1.22,
-          3.75,
+          3.95,
           free,
         )
       }
@@ -3531,7 +3598,7 @@ export default function Museum({
       }
     }
 
-    // 1. Scale Comparison Group (all 6 surface ships aligned by stern at 0m + Meter Ruler + 1.65m Humans)
+    // 1. Scale Comparison Group (all 7 surface ships aligned by stern at 0m + Meter Ruler + 1.65m Humans)
     const scaleGroup = new T.Group()
     const scaleRigs: Record<SurfaceShip, ShipRig> = {
       iowa: createFullShipRig('iowa', false),
@@ -3540,6 +3607,7 @@ export default function Museum({
       bismarck: createFullShipRig('bismarck', false),
       mizuho: createFullShipRig('mizuho', false),
       asashio: createFullShipRig('asashio', false),
+      fuso: createFullShipRig('fuso', false),
     }
     for (const kind of MUSEUM_SURFACE_SHIPS) {
       scaleRigs[kind].wrapper.position.set(
@@ -3631,6 +3699,13 @@ export default function Museum({
         '#ffd166',
         [1.9, SCALE_SHIP_Z.asashio],
       ],
+      [
+        'fuso',
+        '후소 (212.8m)',
+        'B팀 전함 · 356mm 6포탑 12문',
+        '#f7b267',
+        [13.1, SCALE_SHIP_Z.fuso],
+      ],
     ]
     for (const [, title, sub, accent, [px, pz]] of plaqueSpecs) {
       const pMat = new T.MeshBasicMaterial({
@@ -3692,7 +3767,7 @@ export default function Museum({
 
     scene.add(scaleGroup)
 
-    // 2. Single-Ship Showcase Rigs (all 6 surface ships for Underwater; Iowa & Bismarck for Cutaway/Walk)
+    // 2. Single-Ship Showcase Rigs (all 7 surface ships for Underwater; Iowa & Bismarck for Cutaway/Walk)
     const soloRigs: Record<SurfaceShip, ShipRig> = {
       iowa: createFullShipRig('iowa', true),
       washington: createFullShipRig('washington', false),
@@ -3700,6 +3775,7 @@ export default function Museum({
       bismarck: createFullShipRig('bismarck', true),
       mizuho: createFullShipRig('mizuho', false),
       asashio: createFullShipRig('asashio', false),
+      fuso: createFullShipRig('fuso', false),
     }
     for (const kind of MUSEUM_SURFACE_SHIPS) {
       soloRigs[kind].wrapper.visible = false
@@ -5020,7 +5096,7 @@ export default function Museum({
                           ? `아이오와가 ${lengthDiffM}m 더 길어요!`
                           : scaleFocus === 'beam'
                             ? `비스마르크가 ${beamDiffM}m 더 넓어요!`
-                            : '6척 수상함 실제 비율 크기 비교')}
+                            : `${MUSEUM_SURFACE_SHIPS.length}척 수상함 실제 비율 크기 비교`)}
                     {mode === 'underwater' &&
                       (underwaterFocus === 'props'
                         ? PROPULSION_TEXT[activeShip].title
@@ -5236,10 +5312,10 @@ export default function Museum({
                     {scaleFocus === 'human-gun'
                       ? '갑판 위에 서 있는 키 1.65m 사람과 주포탑을 가까이에서 비교해 보세요! 전함·순양함·수상기 모함·구축함의 체급 차이를 한눈에 느낄 수 있어요.'
                       : scaleFocus === 'bow-diff'
-                        ? `여섯 척의 배꼬리(함미)를 0m에 맞춰 나란히 세웠어요. 아이오와(270.4m)가 비스마르크(251.0m)보다 ${lengthDiffM}m 더 길고, 구축함 아사시오(118.0m)의 2.3배나 돼요!`
+                        ? `일곱 척의 배꼬리(함미)를 0m에 맞춰 나란히 세웠어요. 아이오와(270.4m)가 비스마르크(251.0m)보다 ${lengthDiffM}m 더 길고, 구축함 아사시오(118.0m)의 2.3배나 돼요!`
                         : scaleFocus === 'beam'
-                          ? `정면에서 보면 비스마르크의 선체 폭(36.0m)이 아이오와·워싱턴(33.0m)보다 ${beamDiffM}m 더 넓고, 순양함 타이거(19.5m)·수상기 모함 미즈호(18.8m)·구축함 아사시오(10.35m)는 훨씬 날렵해요.`
-                          : '전함 아이오와·워싱턴·비스마르크, 전후 경순양함 HMS 타이거(1959), 수상기 모함 미즈호, 고속 구축함 아사시오까지 6척을 실제 제원 비율 그대로 0~270m 눈금자와 나란히 세웠어요!'}
+                          ? `정면에서 보면 비스마르크의 선체 폭(36.0m)이 아이오와·워싱턴(33.0m)·후소(33.1m)보다 넓고, 순양함 타이거(19.5m)·수상기 모함 미즈호(18.8m)·구축함 아사시오(10.35m)는 훨씬 날렵해요.`
+                          : '전함 아이오와·워싱턴·비스마르크·후소, 전후 경순양함 HMS 타이거(1959), 수상기 모함 미즈호, 고속 구축함 아사시오까지 7척을 실제 제원 비율 그대로 0~270m 눈금자와 나란히 세웠어요!'}
                   </p>
 
                   <div className="fleet-museum__stats">
@@ -5404,7 +5480,7 @@ export default function Museum({
                         className="fleet-museum__chip is-active"
                         onClick={() => handleModeChange('scale')}
                       >
-                        6척 크기 비교 보기
+                        {MUSEUM_SURFACE_SHIPS.length}척 크기 비교 보기
                       </button>
                       <button
                         type="button"
@@ -5484,7 +5560,7 @@ export default function Museum({
                         className="fleet-museum__chip is-active"
                         onClick={() => handleModeChange('scale')}
                       >
-                        6척 크기 비교 보기
+                        {MUSEUM_SURFACE_SHIPS.length}척 크기 비교 보기
                       </button>
                       <button
                         type="button"

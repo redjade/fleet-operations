@@ -53,9 +53,22 @@ export function createFamily(send: (k: string, v?: unknown) => void) {
   let slip = { yaw: 0, pitch: 0 }
   let closedUntil = 0
   let zoomed: { zoom: 2 | 4; until: number } | null = null
+  let offline = false
+  let needsResync = false
 
   // Both players agreed to a break: the shared sea stands still.
   const resting = () => info?.phase === 'playing' && info.rest.paused
+
+  function setOffline(next: boolean) {
+    offline = next
+    if (next) {
+      needsResync = true
+      pan = [0, 0]
+      slip = { yaw: 0, pitch: 0 }
+      aimHeldUntil = closedUntil = 0
+      zoomed = null
+    }
+  }
 
   function flushPan(now: number) {
     if (!pan[0] && !pan[1]) return
@@ -110,9 +123,12 @@ export function createFamily(send: (k: string, v?: unknown) => void) {
     if (opened) aimHeldUntil = now + OPEN_HOLD
   }
 
-  // Returns true when a new round begins.
+  // Returns true when a new round begins or a reconnect resyncs the voyage.
   function receive({ info: news, r: next }: FamilyUpdate, now: number): boolean {
     const round = info?.round
+    const resyncing = needsResync
+    offline = false
+    needsResync = false
     info = news
     receivedAt = now
     if (resting()) {
@@ -128,7 +144,11 @@ export function createFamily(send: (k: string, v?: unknown) => void) {
     } else if (next) {
       const newest = reports[reports.length - 1]
       fresh =
-        !shown || round !== news.round || next.world.time < newest.world.time
+        resyncing ||
+        !shown ||
+        !newest ||
+        round !== news.round ||
+        next.world.time < newest.world.time
       if (fresh) begin(next)
       else if (shown) {
         if (next.world.time > newest.world.time) reports.push(next)
@@ -151,7 +171,7 @@ export function createFamily(send: (k: string, v?: unknown) => void) {
       clock += dt
       return
     }
-    const still = resting()
+    const still = resting() || offline
     const since = still ? 0 : Math.min(0.2, (now - receivedAt) / 1000)
     const lag = newest + since - DELAY - clock
     // A break holds the clock where it is, so the glide goes on from there.
@@ -161,7 +181,7 @@ export function createFamily(send: (k: string, v?: unknown) => void) {
   }
 
   function advance(now: number, dt: number) {
-    if (now - panSentAt >= PAN_EVERY) flushPan(now)
+    if (!offline && now - panSentAt >= PAN_EVERY) flushPan(now)
     const r = shown
     if (!r || !reports.length) return
     tick(now, dt)
@@ -237,6 +257,7 @@ export function createFamily(send: (k: string, v?: unknown) => void) {
   }
 
   function order(k: string, v?: unknown) {
+    if (offline) return
     if (resting() && !(k === 'rest' && v === 'ready')) return
     const now = performance.now()
     if (k === 'pan') {
@@ -263,6 +284,7 @@ export function createFamily(send: (k: string, v?: unknown) => void) {
     info: () => info,
     voyage: () => shown,
     resting,
+    setOffline,
     receive,
     advance,
     order,

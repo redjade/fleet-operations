@@ -229,8 +229,8 @@
   }
 }
 
-/* Resting together */
-.free .sig-rest {
+/* Resting together and reconnecting */
+.rsq .sig-rest {
   position: fixed;
   width: 100%;
   max-width: none;
@@ -247,12 +247,66 @@
   height: 22px;
   color: #12776f;
 }
+.rsq .fam-card button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+.free .free-mate-line[data-away] .fam-dot {
+  background: var(--lamp);
+}
+.free .free-ship .sig-away-tag {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: #35190a;
+  background: var(--lamp);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.5;
+}
+.sig-away-note {
+  border-color: var(--lamp);
+}
+.sig-away-note > svg {
+  color: var(--lamp);
+}
+.sig-reconnected {
+  border-color: #8fe0c8;
+}
+.sig-reconn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 6px 12px;
+  border-radius: 999px;
+  color: #17384c;
+  background: #ffc54f44;
+  font-size: 14px;
+  font-weight: 700;
+}
+.sig-reconn-pill svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: #a3472b;
+}
+@keyframes sig-spin {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+.sig-spin {
+  animation: sig-spin 1.8s linear infinite;
+}
 
-.rsq[data-calm] .sig-note {
+.rsq[data-calm] .sig-note,
+.rsq[data-calm] .sig-spin {
   animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .sig-note {
+  .sig-note,
+  .sig-spin {
     animation: none;
   }
 }

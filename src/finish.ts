@@ -333,6 +333,86 @@ function hullPaint(kind: ShipClass) {
       }
     })
   }
+  if (kind === 'fuso') {
+    // 1944 IJN Kure Naval Arsenal battleship gray in true height (y -0.38..1.62) so
+    // the boot-topping and red-oxide bottom stay level across the quarterdeck step and bow sheer.
+    return surface(4096, 256, 1944, (ctx, r) => {
+      const row = (y: number) => (1 - (y + 0.38) / 2) * 256
+      const band = (top: number, bottom: number, c0: string, c1: string) => {
+        const g = ctx.createLinearGradient(0, row(top), 0, row(bottom))
+        g.addColorStop(0, c0)
+        g.addColorStop(1, c1)
+        ctx.fillStyle = g
+        ctx.fillRect(0, row(top), 4096, row(bottom) - row(top) + 1)
+      }
+      band(1.62, 0.88, '#6e7880', '#646e76')
+      band(0.88, 0.32, '#626c74', '#505a62')
+      band(0.32, 0.14, '#465058', '#3c454d')
+      band(0.14, -0.22, '#1b2126', '#14191d')
+      band(-0.22, -0.38, '#642a24', '#52201b')
+      ctx.save()
+      ctx.globalAlpha = 0.44
+      plates(ctx, r, 38, 162)
+      ctx.restore()
+      for (let x = 0; x < 4096; x += 2 + r() * 6) {
+        runoff(
+          ctx,
+          x,
+          row(1.24),
+          22 + r() * 88,
+          1 + r() * 2.8,
+          r() < 0.5 ? '#18212a0f' : '#dde6ea0d',
+        )
+        runoff(
+          ctx,
+          x,
+          row(0.24) + r() * 14,
+          20,
+          r() * 4.8,
+          r() < 0.5 ? '#14222a36' : '#90a4a820',
+        )
+      }
+      // Subtle hull portholes along quarterdeck, lower midship belt (below casemates), and bow.
+      for (const [y, from, to, step] of [
+        [0.72, 260, 1080, 96],
+        [0.52, 1280, 2940, 102],
+        [0.92, 3080, 3720, 96],
+      ]) {
+        const py = row(y)
+        for (let x = from; x < to; x += step) {
+          ctx.fillStyle = '#181f25'
+          ctx.beginPath()
+          ctx.arc(x, py, 4.4, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.strokeStyle = '#929da580'
+          ctx.lineWidth = 1.2
+          ctx.stroke()
+          runoff(ctx, x, py + 4, 10 + r() * 14, 1.9, '#2730382c')
+        }
+      }
+      // Scupper drains and light seam weathering.
+      for (let x = 320; x < 3620; x += 112 + Math.round(r() * 54)) {
+        const sy = x < 1160 ? row(0.92) : row(1.08)
+        ctx.fillStyle = '#20272e'
+        ctx.fillRect(x - 5, sy, 10, 4)
+        ctx.fillStyle = '#9ea8ae'
+        ctx.fillRect(x - 5, sy - 2, 10, 2)
+        runoff(ctx, x, sy + 4, 11 + r() * 18, 2.2, '#28333c2e')
+      }
+      for (const [ox, oy, olen] of [
+        [960, 0.88, 20],
+        [2080, 1.04, 24],
+        [3340, 1.02, 18],
+      ]) {
+        runoff(ctx, ox, row(oy), olen, 4, '#663a2434')
+        runoff(ctx, ox - 1, row(oy), olen * 0.76, 1.6, '#8a4a2468')
+      }
+      for (let j = 0; j < 520; j++) {
+        ctx.fillStyle = r() < 0.5 ? '#262f373c' : '#b6bfc430'
+        ctx.fillRect(r() * 4096, r() * 196, r() * 3.2, 1)
+      }
+    })
+  }
   if (kind === 'bismarck') {
     return surface(4096, 256, 1941, (ctx, r) => {
       const gradient = ctx.createLinearGradient(0, 0, 0, 256)
@@ -682,6 +762,54 @@ function timber(kind: ShipClass) {
       ctx.fillRect(-2.5, -0.78, 5.4, 1.56)
       ctx.fillRect(3.0, -0.6, 3.5, 1.2)
       for (const z of [-0.84, 0.84]) ctx.fillRect(-7.62, z - 0.1, 0.24, 0.2)
+      ctx.restore()
+    })
+  }
+  if (kind === 'fuso') {
+    // Weathered Japanese hinoki cypress deck planking with caulked seams and steel bow chain plate.
+    return surface(4096, 512, 1915, (ctx, r) => {
+      ctx.fillStyle = '#484034'
+      ctx.fillRect(0, 0, 4096, 512)
+      for (let z = 0; z < 512; z += 7) {
+        for (let x = -Math.floor(132 * r()); x < 4096; x += 136) {
+          const c = 132 + Math.floor(r() * 28)
+          ctx.fillStyle = 'rgb(' + c + ',' + (c - 13) + ',' + (c - 32) + ')'
+          ctx.fillRect(x, z, 135, 6)
+          ctx.fillStyle = '#efe0b848'
+          ctx.fillRect(x, z, 135, 1)
+          ctx.fillStyle = '#2c241978'
+          ctx.fillRect(x + 3, z + 3, 1.5, 1.5)
+        }
+      }
+      // Forward steel anchor-chain deck plate and steel gunwale borders.
+      const toX = (x: number) => (0.5 + x / 25.21) * 4096
+      ctx.fillStyle = '#485158'
+      ctx.fillRect(toX(10.55), 0, 4096 - toX(10.55), 512)
+      ctx.fillStyle = '#2d353b88'
+      ctx.fillRect(toX(10.55) - 2, 0, 4, 512)
+      ctx.fillStyle = '#464f56'
+      ctx.fillRect(0, 0, 4096, 18)
+      ctx.fillRect(0, 494, 4096, 18)
+
+      // Contact shadows under all 6 main turrets, pagoda bridge, single funnel, and aft house.
+      ctx.save()
+      ctx.scale(4096 / 25.21, 512 / 4.1)
+      ctx.translate(12.605, 2.05)
+      for (const x of [8.65, 6.4, 0.6, -3.0, -6.7, -8.95]) {
+        const g = ctx.createRadialGradient(x, 0, 0.66, x, 0, 1.18)
+        g.addColorStop(0, '#161a1ee2')
+        g.addColorStop(1, '#26221c00')
+        ctx.fillStyle = g
+        ctx.fillRect(x - 1.2, -1.2, 2.4, 2.4)
+      }
+      ctx.shadowColor = '#161a1e'
+      ctx.shadowBlur = 38
+      ctx.fillStyle = '#23262a'
+      ctx.beginPath()
+      ctx.roundRect(3.18, -1.08, 2.08, 2.16, 0.36)
+      ctx.roundRect(-1.92, -0.7, 1.44, 1.4, 0.24)
+      ctx.roundRect(-5.62, -1.04, 1.94, 2.08, 0.28)
+      ctx.fill()
       ctx.restore()
     })
   }

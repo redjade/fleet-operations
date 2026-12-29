@@ -33,6 +33,7 @@ import {
   SHIP_STATS,
   terrainHeight,
   TURRET_REST_ELEV,
+  TURRET_SPECS,
   type World,
   type AirStrike,
   type Boat,
@@ -89,6 +90,7 @@ const INSPECT_HULL_DIMS: Record<
   wasp: { deckY: 2.3, topY: 6.2, pivotY: 2.2 },
   taiho: { deckY: 2.3, topY: 5.9, pivotY: 2.2 },
   shinano: { deckY: 2.3, topY: 6.3, pivotY: 2.2 },
+  fuso: { deckY: 1.25, topY: 7.45, pivotY: 2.05 },
 }
 
 const smooth01 = (u: number) => {
@@ -1022,7 +1024,14 @@ export function view(
     const prof = HULL_PROFILES[ship]
     const maxX = prof.halfLength + 2.5
     const maxZ = Math.max(3.2, prof.maxHalfBeam + 2.4)
-    const maxY = ship === 'asashio' ? 5.2 : ship === 'tiger' ? 7.2 : 8.6
+    const maxY =
+      ship === 'asashio'
+        ? 5.2
+        : ship === 'tiger'
+          ? 7.2
+          : ship === 'fuso'
+            ? 9.2
+            : 8.6
     v.x = clamp(v.x, maxX)
     v.z = clamp(v.z, maxZ)
     v.y = T.MathUtils.clamp(v.y, -0.15, maxY)
@@ -1402,7 +1411,7 @@ export function view(
   const SHIP_POOL_MAX = 3
   const PREVIEW_CACHE_MAX = 2
   const scoutTemplate = aircraft()
-  const ships: (ShipEntry | null)[] = Array(8).fill(null)
+  const ships: (ShipEntry | null)[] = Array(10).fill(null)
   const inactiveShips: ShipEntry[] = []
   const liveSlots = new Set<number>()
   const previewCache = new Map<ShipClass, ShipModel>()
@@ -1447,8 +1456,11 @@ export function view(
     root.position.set(0, 0, 0)
     root.rotation.set(0, 0, 0, 'YXZ')
     root.scale.set(1, 1, 1)
-    for (const rig of turrets) {
-      rig.obj.rotation.y = rig.restYaw
+    for (let i = 0; i < turrets.length; i++) {
+      const rig = turrets[i]
+      const spec = TURRET_SPECS[entry.kind]?.[i]
+      const restYaw = spec ? spec.restYaw : rig.restYaw
+      rig.obj.rotation.y = restYaw + (spec?.minArc ? Math.PI * 0.5 : 0)
       rig.guns.rotation.z = TURRET_REST_ELEV
       for (const bObj of rig.barrelObjs) bObj.position.x = 0
     }
@@ -2002,11 +2014,15 @@ export function view(
       root.position.set(p.x, heave, p.z)
       root.rotation.set(totalRoll, -p.yaw, wavePitch, 'YXZ')
 
-      // Turret yaw and barrel elevation strictly driven by simulation state.
+      // The firing arcs limit discharge. Follow the continuous traverse between beams.
+      const specs = TURRET_SPECS[p.ship]
       const simElev = typeof p.elev === 'number' ? p.elev : TURRET_REST_ELEV
       for (let i = 0; i < turrets.length; i++) {
         const rig = turrets[i]
-        rig.obj.rotation.y = rig.restYaw + (p.turrets?.[i] ?? 0)
+        const spec = specs?.[i]
+        const restYaw = spec ? spec.restYaw : rig.restYaw
+        const offset = p.turrets?.[i] ?? 0
+        rig.obj.rotation.y = restYaw + offset
         rig.guns.rotation.z = simElev
       }
 

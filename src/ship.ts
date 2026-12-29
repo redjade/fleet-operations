@@ -324,6 +324,33 @@ export const SHIP_SPECS: Record<ShipClass, ShipSpec> = {
       },
     ],
   },
+  fuso: {
+    name: '후소',
+    en: 'FUSO',
+    year: '1944',
+    code: '1944',
+    role: '전함',
+    era: '1915년 취역 · 1944년 모습 (제2차 세계대전)',
+    lengthM: 212.75,
+    beamM: 33.1,
+    displacementT: 39782,
+    speedKn: 24.5,
+    mainGuns: '35.6cm(14인치) 2연장 × 6 (12문)',
+    secondaryGuns: '15.2cm 단장 포곽 × 14 · 12.7cm 2연장 고각포 × 4',
+    aaGuns: '25mm 대공기관포 약 95문 (3연장·2연장·단장 다수)',
+    aircraft: '수상정찰기 3기 (함미 사출기 1기·크레인)',
+    armorNote:
+      '층층이 솟은 함교가 탑을 닮았어요. 속력은 느린 편이에요. 표적이 배 옆에 오도록 미리 방향을 돌려 보세요. 주포탑 여섯 기가 모두 돌아가면 열두 문을 한꺼번에 쏠 수 있어요.',
+    gameRangeKm: 26,
+    gameReloadS: 3.15,
+    gameSpeedKn: 24.5,
+    sources: [
+      {
+        label: 'Wikipedia — Japanese battleship Fusō',
+        url: 'https://en.wikipedia.org/wiki/Japanese_battleship_Fus%C5%8D',
+      },
+    ],
+  },
 }
 
 export const SHIP_PARTS: Record<ShipClass, ShipPart[]> = {
@@ -831,6 +858,62 @@ export const SHIP_PARTS: Record<ShipClass, ShipPart[]> = {
       cam: [-3.6, 5.4, 7.8],
     },
   ],
+  fuso: [
+    {
+      id: 'main',
+      label: '주포',
+      title: '35.6cm(14인치) 2연장 주포 × 6 (12문)',
+      spec: '앞 2기 · 가운데 2기 · 뒤 2기 (총 12문)',
+      desc: '배 앞뒤와 한가운데에 2연장 포탑을 여섯 기나 실었어요. 굴뚝 앞뒤에 있는 3번과 4번 포탑은 배 옆쪽을 겨눌 때 힘을 보태요.',
+      pos: [6.4, 2.35, 0],
+      cam: [4.8, 3.6, 7.6],
+    },
+    {
+      id: 'secondary',
+      label: '부포',
+      title: '15.2cm 측면 포곽 부포와 12.7cm 고각포',
+      spec: '선체 포곽 14문(양측 7문) · 12.7cm 2연장 고각포 4기',
+      desc: '선체 옆면 장갑 안쪽에 15.2cm 부포를 한쪽에 일곱 문씩 심었고, 위쪽 갑판에는 배와 비행기를 함께 겨누는 12.7cm 2연장 고각포를 달았어요.',
+      pos: [1.35, 1.5, 1.72],
+      cam: [3.2, 2.6, 6.8],
+    },
+    {
+      id: 'aa',
+      label: '대공포',
+      title: '25mm 대공기관포와 단일 연돌 주변 포좌',
+      spec: '1944년 개장 기준 약 95문 · 3연장·2연장 다수 배치',
+      desc: '항공기 공격에 맞서려고 1944년 개장 때 파고다 함교와 단일 연돌 주변, 갑판 곳곳에 25mm 대공기관포 포좌를 빽빽하게 늘렸어요.',
+      pos: [-1.2, 2.45, 1.32],
+      cam: [2.8, 3.0, 6.6],
+    },
+    {
+      id: 'bridge',
+      label: '파고다 함교',
+      title: '층층이 높이 솟은 파고다 마스트 함교',
+      spec: '다층 계단식 탑 · 삼각 마스트 구조 · 탐조등·지휘소',
+      desc: '후소를 한눈에 알아볼 수 있게 만드는 거대한 파고다 함교예요. 지휘실과 망루, 탐조등이 있는 갑판을 층층이 쌓았어요. 위로 올라가며 몇 층이나 보이는지 세어 보세요.',
+      pos: [4.18, 4.15, 0],
+      cam: [4.6, 2.8, 8.6],
+    },
+    {
+      id: 'radar',
+      label: '레이더',
+      title: '21호 대공 레이더와 10m 광학 거리측정기',
+      spec: '파고다 최상단 · 사격지휘소 · 격자형 레이더 안테나',
+      desc: '파고다 함교 맨 꼭대기에는 먼 적함의 거리를 재는 긴 10m 광학 거리측정기와 그 위 격자 모양 21호 대공 레이더가 올라가 있어요.',
+      pos: [4.18, 6.72, 0],
+      cam: [3.4, 1.4, 6.2],
+    },
+    {
+      id: 'catapult',
+      label: '사출기',
+      title: '함미 수상기 사출기와 격자 크레인',
+      spec: '함미 사출기 1기 · 수상정찰기 3기 · 회수용 크레인',
+      desc: '개장 과정에서 배 맨 뒤쪽 갑판으로 옮긴 수상기 사출기와 격자 크레인이에요. 정찰용 수상기를 띄우고 바다에 내린 기체를 다시 끌어올려요.',
+      pos: [-11.35, 1.65, 0.2],
+      cam: [-5.2, 3.4, 7.0],
+    },
+  ],
 }
 
 export type HullProfile = {
@@ -920,6 +1003,13 @@ const asashioSheer = (x: number) => {
 // Flush deck: level over the seaplane deck and hangar, rising only toward the bow.
 const mizuhoSheer = (x: number) =>
   1.02 + 0.34 * Math.pow(Math.max(0, (x - 5) / 6.39), 2)
+// Subtle quarterdeck step ahead of Turret 5, level main deck at 1.25, curved IJN bow sheer.
+const fusoSheer = (x: number) => {
+  const qStep = smoothstep01(-5.6, -4.9, x)
+  const sternRise = 0.04 * Math.pow(Math.max(0, (-9.8 - x) / 2.805), 2)
+  const base = T.MathUtils.lerp(1.06 + sternRise, 1.25, qStep)
+  return base + 0.33 * Math.pow(Math.max(0, (x - 5.8) / 6.805), 1.95)
+}
 const carrierDeck = () => 2.3
 
 export const HULL_PROFILES: Record<ShipClass, HullProfile> = {
@@ -1183,6 +1273,37 @@ export const HULL_PROFILES: Record<ShipClass, HullProfile> = {
     rakeFactor: 0,
     rakeTop: 2.3,
     rakePow: 4.5,
+  },
+  fuso: {
+    stations: [
+      [-12.605, 0.54],
+      [-12.35, 0.96],
+      [-11.65, 1.32],
+      [-10.2, 1.62],
+      [-8.2, 1.84],
+      [-5.6, 1.945],
+      [-4.8, 1.96],
+      [2.8, 1.965],
+      [5.4, 1.91],
+      [7.6, 1.68],
+      [9.4, 1.26],
+      [11.0, 0.66],
+      [12.0, 0.25],
+      [12.605, 0.012],
+    ],
+    deckSheer: fusoSheer,
+    halfLength: 12.605,
+    maxHalfBeam: 1.965,
+    maxBeam: 3.93,
+    waterlineHalfBeam: 1.92,
+    maxKeelDepth: -1.15,
+    sternCutStart: -8.2,
+    bowRiseStart: 10.6,
+    bottomY: -0.78,
+    bottomBeamMult: 0.74,
+    rakeFactor: 0.39,
+    rakeTop: 1.58,
+    rakePow: 4.3,
   },
 }
 
@@ -2763,41 +2884,57 @@ function buildBismarckHull(p: Parts) {
   p.surface(deck, 2, 0xffffff)
 }
 
-function latticeRadar(p: Parts, x: number, y: number, w = 1.04, h = 0.48) {
+function latticeRadar(
+  p: Parts,
+  x: number,
+  y: number,
+  w = 1.04,
+  h = 0.48,
+  midCol = bisMid,
+  hullCol = bisHull,
+  darkCol = bisDark,
+) {
   const { box, rod } = p
-  for (const z of [-w / 2, w / 2]) box(bisMid, x, y, z, 0.065, h, 0.032)
+  for (const z of [-w / 2, w / 2]) box(midCol, x, y, z, 0.065, h, 0.032)
   for (const dy of [-h / 2 + 0.02, h / 2 - 0.02])
-    box(bisHull, x, y + dy, 0, 0.068, 0.036, w + 0.04)
+    box(hullCol, x, y + dy, 0, 0.068, 0.036, w + 0.04)
   for (let i = -3; i <= 3; i++)
-    box(bisDark, x, y, i * (w / 7.2), 0.026, h - 0.05, 0.022)
+    box(darkCol, x, y, i * (w / 7.2), 0.026, h - 0.05, 0.022)
   for (const dy of [-h * 0.22, 0, h * 0.22])
-    box(bisDark, x, y + dy, 0, 0.03, 0.022, w - 0.04)
+    box(darkCol, x, y + dy, 0, 0.03, 0.022, w - 0.04)
   for (const s of sides)
-    rod(bisHull, [x - 0.2, y, 0], [x, y + s * (h * 0.44), s * (w * 0.46)], 0.016)
+    rod(hullCol, [x - 0.2, y, 0], [x, y + s * (h * 0.44), s * (w * 0.46)], 0.016)
 }
 
-function latticeBoom(p: Parts, base: Pt, tip: Pt) {
+function latticeBoom(
+  p: Parts,
+  base: Pt,
+  tip: Pt,
+  midCol = bisMid,
+  hullCol = bisHull,
+  darkCol = bisDark,
+) {
   const { rod, tube } = p
   const dx = tip[0] - base[0],
     dy = tip[1] - base[1],
     dz = tip[2] - base[2]
-  rod(bisMid, base, tip, 0.036)
+  rod(midCol, base, tip, 0.036)
   const topBase: Pt = [base[0], base[1] + 0.22, base[2]]
-  rod(bisHull, topBase, tip, 0.024)
-  rod(bisDark, [base[0], base[1] + 0.56, base[2]], tip, 0.014)
+  rod(hullCol, topBase, tip, 0.024)
+  rod(darkCol, [base[0], base[1] + 0.56, base[2]], tip, 0.014)
   const segs = 6
   for (let j = 0; j < segs; j++) {
     const a = j / segs,
       b = (j + 1) / segs
     rod(
-      bisMid,
+      midCol,
       [base[0] + a * dx, base[1] + 0.22 * (1 - a) + a * dy, base[2] + a * dz],
       [base[0] + b * dx, base[1] + b * dy, base[2] + b * dz],
       0.013,
     )
   }
-  tube(bisDark, tip[0], tip[1] - 0.14, tip[2], 0.015, 0.24)
-  tube(bisMid, tip[0], tip[1] - 0.26, tip[2], 0.046, 0.065)
+  tube(darkCol, tip[0], tip[1] - 0.14, tip[2], 0.015, 0.24)
+  tube(midCol, tip[0], tip[1] - 0.26, tip[2], 0.046, 0.065)
 }
 
 function bismarckSuperstructure(p: Parts) {
@@ -3071,6 +3208,7 @@ type TwinTurretConfig = {
   roofX: number
   roofCorner: number
   postwarRoundCap?: boolean
+  battleshipTrim?: boolean
   pivotX: number
   pivotY: number
   barrelSpread: number
@@ -3231,6 +3369,62 @@ function buildTwinTurret(cfg: TwinTurretConfig) {
       0.065,
       0.032,
     )
+    if (cfg.battleshipTrim) {
+      // Side optical rangefinder ear hood, roof sight hood, roof grab rail & rear climbing rungs.
+      slab(
+        cfg.midCol,
+        cfg.roofX - cfg.roofL * 0.16,
+        (cfg.houseBaseY + cfg.houseTopY) * 0.64,
+        s * (halfW * 1.04),
+        0.34,
+        0.18,
+        0.16,
+        0.035,
+      )
+      box(
+        glass,
+        cfg.roofX - cfg.roofL * 0.16,
+        (cfg.houseBaseY + cfg.houseTopY) * 0.66,
+        s * (halfW * 1.13),
+        0.2,
+        0.065,
+        0.018,
+      )
+      box(
+        cfg.midCol,
+        cfg.roofX + cfg.roofL * 0.14,
+        cfg.houseTopY + 0.055,
+        s * (cfg.roofW * 0.26),
+        0.22,
+        0.065,
+        0.15,
+      )
+      box(
+        glass,
+        cfg.roofX + cfg.roofL * 0.25,
+        cfg.houseTopY + 0.06,
+        s * (cfg.roofW * 0.26),
+        0.02,
+        0.04,
+        0.1,
+      )
+      rod(
+        cfg.hullCol,
+        [cfg.roofX - cfg.roofL * 0.42, cfg.houseTopY + 0.065, s * (cfg.roofW * 0.18)],
+        [cfg.roofX + cfg.roofL * 0.36, cfg.houseTopY + 0.065, s * (cfg.roofW * 0.18)],
+        0.01,
+      )
+      for (let r = 0; r < 4; r++)
+        box(
+          cfg.darkCol,
+          rearX - 0.015,
+          cfg.houseBaseY + 0.08 + r * 0.1,
+          s * (halfW * 0.56),
+          0.03,
+          0.018,
+          0.12,
+        )
+    }
   }
 
   const barrelZ = [-cfg.barrelSpread, cfg.barrelSpread]
@@ -4124,13 +4318,20 @@ function buildMizuhoHull(p: Parts) {
   p.surface(deck, 2, 0xffffff)
 }
 
-// Twin 25mm mount in a low splinter tub, trained outboard.
-function mizuhoTwin25(p: Parts, x: number, y: number, z: number) {
-  const s = Math.sign(z)
-  p.tube(ijnMid, x, y + 0.05, z, 0.16, 0.1)
+// Twin or triple 25mm Type 96 mount in a low splinter tub, trained outboard.
+function mizuhoTwin25(
+  p: Parts,
+  x: number,
+  y: number,
+  z: number,
+  triple = false,
+) {
+  const s = Math.sign(z) || 1
+  p.tube(ijnMid, x, y + 0.05, z, triple ? 0.2 : 0.16, 0.1)
   p.tube(ijnDark, x, y + 0.11, z, 0.05, 0.12)
-  p.box(ijnHull, x, y + 0.18, z, 0.16, 0.1, 0.12)
-  for (const dx of [-0.032, 0.032])
+  p.box(ijnHull, x, y + 0.18, z, triple ? 0.21 : 0.16, 0.1, 0.12)
+  const offsets = triple ? [-0.044, 0, 0.044] : [-0.032, 0.032]
+  for (const dx of offsets)
     p.rod(
       ijnDark,
       [x + dx, y + 0.2, z],
@@ -4430,6 +4631,644 @@ export function mizuho(): ShipModel {
   return { root, turrets, scoutPos: [-9.3, 1.45, 0] }
 }
 
+// ---------------------------------------------------------------------------
+// IJN Fusō (1944 rebuilt battleship)
+// True scale: 212.75m -> 25.21u (x in [-12.605, +12.605]), maxBeam 3.93u,
+// waterlineHalfBeam 1.92u, maxKeelDepth -1.15u, deckY 1.25u, topY ~7.4u
+// ---------------------------------------------------------------------------
+function buildFusoHull(p: Parts) {
+  const prof = HULL_PROFILES.fuso
+  const st = prof.stations
+  const L = prof.halfLength
+  const hull: number[] = [],
+    deck: number[] = [],
+    waterway: number[] = []
+  function quad(out: number[], a: Pt, b: Pt, c: Pt, d: Pt) {
+    out.push(...a, ...b, ...c, ...a, ...c, ...d)
+  }
+  function point(x: number, s: number, j: number): Pt {
+    const sy = fusoSheer(x)
+    const y = [prof.bottomY, -0.02, sy * 0.48, sy - 0.06, sy][j]
+    const rake =
+      (prof.rakeTop - y) * Math.pow(Math.max(0, x / L), prof.rakePow)
+    // Full anti-torpedo bulge at the midship waterline (1.92 / 1.965 = 0.977) with graceful IJN bow flare.
+    const flare =
+      1 - [0, 0.11, 0.06, 0, 0][j] * smoothstep01(6.8, 11.4, x)
+    const beam =
+      width(x, st) * [prof.bottomBeamMult, 0.977, 0.996, 1, 0.985][j] * flare
+    return [x - prof.rakeFactor * rake, y, s * beam]
+  }
+  const inner = (x: number, s: number): Pt => {
+    const edge = point(x, s, 4)
+    return [edge[0], edge[1], s * Math.max(0, Math.abs(edge[2]) - 0.08)]
+  }
+  for (const s of sides) {
+    for (let i = 1; i < st.length; i++) {
+      const a = st[i - 1][0],
+        b = st[i][0]
+      const count = Math.max(2, Math.ceil((b - a) / 0.46))
+      for (let k = 0; k < count; k++) {
+        const x = T.MathUtils.lerp(a, b, k / count),
+          X = T.MathUtils.lerp(a, b, (k + 1) / count)
+        for (let j = 0; j < 4; j++)
+          quad(
+            hull,
+            point(x, s, j),
+            point(X, s, j),
+            point(X, s, j + 1),
+            point(x, s, j + 1),
+          )
+        const e0 = inner(x, s),
+          e1 = inner(X, s)
+        quad(waterway, point(x, s, 4), point(X, s, 4), e1, e0)
+        quad(deck, e0, e1, [e1[0], e1[1], 0], [e0[0], e0[1], 0])
+        const rail = (u: number, h: number): Pt => {
+          const e = point(u, s, 4)
+          return [e[0], e[1] + h, e[2] * 0.985]
+        }
+        p.rod(ijnMid, rail(x, -0.04), rail(x, 0.145), 0.01)
+        p.rod(ijnMid, rail(x, 0.01), rail(X, 0.01), 0.024)
+        for (const h of [0.075, 0.14])
+          p.rod(ijnLight, rail(x, h), rail(X, h), 0.008)
+      }
+    }
+    // Bollards along forecastle, waist and quarterdeck.
+    for (const x of [-11.5, -9.8, -7.8, -5.0, -0.4, 2.8, 5.8, 7.8, 9.6, 10.9]) {
+      const z = s * (width(x, st) - 0.18)
+      const sy = fusoSheer(x)
+      p.box(ijnMid, x, sy + 0.028, z, 0.26, 0.055, 0.14)
+      for (const dx of [-0.07, 0.07])
+        p.tube(ijnDark, x + dx, sy + 0.095, z, 0.038, 0.11)
+    }
+    // Bow hawsepipes, stockless anchors, twin chain runs and capstans.
+    const az = (width(11.15, st) - 0.01) * s
+    p.rod(ijnDark, [10.92, 1.18, az], [11.28, 0.84, az - 0.05 * s], 0.038)
+    p.rod(
+      ijnMid,
+      [11.02, 0.8, az + 0.02 * s],
+      [11.48, 0.93, az - 0.13 * s],
+      0.046,
+    )
+    p.rod(
+      ijnDark,
+      [10.45, fusoSheer(10.45) + 0.04, s * 0.3],
+      [11.55, fusoSheer(11.55) + 0.04, s * 0.18],
+      0.036,
+    )
+    p.tube(ijnDark, 10.45, fusoSheer(10.45) + 0.08, s * 0.3, 0.14, 0.16)
+    p.tube(ijnHull, 10.45, fusoSheer(10.45) + 0.17, s * 0.3, 0.15, 0.036)
+    // V-shaped wave breakwater ahead of Turret 1.
+    p.rod(
+      ijnMid,
+      [10.2, fusoSheer(10.2) + 0.09, 0],
+      [9.45, fusoSheer(9.45) + 0.08, s * 0.92],
+      0.058,
+    )
+    p.rod(
+      ijnDark,
+      [10.2, fusoSheer(10.2) + 0.15, 0],
+      [9.45, fusoSheer(9.45) + 0.14, s * 0.92],
+      0.022,
+    )
+    // 14 x 15.2cm (6-inch) single casemate secondary guns (7 per side in recessed hull embrasures).
+    for (const [cx, lead] of [
+      [5.15, 0.22],
+      [3.85, 0.14],
+      [2.55, 0.06],
+      [1.35, 0],
+      [-0.55, -0.04],
+      [-1.95, -0.1],
+      [-4.15, -0.18],
+    ]) {
+      const cz = s * (width(cx, st) - 0.04)
+      const cy = 0.92
+      p.box(ijnDark, cx, cy, cz, 0.34, 0.26, 0.14)
+      p.tube(ijnHull, cx, cy, cz + s * 0.02, 0.115, 0.23)
+      const tipX = cx + Math.sin(lead) * 0.56
+      const tipZ = cz + s * Math.cos(lead) * 0.56
+      p.rod(ijnMid, [cx, cy + 0.01, cz], [cx + Math.sin(lead) * 0.24, cy + 0.04, cz + s * Math.cos(lead) * 0.24], 0.033)
+      p.rod(ijnDark, [cx, cy + 0.01, cz], [tipX, cy + 0.09, tipZ], 0.022)
+    }
+  }
+  // Stern capstan & deck hatch on quarterdeck.
+  p.tube(ijnDark, -12.15, fusoSheer(-12.15) + 0.09, 0, 0.15, 0.16)
+  p.tube(ijnHull, -12.15, fusoSheer(-12.15) + 0.18, 0, 0.16, 0.035)
+  p.box(ijnMid, -10.35, fusoSheer(-10.35) + 0.045, 0, 0.48, 0.09, 0.44)
+  for (const x of [-L, L])
+    for (let j = 0; j < 4; j++)
+      quad(
+        hull,
+        point(x, 1, j),
+        point(x, -1, j),
+        point(x, -1, j + 1),
+        point(x, 1, j + 1),
+      )
+  p.surface(hull, 1, 0xffffff)
+  p.surface(deck, 2, 0xffffff)
+  p.surface(waterway, 0, ijnMid)
+}
+
+// Twin 12.7cm/40 Type 89 dual-purpose HA gun mount with angular IJN splinter shield.
+function fusoTwin127(
+  p: Parts,
+  x: number,
+  y: number,
+  z: number,
+  yaw: number,
+) {
+  const c = Math.cos(yaw),
+    sn = Math.sin(yaw)
+  const at = (lx: number, ly: number, lz: number): Pt => [
+    x + lx * c - lz * sn,
+    y + ly,
+    z + lx * sn + lz * c,
+  ]
+  p.tube(ijnMid, x, y + 0.08, z, 0.28, 0.16)
+  p.tube(ijnDark, x, y + 0.17, z, 0.26, 0.04)
+  const shell = new T.Shape(
+    (
+      [
+        [-0.28, 0],
+        [0.24, 0],
+        [0.24, 0.14],
+        [0.1, 0.36],
+        [-0.26, 0.36],
+        [-0.28, 0.28],
+      ] as [number, number][]
+    ).map(([u, v]) => new T.Vector2(u, v)),
+  )
+  const shield = new T.ExtrudeGeometry(shell, {
+    depth: 0.44,
+    bevelSegments: 1,
+    bevelThickness: 0.01,
+    bevelSize: 0.01,
+  }).translate(0, 0, -0.22)
+  p.add(shield, ijnHull, x, y + 0.19, z, 0, -yaw)
+  const [rx, ry, rz] = at(-0.07, 0.56, 0)
+  p.add(new T.BoxGeometry(0.36, 0.022, 0.42), ijnDark, rx, ry, rz, 0, -yaw)
+  for (const dz of [-0.095, 0.095]) {
+    p.rod(ijnMid, at(0.18, 0.38, dz), at(0.42, 0.5, dz), 0.036)
+    p.rod(ijnDark, at(0.36, 0.47, dz), at(0.84, 0.72, dz), 0.024)
+  }
+}
+
+// Fusō's signature 10-level towering stacked pagoda foremast (deck 1.25 -> topY 7.40).
+// Centered around x = 4.18 between Turret 2 (+6.4) and Turret 3 (+0.6).
+function fusoPagoda(p: Parts) {
+  const { box, tube, slab, rod } = p
+
+  // Helper to paint wrap-around glazed bridge windows with fine vertical steel mullions.
+  const glaze = (x: number, top: number, l: number, w: number, corner: number) => {
+    const wy = top - 0.14,
+      wh = 0.115
+    slab(glass, x, wy, 0, l + 0.022, wh, w + 0.022, corner)
+    for (const dy of [-wh / 2 - 0.01, wh / 2 + 0.01])
+      slab(ijnMid, x, wy + dy, 0, l + 0.04, 0.018, w + 0.04, corner)
+    for (const s of sides) {
+      for (let j = 0.18; j < l - 0.16; j += 0.16)
+        box(ijnHull, x - l / 2 + j, wy, s * (w / 2 + 0.02), 0.022, wh + 0.025, 0.026)
+      for (let j = 0.18; j < w - 0.16; j += 0.16)
+        box(ijnHull, x + s * (l / 2 + 0.02), wy, -w / 2 + j, 0.026, wh + 0.025, 0.022)
+    }
+  }
+
+  // Helper to add overhanging platform railings & angled underneath bracket struts.
+  const deckRim = (
+    x: number,
+    y: number,
+    l: number,
+    w: number,
+    strutDrop: number,
+    coreL: number,
+    coreW: number,
+  ) => {
+    for (const s of sides) {
+      const z = s * (w / 2 - 0.05)
+      rod(ijnLight, [x - l / 2 + 0.12, y + 0.12, z], [x + l / 2 - 0.12, y + 0.12, z], 0.008)
+      const n = Math.max(2, Math.round((l - 0.24) / 0.32))
+      for (let i = 0; i <= n; i++) {
+        const px = x - l / 2 + 0.12 + ((l - 0.24) * i) / n
+        rod(ijnMid, [px, y + 0.02, z], [px, y + 0.12, z], 0.008)
+      }
+      if (strutDrop > 0) {
+        for (const sx of [-0.38, 0, 0.38]) {
+          rod(
+            ijnMid,
+            [x + sx * coreL, y - strutDrop, s * (coreW / 2 - 0.02)],
+            [x + sx * l, y - 0.01, s * (w / 2 - 0.04)],
+            0.015,
+          )
+        }
+      }
+    }
+  }
+
+  // Level 0: Armored lower pagoda base citadel (clear of Turret 2 rear +5.44 and Turret 3 tips +3.00).
+  slab(ijnHull, 4.22, 1.56, 0, 2.04, 0.62, 2.18, 0.28)
+  slab(ijnMid, 4.22, 1.89, 0, 2.14, 0.045, 2.3, 0.3)
+  deckRim(4.22, 1.89, 2.14, 2.3, 0, 2.04, 2.18)
+  for (const s of sides) {
+    for (const dx of [-0.62, 0.04, 0.62]) {
+      box(ijnDark, 4.22 + dx, 1.56, s * 1.1, 0.14, 0.28, 0.025)
+      box(ijnHull, 4.22 + dx, 1.56, s * 1.116, 0.11, 0.25, 0.018)
+    }
+    box(ijnMid, 3.9, 1.58, s * 1.1, 0.34, 0.22, 0.04)
+    for (let j = 0; j < 3; j++)
+      box(ijnDark, 3.9, 1.52 + j * 0.055, s * 1.124, 0.3, 0.018, 0.018)
+  }
+
+  // Exposed heavy tripod foremast legs piercing visibly up through the stacked pagoda levels.
+  tube(ijnMid, 4.14, 3.85, 0, 0.135, 4.02, 0, 0.088)
+  for (const s of sides) {
+    rod(ijnMid, [3.42, 1.88, s * 0.64], [4.14, 5.82, s * 0.18], 0.052)
+    rod(ijnDark, [4.62, 1.88, s * 0.56], [4.26, 4.92, s * 0.22], 0.036)
+  }
+
+  // Level 1: Armored conning tower & lower bridge operations gallery.
+  slab(ijnHull, 4.3, 2.15, 0, 1.72, 0.52, 1.76, 0.22)
+  slab(ijnMid, 4.28, 2.43, 0, 1.92, 0.045, 2.02, 0.24)
+  deckRim(4.28, 2.43, 1.92, 2.02, 0.28, 1.72, 1.76)
+
+  // Level 2: Pinched recessed waist core + wide cantilevered pagoda gallery (overhangs fore & aft).
+  slab(ijnMid, 4.18, 2.67, 0, 1.38, 0.48, 1.34, 0.18)
+  slab(ijnDark, 4.18, 2.93, 0, 1.98, 0.05, 1.96, 0.22)
+  deckRim(4.18, 2.93, 1.98, 1.96, 0.36, 1.38, 1.34)
+  for (const s of sides) {
+    // Aft & fore longitudinal cantilever struts reinforcing the dramatic overhang.
+    rod(ijnMid, [3.52, 2.52, s * 0.56], [3.22, 2.91, s * 0.82], 0.018)
+    rod(ijnMid, [4.84, 2.52, s * 0.56], [5.14, 2.91, s * 0.82], 0.018)
+  }
+
+  // Level 3: Flag bridge (wrap-around glazing + cantilevered lookout wings with canvas dodgers).
+  slab(ijnHull, 4.24, 3.18, 0, 1.56, 0.5, 1.52, 0.18)
+  slab(ijnMid, 4.24, 3.45, 0, 1.74, 0.048, 1.78, 0.2)
+  glaze(4.24, 3.43, 1.56, 1.52, 0.18)
+  deckRim(4.24, 3.45, 1.74, 1.78, 0.24, 1.56, 1.52)
+  box(ijnMid, 4.44, 3.16, 0, 0.54, 0.08, 2.38)
+  for (const s of sides) {
+    box(ijnLight, 4.44, 3.26, s * 1.16, 0.52, 0.13, 0.05)
+    rod(ijnMid, [4.44, 2.94, s * 0.78], [4.44, 3.14, s * 1.14], 0.018)
+    tube(ijnDark, 4.48, 3.35, s * 1.06, 0.036, 0.14)
+    tube(ijnLight, 4.52, 3.43, s * 1.06, 0.022, 0.1, Math.PI / 2)
+  }
+
+  // Level 4: Signature Fusō aft-stepped searchlight & 25mm AA gallery (juts aft over Turret 3).
+  slab(ijnHull, 4.04, 3.69, 0, 1.82, 0.48, 1.56, 0.18)
+  slab(ijnMid, 4.04, 3.95, 0, 2.0, 0.048, 1.76, 0.2)
+  deckRim(4.04, 3.95, 2.0, 1.76, 0.3, 1.82, 1.56)
+  for (const s of sides) {
+    // Cantilevered searchlight sponsons + 110cm searchlight drums.
+    slab(ijnMid, 3.55, 3.74, s * 0.98, 0.56, 0.06, 0.44, 0.08)
+    rod(ijnMid, [3.55, 3.46, s * 0.78], [3.55, 3.72, s * 1.14], 0.016)
+    tube(ijnDark, 3.55, 3.84, s * 0.98, 0.08, 0.15)
+    tube(ijnLight, 3.55, 3.94, s * 0.98, 0.085, 0.16, Math.PI / 2)
+    // Aft corner 25mm AA tubs on the gallery roof.
+    mizuhoTwin25(p, 3.32, 3.97, s * 0.68, false)
+  }
+
+  // Level 5: Navigation / Compass bridge (wrap-around glazing + upper wings).
+  slab(ijnHull, 4.28, 4.2, 0, 1.4, 0.5, 1.38, 0.16)
+  slab(ijnMid, 4.28, 4.47, 0, 1.62, 0.048, 1.64, 0.18)
+  glaze(4.28, 4.45, 1.4, 1.38, 0.16)
+  deckRim(4.28, 4.47, 1.62, 1.64, 0.26, 1.4, 1.38)
+  box(ijnMid, 4.42, 4.2, 0, 0.48, 0.07, 2.08)
+  for (const s of sides) {
+    box(ijnLight, 4.42, 4.29, s * 1.01, 0.46, 0.12, 0.045)
+    rod(ijnMid, [4.42, 3.97, s * 0.7], [4.42, 4.18, s * 0.98], 0.016)
+    tube(ijnDark, 4.46, 4.37, s * 0.92, 0.032, 0.13)
+  }
+
+  // Level 6: Pinched AA command core + wide overhanging octagonal lookout deck.
+  slab(ijnMid, 4.18, 4.7, 0, 1.12, 0.46, 1.12, 0.16)
+  slab(ijnDark, 4.18, 4.95, 0, 1.54, 0.048, 1.6, 0.24)
+  deckRim(4.18, 4.95, 1.54, 1.6, 0.34, 1.12, 1.12)
+  for (const s of sides) {
+    tube(ijnDark, 4.45, 5.06, s * 0.62, 0.03, 0.16)
+    tube(ijnLight, 4.45, 5.16, s * 0.62, 0.055, 0.09, Math.PI / 2)
+  }
+
+  // Level 7: Secondary director & forward cantilevered 4.5m rangefinder balcony.
+  slab(ijnHull, 4.22, 5.17, 0, 0.96, 0.44, 1.02, 0.14)
+  slab(ijnMid, 4.22, 5.41, 0, 1.24, 0.045, 1.3, 0.18)
+  deckRim(4.22, 5.41, 1.24, 1.3, 0.28, 0.96, 1.02)
+  slab(ijnMid, 4.78, 5.2, 0, 0.42, 0.05, 0.56, 0.08)
+  tube(ijnHull, 4.78, 5.3, 0, 0.14, 0.18)
+  tube(ijnLight, 4.78, 5.35, 0, 0.032, 0.74, Math.PI / 2)
+
+  // Level 8: Sub-top main fire-control platform & wide braced signal yardarm.
+  slab(ijnHull, 4.18, 5.63, 0, 0.8, 0.44, 0.88, 0.14)
+  slab(ijnMid, 4.18, 5.87, 0, 1.08, 0.046, 1.14, 0.18)
+  deckRim(4.18, 5.87, 1.08, 1.14, 0.26, 0.8, 0.88)
+  box(ijnDark, 4.02, 5.58, 0, 0.046, 0.042, 2.24)
+  for (const s of sides) {
+    rod(ijnDark, [4.02, 5.58, s * 1.08], [3.92, 6.22, 0], 0.01)
+    rod(ijnDark, [4.02, 5.58, s * 0.68], [4.18, 5.02, s * 0.54], 0.008)
+  }
+
+  // Level 9: Crowning Type 94 main director tower & iconic 10m optical rangefinder arms.
+  tube(ijnMid, 4.18, 6.02, 0, 0.34, 0.3)
+  slab(ijnHull, 4.18, 6.26, 0, 0.64, 0.28, 0.76, 0.12)
+  slab(ijnDark, 4.18, 6.41, 0, 0.58, 0.03, 0.68, 0.1)
+  box(glass, 4.5, 6.28, 0, 0.024, 0.08, 0.46)
+  // Wide 10m optical rangefinder bar protruding cleanly on both beams.
+  p.add(
+    new T.CylinderGeometry(0.048, 0.048, 1.52, 12),
+    ijnHull,
+    4.18,
+    6.28,
+    0,
+    Math.PI / 2,
+  )
+  for (const s of sides) {
+    box(ijnDark, 4.18, 6.28, s * 0.74, 0.12, 0.12, 0.06)
+    box(ijnLight, 4.24, 6.28, s * 0.74, 0.02, 0.07, 0.04)
+  }
+
+  // Level 10: Type 21 air-search mattress radar & slender topmast spire reaching topY = 7.40.
+  tube(ijnDark, 4.22, 6.5, 0, 0.085, 0.18)
+  latticeRadar(p, 4.22, 6.76, 0.78, 0.4, ijnMid, ijnLight, ijnDark)
+  tube(ijnMid, 3.92, 6.62, 0, 0.042, 1.56, 0, 0.018)
+  box(ijnDark, 3.92, 7.04, 0, 0.032, 0.028, 0.96)
+  for (const s of sides)
+    rod(ijnDark, [3.92, 7.04, s * 0.46], [3.92, 7.36, 0], 0.008)
+  // Diagonal signal gaff extending slightly aft near the spire peak.
+  rod(ijnDark, [3.92, 6.82, 0], [3.56, 7.22, 0], 0.012)
+}
+
+function fusoSuperstructure(p: Parts) {
+  const { box, tube, slab, rod } = p
+  fusoPagoda(p)
+
+  // Single tall raked IJN funnel centered at x = -1.20 between Turret 3 (+0.6) and Turret 4 (-3.0).
+  slab(ijnMid, -1.2, 1.62, 0, 1.4, 0.74, 1.34, 0.24)
+  slab(ijnDark, -1.2, 2.01, 0, 1.48, 0.045, 1.44, 0.24)
+  const fx = -1.2
+  const stackX = (y: number) => fx - (y - 2.0) * 0.08
+  for (const [y, sc, dep, col] of [
+    [2.88, 1.0, 1.72, ijnHull],
+    [3.82, 1.04, 0.14, ijnMid],
+    [4.12, 1.0, 0.46, ijnHull],
+    [4.44, 1.05, 0.22, ijnDark],
+    [4.56, 0.88, 0.03, 0x0b0f13],
+  ]) {
+    const stack = new T.CylinderGeometry(0.42 * sc, 0.45 * sc, dep, 26)
+    stack.scale(1.42, 1, 0.88)
+    p.add(stack, col, stackX(y), y, 0, 0, 0, 0.08)
+  }
+  // Horizontal reinforcement bands & exhaust grate bars across funnel mouth.
+  for (const y of [2.52, 2.95, 3.38]) {
+    const band = new T.CylinderGeometry(0.452, 0.452, 0.026, 26)
+    band.scale(1.42, 1, 0.88)
+    p.add(band, ijnDark, stackX(y), y, 0, 0, 0, 0.08)
+  }
+  for (let i = -2; i <= 2; i++)
+    box(ijnMid, stackX(4.58) + i * 0.18, 4.59, 0, 0.026, 0.038, 0.68)
+  for (const s of sides) {
+    // Steam pipes & climbing ladders flanking the single funnel.
+    rod(
+      ijnLight,
+      [stackX(2.1) + 0.52, 2.1, s * 0.24],
+      [stackX(4.32) + 0.52, 4.32, s * 0.24],
+      0.034,
+    )
+    rod(
+      ijnDark,
+      [stackX(2.1) - 0.54, 2.1, s * 0.2],
+      [stackX(4.26) - 0.54, 4.26, s * 0.2],
+      0.03,
+    )
+    for (let j = 0; j < 11; j++)
+      box(
+        ijnLight,
+        stackX(2.26 + j * 0.18) - 0.18,
+        2.26 + j * 0.18,
+        s * 0.41,
+        0.2,
+        0.015,
+        0.02,
+      )
+    // Mid-funnel cantilevered searchlight & AA sponsons.
+    slab(ijnMid, -1.22, 3.16, s * 0.72, 0.72, 0.06, 0.52, 0.1)
+    rod(ijnMid, [-1.22, 2.74, s * 0.4], [-1.22, 3.14, s * 0.92], 0.018)
+    tube(ijnDark, -1.22, 3.26, s * 0.76, 0.08, 0.15)
+    tube(ijnLight, -1.22, 3.36, s * 0.76, 0.082, 0.15, Math.PI / 2)
+  }
+
+  // Low aft boat/shelter deckhouse sitting cleanly BELOW Turret 4's stowed aft barrels (y = 1.92..2.12).
+  slab(ijnHull, -4.65, 1.41, 0, 1.92, 0.32, 2.04, 0.22)
+  slab(ijnMid, -4.65, 1.58, 0, 1.98, 0.04, 2.12, 0.22)
+
+  // Compact aft tripod mainmast & elevated aft fire-control tower at x = -5.56
+  // (clear of Turret 4 barrel tips at -5.40 and Turret 5 swept rear at -5.74).
+  const mx = -5.56
+  tube(ijnMid, mx, 3.55, 0, 0.058, 3.96, 0, 0.028)
+  for (const s of sides) {
+    rod(ijnMid, [-5.3, 1.58, s * 0.62], [mx, 4.55, s * 0.08], 0.032)
+    rod(ijnDark, [mx, 4.95, s * 0.78], [mx, 5.48, 0], 0.009)
+  }
+  // Elevated aft rangefinder & director platform (starts at y = 2.95, well above max-elevated Turret 4).
+  slab(ijnMid, mx + 0.04, 2.98, 0, 0.72, 0.05, 0.88, 0.14)
+  slab(ijnHull, mx + 0.04, 3.18, 0, 0.56, 0.36, 0.66, 0.1)
+  slab(ijnDark, mx + 0.04, 3.38, 0, 0.62, 0.036, 0.72, 0.1)
+  p.add(
+    new T.CylinderGeometry(0.036, 0.036, 0.92, 10),
+    ijnLight,
+    mx + 0.04,
+    3.24,
+    0,
+    Math.PI / 2,
+  )
+  // Upper aft searchlight nest, yardarm & Type 13 vertical ladder radar masthead.
+  slab(ijnMid, mx, 4.14, 0, 0.44, 0.05, 0.56, 0.08)
+  tube(ijnLight, mx, 4.28, 0, 0.075, 0.14, Math.PI / 2)
+  box(ijnDark, mx, 4.95, 0, 0.042, 0.038, 1.62)
+  box(ijnLight, mx - 0.08, 5.36, 0, 0.026, 0.52, 0.12)
+  for (let i = 0; i < 5; i++)
+    box(ijnDark, mx - 0.08, 5.14 + i * 0.11, 0, 0.032, 0.018, 0.18)
+
+  // 4 x twin 12.7cm Type 89 HA mounts (2 per side), 25mm Type 96 AA tubs, boats & cranes.
+  for (const s of sides) {
+    // Forward wing 12.7cm HA sponson (clear of pagoda and Turret 3 broadside).
+    slab(ijnHull, 2.38, 1.38, s * 1.42, 0.96, 0.24, 0.76, 0.16)
+    fusoTwin127(p, 2.38, 1.5, s * 1.42, s * (Math.PI / 2 - 0.18))
+    // Midship funnel-flanking 12.7cm HA sponson (clear of Turret 3 and Turret 4 broadsides).
+    slab(ijnHull, -1.2, 1.46, s * 1.42, 0.98, 0.4, 0.76, 0.16)
+    fusoTwin127(p, -1.2, 1.66, s * 1.42, s * (Math.PI / 2 + 0.06))
+
+    // Dense 1944 25mm Type 96 triple & twin AA mounts across deck edges and shelters.
+    mizuhoTwin25(p, 7.45, fusoSheer(7.45), s * 1.24, true)
+    mizuhoTwin25(p, 5.35, 1.25, s * 1.56, true)
+    mizuhoTwin25(p, 3.25, 1.25, s * 1.58, true)
+    mizuhoTwin25(p, -1.2, 2.03, s * 0.68, false)
+    mizuhoTwin25(p, -4.35, 1.6, s * 0.86, true)
+    mizuhoTwin25(p, -7.85, 1.06, s * 1.34, true)
+    mizuhoTwin25(p, -10.45, 1.06, s * 1.14, false)
+
+    // Stowed ship's motor launches flanking the aft shelter deck + lattice boat crane.
+    const bx = -4.65,
+      bz = s * 1.44
+    box(ijnDark, bx - 0.3, 1.33, bz, 0.05, 0.14, 0.28)
+    box(ijnDark, bx + 0.3, 1.33, bz, 0.05, 0.14, 0.28)
+    slab(ijnHull, bx, 1.45, bz, 0.92, 0.14, 0.28, 0.1)
+    slab(ijnLight, bx, 1.54, bz, 0.56, 0.08, 0.18, 0.05)
+
+    // Aft lattice boat-handling derrick crane serving each stowed motor launch (clear of Turret 4 & 12.7cm HA).
+    tube(ijnMid, -3.95, 1.8, s * 1.36, 0.068, 0.72)
+    rod(ijnHull, [-3.95, 2.14, s * 1.36], [-3.95, 2.62, s * 1.36], 0.028)
+    latticeBoom(
+      p,
+      [-3.95, 2.0, s * 1.36],
+      [-5.12, 2.48, s * 1.52],
+      ijnMid,
+      ijnHull,
+      ijnDark,
+    )
+  }
+
+  // Quarterdeck floatplane handling turntable, rails, stern catapult & port lattice recovery crane.
+  const qY = fusoSheer(-11.38)
+  tube(ijnMid, -11.38, qY + 0.012, 0, 0.42, 0.024)
+  tube(ijnDark, -11.38, qY + 0.018, 0, 0.37, 0.024)
+  for (const dz of [-0.14, 0.14])
+    box(ijnLight, -11.1, qY + 0.024, dz, 1.7, 0.024, 0.024)
+
+  // Starboard quarterdeck training catapult (clear of Turret 6's stowed centerline barrels).
+  const catX = -11.38,
+    catZ = 0.5
+  tube(ijnMid, catX, qY + 0.14, catZ, 0.2, 0.28)
+  tube(ijnDark, catX, qY + 0.29, catZ, 0.22, 0.04)
+  for (const dz of [-0.075, 0.075]) {
+    box(ijnHull, catX, qY + 0.4, catZ + dz, 1.95, 0.032, 0.032)
+    box(ijnMid, catX, qY + 0.31, catZ + dz, 1.8, 0.028, 0.028)
+    for (let i = 0; i < 9; i++) {
+      const rx = catX - 0.9 + i * 0.2
+      rod(
+        ijnMid,
+        [rx, qY + (i % 2 ? 0.31 : 0.4), catZ + dz],
+        [rx + 0.2, qY + (i % 2 ? 0.4 : 0.31), catZ + dz],
+        0.01,
+      )
+    }
+  }
+  for (let i = 0; i < 8; i++)
+    box(ijnDark, catX - 0.875 + i * 0.25, qY + 0.4, catZ, 0.032, 0.022, 0.18)
+  box(ijnDark, catX, qY + 0.46, catZ, 0.38, 0.08, 0.14)
+
+  // Port stern lattice aircraft recovery crane.
+  const crX = -10.85,
+    crZ = -0.84,
+    crY = fusoSheer(crX)
+  tube(ijnMid, crX, crY + 0.44, crZ, 0.082, 0.88)
+  rod(ijnHull, [crX, crY + 0.82, crZ], [crX, crY + 1.56, crZ], 0.032)
+  latticeBoom(
+    p,
+    [crX, crY + 0.72, crZ],
+    [-12.22, crY + 1.38, -0.52],
+    ijnMid,
+    ijnHull,
+    ijnDark,
+  )
+}
+
+export function fuso(): ShipModel {
+  const mat = navalFinish('fuso')
+  const root = new T.Group()
+  // Constant height span matches hullPaint('fuso') so boot-topping stays dead level with the sea.
+  const p = pieces(mat, 4.1, () => 1.62, 25.21, 0.38)
+  buildFusoHull(p)
+  fusoSuperstructure(p)
+  // Raised barbettes for superfiring Turrets 2 & 5 and low armored rings for central Turrets 3 & 4.
+  p.tube(ijnMid, 6.4, 1.6, 0, 0.7, 0.72)
+  p.tube(ijnMid, 0.6, 1.35, 0, 0.7, 0.22)
+  p.tube(ijnMid, -3.0, 1.35, 0, 0.7, 0.22)
+  p.tube(ijnMid, -6.7, 1.38, 0, 0.7, 0.66)
+  // Clean non-political maritime ensign staff at the stern.
+  p.tube(ijnMid, -12.52, 1.62, 0, 0.022, 1.12)
+  p.box(0x214a7a, -12.78, 2.02, 0, 0.5, 0.29, 0.018)
+  p.box(ijnLight, -12.78, 2.02, 0, 0.502, 0.08, 0.021)
+  root.add(p.build())
+
+  // 6 twin 356mm (14-inch/45) turrets: 1-3 fore, 4-6 aft; central 3 & 4 use broadside-only firing sectors.
+  const specs: [number, number, boolean, number][] = [
+    [8.65, 1.31, true, 2.02],
+    [6.4, 1.95, true, 2.02],
+    [0.6, 1.44, true, 2.32],
+    [-3.0, 1.44, false, 2.32],
+    [-6.7, 1.7, false, 2.02],
+    [-8.95, 1.06, false, 2.02],
+  ]
+  const turrets: TurretRig[] = specs.map(([x, y, fore, arcLimit]) => {
+    const built = buildTwinTurret({
+      mat,
+      beamSpan: 4.1,
+      sheerFn: () => 1.62,
+      lengthSpan: 25.21,
+      waterlineOffset: 0.38,
+      hullCol: ijnHull,
+      midCol: ijnMid,
+      roofCol: ijnDark,
+      darkCol: ijnDark,
+      accentCol: ijnLight,
+      baseRadius: 0.68,
+      baseHeight: 0.22,
+      profile: [
+        [-0.84, 0.46],
+        [-0.64, 0.66],
+        [0.42, 0.66],
+        [0.68, 0.5],
+        [0.68, -0.5],
+        [0.42, -0.66],
+        [-0.64, -0.66],
+        [-0.84, -0.46],
+      ],
+      topScaleX: 0.88,
+      topOffsetX: -0.06,
+      topScaleZ: 0.91,
+      houseBaseY: 0.26,
+      houseTopY: 0.76,
+      roofL: 1.28,
+      roofW: 1.14,
+      roofX: -0.1,
+      roofCorner: 0.16,
+      battleshipTrim: true,
+      pivotX: 0.62,
+      pivotY: 0.48,
+      barrelSpread: 0.27,
+      mantletW: 0.24,
+      mantletH: 0.34,
+      bagCenterX: 0.07,
+      bagLen: 0.28,
+      bagR: 0.135,
+      bagTip: 0.105,
+      // Continuous breech starting at -0.24 keeps -0.42 recoil inside the blast bag with zero gap.
+      barrelSegments: [
+        [0.19, 0.86, 0.095, 0.084, ijnMid],
+        [0.64, 0.046, 0.092, 0.092, ijnDark],
+        [1.19, 1.06, 0.078, 0.058, ijnHull],
+        [1.74, 0.044, 0.066, 0.066, ijnLight],
+        [1.77, 0.012, 0.045, 0.045, 0x0e1215],
+      ],
+      muzzleX: 1.78,
+    })
+    built.group.position.set(x, y, 0)
+    const restYaw = fore ? 0 : Math.PI
+    built.group.rotation.y = restYaw
+    root.add(built.group)
+    return {
+      obj: built.group,
+      guns: built.guns,
+      barrelObjs: built.barrelObjs,
+      restYaw,
+      arcLimit,
+      muzzle: built.muzzle,
+      barrels: built.barrels,
+      fore,
+    }
+  })
+
+  return { root, turrets, scoutPos: [-11.42, 1.88, 0.5] }
+}
+
 function carrier(kind: CarrierId): ShipModel {
   const model = createCarrier(kind)
   model.lift.position.y = CARRIER_DECKS[kind].deckY
@@ -4461,6 +5300,8 @@ export function createShip(kind: ShipClass, tint = 0): ShipModel {
       return asashio()
     case 'mizuho':
       return mizuho()
+    case 'fuso':
+      return fuso()
     case 'wasp':
     case 'taiho':
     case 'shinano':

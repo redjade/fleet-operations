@@ -10,6 +10,7 @@ export type ShipClass =
   | 'asashio'
   | 'taiho'
   | 'shinano'
+  | 'fuso'
 export type ShipRole =
   | 'battleship'
   | 'cruiser'
@@ -27,6 +28,7 @@ export const PLAYABLE_SHIPS: readonly ShipClass[] = [
   'asashio',
   'taiho',
   'shinano',
+  'fuso',
 ]
 export const SURFACE_SHIPS: readonly ShipClass[] = [
   'iowa',
@@ -35,6 +37,7 @@ export const SURFACE_SHIPS: readonly ShipClass[] = [
   'bismarck',
   'mizuho',
   'asashio',
+  'fuso',
 ]
 export const CARRIER_SHIPS: readonly ShipClass[] = ['wasp', 'taiho', 'shinano']
 export function isShipClass(v: unknown): v is ShipClass {
@@ -70,6 +73,8 @@ export type TurretSpec = {
   fore: boolean
   restYaw: number
   arcLimit: number
+  // Dead zone around restYaw (radians); enforces broadside-only arcs for amidships turrets.
+  minArc?: number
   traverseRate: number
 }
 export type TurretStatus = {
@@ -534,6 +539,64 @@ export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
     strikeDmg: 15,
     turrets: [],
   },
+  fuso: {
+    team: 1,
+    role: 'battleship',
+    maxHp: 102,
+    topSpeed: 6.4,
+    turnMult: 1.08,
+    mainRange: 260,
+    minMainRange: 40,
+    mainReload: 3.15,
+    mainDmg: 22,
+    aiEasyReload: 5.7,
+    aiNormalReload: 3.85,
+    aiEasyDmg: 15,
+    aiNormalDmg: 19,
+    secRange: 105,
+    secReload: 2.3,
+    secDmg: 6,
+    aiEasySecDmg: 4,
+    aiNormalSecDmg: 5,
+    halfL: 12.61,
+    halfB: 3.1,
+    beamWater: 1.92,
+    beltMult: 0.96,
+    ramArmorMult: 0.95,
+    aftSalvoMult: 1.0,
+    hasScout: true,
+    hasRadar: false,
+    hasRecon: false,
+    hasAirstrike: false,
+    hasCap: false,
+    hasSupportAura: false,
+    aaRange: 72,
+    aaPower: 1.35,
+    strikeReload: 0,
+    strikeDmg: 0,
+    // Order: 1 (+8.65), 2 (+6.4), 3 (+0.6) fore; 4 (-3.0), 5 (-6.7), 6 (-8.95) aft.
+    // Central turrets 3 & 4 are broadside-only so they never shoot through pagoda or funnel.
+    turrets: [
+      { fore: true, restYaw: 0, arcLimit: 2.02, traverseRate: 0.96 },
+      { fore: true, restYaw: 0, arcLimit: 2.02, traverseRate: 0.96 },
+      {
+        fore: true,
+        restYaw: 0,
+        minArc: 0.82,
+        arcLimit: 2.32,
+        traverseRate: 0.96,
+      },
+      {
+        fore: false,
+        restYaw: Math.PI,
+        minArc: 0.82,
+        arcLimit: 2.32,
+        traverseRate: 0.96,
+      },
+      { fore: false, restYaw: Math.PI, arcLimit: 2.02, traverseRate: 0.96 },
+      { fore: false, restYaw: Math.PI, arcLimit: 2.02, traverseRate: 0.96 },
+    ],
+  },
 }
 
 export const TURRET_SPECS: Record<ShipClass, readonly TurretSpec[]> = {
@@ -546,6 +609,7 @@ export const TURRET_SPECS: Record<ShipClass, readonly TurretSpec[]> = {
   wasp: SHIP_STATS.wasp.turrets,
   taiho: SHIP_STATS.taiho.turrets,
   shinano: SHIP_STATS.shinano.turrets,
+  fuso: SHIP_STATS.fuso.turrets,
 }
 
 export function weatherParams(weather: Weather) {
@@ -978,7 +1042,7 @@ export const spawn = (
     repairAcc: 0,
     harbor: 'none',
     aiTimer: 0,
-    turrets: stat.turrets.map(() => 0),
+    turrets: stat.turrets.map((t) => (t.minArc ? Math.PI * 0.5 : 0)),
     elev: TURRET_REST_ELEV,
     aim: null,
     queued: null,
@@ -995,6 +1059,7 @@ const DEFAULT_RIVAL: Record<ShipClass, ShipClass> = {
   wasp: 'taiho',
   taiho: 'wasp',
   shinano: 'wasp',
+  fuso: 'washington',
 }
 
 export const duel = (
@@ -2305,6 +2370,22 @@ function normalizeTurrets(b: Boat) {
   if (b.turrets.length > len) b.turrets.length = len
 }
 
+function turretDesiredOffset(
+  spec: TurretSpec,
+  delta: number,
+  cur: number,
+): number {
+  if (!spec.minArc) return clamp(delta, spec.arcLimit)
+  // When the target lies beyond a stop, stay on the current side instead
+  // of traversing across the ship as the bearing wraps at the bow or stern.
+  const side =
+    Math.abs(delta) >= spec.minArc && Math.abs(delta) <= spec.arcLimit
+      ? Math.sign(delta)
+      : cur < 0 ? -1 : 1
+  const mag = Math.max(spec.minArc, Math.min(spec.arcLimit, Math.abs(delta)))
+  return side * mag
+}
+
 function evaluateTurrets(b: Boat, tx: number, tz: number) {
   const specs = TURRET_SPECS[b.ship]
   const a = b.yaw - Math.atan2(tz - b.z, tx - b.x)
@@ -2312,11 +2393,16 @@ function evaluateTurrets(b: Boat, tx: number, tz: number) {
   const ready: number[] = []
   for (let i = 0; i < specs.length; i++) {
     const spec = specs[i]
+    const minArc = spec.minArc ?? 0
     const delta = wrapAngle(a - spec.restYaw)
-    if (Math.abs(delta) <= spec.arcLimit) {
+    if (Math.abs(delta) >= minArc && Math.abs(delta) <= spec.arcLimit) {
       reachable.push(i)
       const cur = b.turrets[i] ?? 0
-      if (Math.abs(cur - delta) <= TURRET_ALIGN_TOL) {
+      if (
+        Math.abs(cur) >= minArc - 1e-6 &&
+        Math.abs(cur) <= spec.arcLimit + 1e-6 &&
+        Math.abs(cur - delta) <= TURRET_ALIGN_TOL
+      ) {
         ready.push(i)
       }
     }
@@ -2908,7 +2994,7 @@ export function step(w: World, dt: number) {
       for (let i = 0; i < specs.length; i++) {
         const spec = specs[i]
         const delta = wrapAngle(a - spec.restYaw)
-        const desired = clamp(delta, spec.arcLimit)
+        const desired = turretDesiredOffset(spec, delta, b.turrets[i])
         b.turrets[i] = clamp(
           b.turrets[i] + clamp(desired - b.turrets[i], spec.traverseRate * dt),
           spec.arcLimit,
@@ -2917,8 +3003,11 @@ export function step(w: World, dt: number) {
     } else {
       for (let i = 0; i < specs.length; i++) {
         const spec = specs[i]
+        const restOff = spec.minArc
+          ? (b.turrets[i] < 0 ? -1 : 1) * (Math.PI * 0.5)
+          : 0
         b.turrets[i] = clamp(
-          b.turrets[i] + clamp(-b.turrets[i], spec.traverseRate * dt),
+          b.turrets[i] + clamp(restOff - b.turrets[i], spec.traverseRate * dt),
           spec.arcLimit,
         )
       }
@@ -3025,7 +3114,9 @@ export function step(w: World, dt: number) {
           s.caliber === 'secondary'
             ? 1.0
             : s.salvo === 'broadside'
-              ? 1.2
+              ? s.turrets.length >= 6
+                ? 1.38
+                : 1.2
               : s.salvo === 'aft'
                 ? shooterStat.aftSalvoMult
                 : 1.0

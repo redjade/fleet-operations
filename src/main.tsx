@@ -147,6 +147,7 @@ const SHIP_MENU_LABEL: Record<ShipClass, string> = {
   asashio: '아사시오',
   taiho: '다이호',
   shinano: '시나노',
+  fuso: '후소',
 }
 const ROLE_BADGE: Record<ShipClass, string> = {
   iowa: '전함',
@@ -158,6 +159,7 @@ const ROLE_BADGE: Record<ShipClass, string> = {
   asashio: '구축함',
   taiho: '항공모함',
   shinano: '지원 항모',
+  fuso: '전함',
 }
 const BOOK_BADGE: Partial<Record<ShipClass, [cls: string, text: string]>> = {
   washington: ['era-dd', '호위 특기 · 레이더 10초 · 7.5km 안의 아군과 공유'],
@@ -167,6 +169,7 @@ const BOOK_BADGE: Partial<Record<ShipClass, [cls: string, text: string]>> = {
   asashio: ['era-dd', '구축함 특기 · 3발 부채꼴 어뢰 (21km) · 연막 전개'],
   taiho: ['era-dd', '장갑 항모 · 함재기 출격 · 전투기 엄호 12초'],
   shinano: ['era-dd', '지원 특기 · 8.5km 안의 아군 재장전 35% 가속'],
+  fuso: ['era-dd', '6포탑 12문 일제 사격 · 중앙 3·4번 포탑은 측면 전용'],
 }
 // Team sizes the server accepts: the 4 v 5 special operation.
 const TEAM_CAP = [4, 5] as const
@@ -813,18 +816,49 @@ const isSpot = (v: unknown): v is SpotId =>
 // A family voyage borrows the free sail screen, but its server sails the ships.
 // It never touches `room` or `w`, which belong to battles and solo play.
 type Room = import('@colyseus/sdk').Room
-let family: { room: Room; session: ReturnType<typeof createFamily> } | null =
-  null
+let family: {
+  room: Room
+  session: ReturnType<typeof createFamily>
+  reconnecting: boolean
+  reconnectedUntil: number
+} | null = null
+
+function syncFamilyReconnection(r: Room, phase: FamilyUpdate['info']['phase']) {
+  const allow = isLan && (phase === 'playing' || phase === 'done')
+  r.reconnection.enabled = allow
+  r.reconnection.maxEnqueuedMessages = 0
+  if (allow) {
+    r.reconnection.minUptime = 0
+    r.reconnection.minDelay = 500
+    r.reconnection.maxDelay = 3000
+    r.reconnection.maxRetries = 25
+  } else {
+    r.reconnection.maxRetries = 0
+    r.reconnection.enqueuedMessages = []
+  }
+}
 
 function beginFamily(r: Room) {
   clearRescue()
   moreMenu = shipMenu = hudHidden = wide = false
   panel = 'rescue'
+  r.reconnection.enabled = false
+  r.reconnection.maxRetries = 0
+  r.reconnection.maxEnqueuedMessages = 0
+  r.reconnection.enqueuedMessages = []
   family = {
     room: r,
-    session: createFamily((k, v) =>
-      r.send('order', v === undefined ? { k } : { k, v }),
-    ),
+    session: createFamily((k, v) => {
+      if (
+        family?.room !== r ||
+        family.reconnecting ||
+        !r.connection?.isOpen
+      )
+        return
+      r.send('order', v === undefined ? { k } : { k, v })
+    }),
+    reconnecting: false,
+    reconnectedUntil: 0,
   }
 }
 
@@ -836,7 +870,7 @@ function endFamily() {
 
 // What passes between the two players, to redraw as soon as it changes.
 const familyTalk = (info: FamilyUpdate['info'] | null) =>
-  JSON.stringify([info?.signals, info?.rest])
+  JSON.stringify([info?.away, info?.signals, info?.rest])
 
 // Only the five known pictures are ever sent, and only 'look' names a place.
 function signalFor(v: unknown) {
@@ -852,13 +886,21 @@ function signalFor(v: unknown) {
 }
 
 function updateFamily(
-  { session }: NonNullable<typeof family>,
+  state: NonNullable<typeof family>,
   update: FamilyUpdate,
 ) {
+  const { room: rObj, session } = state
   const before = session.info()?.phase
   const talk = familyTalk(session.info())
   const wasOpen = !!rescue?.free?.scope.open
-  const fresh = session.receive(update, performance.now())
+  const wasReconnecting = state.reconnecting
+  const now = performance.now()
+  const fresh = session.receive(update, now)
+  syncFamilyReconnection(rObj, update.info.phase)
+  state.reconnecting = false
+  if (wasReconnecting && update.info.phase === 'playing') {
+    state.reconnectedUntil = now + 4000
+  }
   const r = session.voyage()
   if (fresh || !r) clearRescue()
   if (fresh) {
@@ -869,7 +911,14 @@ function updateFamily(
   if (r) {
     const { halted } = r.nav
     rescueHelm = halted ? 'stop' : r.free?.destination ? 'auto' : 'manual'
-    if (halted || r.goal || r.free?.destination) freeFresh = false
+    if (
+      halted ||
+      r.goal ||
+      r.free?.destination ||
+      r.world.time > 1 ||
+      update.info.discoveries.length > 0
+    )
+      freeFresh = false
   }
   const { phase } = update.info
   if (phase !== 'playing') {
@@ -885,8 +934,10 @@ function updateFamily(
       pendingReset = true
     }
   }
-  if (phase === 'done' && before === 'playing') blowHorn('ship')
+  if (phase === 'done' && before === 'playing' && !wasReconnecting)
+    blowHorn('ship')
   if (
+    wasReconnecting ||
     fresh ||
     phase !== before ||
     wasOpen !== !!r?.free?.scope.open ||
@@ -896,29 +947,38 @@ function updateFamily(
 }
 
 function familyAct(
-  { room: r, session }: NonNullable<typeof family>,
+  state: NonNullable<typeof family>,
   k: string,
   v: unknown,
 ) {
+  const { room: r, session } = state
   if (k === 'leave') {
+    r.reconnection.enabled = false
+    r.reconnection.maxRetries = 0
+    r.reconnection.enqueuedMessages = []
     endFamily()
     void r.leave()
     return
   }
-  const phase = session.info()?.phase
+  if (state.reconnecting) return
+  const info = session.info()
+  const phase = info?.phase
+  const away = !!(info?.away[0] || info?.away[1])
   if (k === 'again') {
-    if (phase === 'done') session.order(k)
+    if (phase === 'done' && !away) session.order(k)
     return
   }
   const free = rescue?.free
   if (phase !== 'playing' || !free) return
   // These work from every screen, even with this player's own menu open.
   if (k === 'signal') {
+    if (away) return
     const signal = signalFor(v)
     if (signal) session.order(k, signal)
     return
   }
   if (k === 'rest') {
+    if (away && v !== 'ready') return
     if (v === 'ask' || v === 'yes' || v === 'no' || v === 'ready')
       session.order(k, v)
     return
@@ -1163,6 +1223,7 @@ function rescueSteer(r: Rescue, k: string, v: unknown) {
 function rescueKey(e: KeyboardEvent) {
   if (e.target instanceof HTMLInputElement && e.key !== 'Escape') return
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
+  if (family?.reconnecting) return
   if (e.key === 'Escape') {
     if (!rescue || rescue.phase === 'arrived') rescueAct('leave')
     else if (rescue.free?.scope.open) rescueAct('scope')
@@ -1188,7 +1249,8 @@ function rescueFrame(dt: number, now: number) {
   const r = rescue
   const boat = r?.world.boats[0]
   const running =
-    !!r && !(family ? family.session.resting() : rescuePaused)
+    !!r &&
+    !(family ? family.reconnecting || family.session.resting() : rescuePaused)
   if (r && running && !family) {
     stepRescue(r, dt)
     rescueClock += dt
@@ -1684,12 +1746,39 @@ async function join(
       received = performance.now()
       w = state
     })
+    r.onDrop(() => {
+      if (family?.room !== r) return
+      const phase = family.session.info()?.phase
+      if (!isLan || (phase !== 'playing' && phase !== 'done')) {
+        r.reconnection.enabled = false
+        r.reconnection.maxRetries = 0
+        r.reconnection.enqueuedMessages = []
+        return
+      }
+      r.reconnection.enqueuedMessages = []
+      family.reconnecting = true
+      family.reconnectedUntil = 0
+      family.session.setOffline(true)
+      freeSky = false
+      bumpUi()
+    })
+    r.onReconnect(() => {
+      if (family?.room !== r) return
+      r.reconnection.enqueuedMessages = []
+      family.session.setOffline(true)
+      queueMicrotask(() => {
+        if (family?.room === r && r.connection?.isOpen) r.send('sync')
+      })
+    })
     r.onLeave(() => {
       settle(false)
       if (family?.room === r) {
+        const wasReconnecting = family.reconnecting
         endFamily()
         panel = 'crew'
-        error = '연결이 끊겼어요.'
+        error = wasReconnecting
+          ? '다시 연결하지 못했어요. 새 방에서 다시 만나요.'
+          : '연결이 끊겼어요.'
         bumpUi()
       } else if (room === r) {
         room = null
@@ -1714,8 +1803,6 @@ async function join(
         void r.leave()
         throw new Error('no-reply')
       }
-      // Family rooms end when someone drops out; nobody slips back in later.
-      if (family?.room === r) r.reconnection.maxRetries = 0
     }
   } catch (err) {
     const reason = err instanceof Error ? err.message : ''
@@ -1907,7 +1994,10 @@ function frame(now: number) {
               world.shake(s.salvo === 'broadside' ? 0.42 : 0.3)
               if (w.mode === 'duel' && s.salvo === 'broadside') {
                 notice = {
-                  text: '전포탑 일제 사격!',
+                  text:
+                    s.turrets.length >= 6
+                      ? '6포탑 일제 사격!'
+                      : '전포탑 일제 사격!',
                   tone: 'glance',
                   until: now + 1100,
                 }
@@ -2740,12 +2830,22 @@ function App() {
       : undefined
 
   const familyInfo = family?.session.info() ?? undefined
+  const familyReconnecting = !!family?.reconnecting
+  const familyReconnected = !!family && now < family.reconnectedUntil
   if (familyInfo && (familyInfo.phase !== 'playing' || !rescue?.free))
-    return <FamilyUI info={familyInfo} act={act} />
+    return (
+      <FamilyUI
+        info={familyInfo}
+        reconnecting={familyReconnecting}
+        act={act}
+      />
+    )
   if (panel === 'rescue' && rescue?.free)
     return (
       <FreeSailUI
         family={familyInfo}
+        reconnecting={familyReconnecting}
+        reconnected={familyReconnected}
         r={rescue}
         free={rescue.free}
         helm={rescueHelm}
@@ -2847,7 +2947,7 @@ function App() {
                 <button
                   type="button"
                   className={shipMenu ? 'active' : ''}
-                  title="함선 선택 (9척)"
+                  title={`함선 선택 (${PLAYABLE_SHIPS.length}척)`}
                   aria-expanded={shipMenu}
                   aria-haspopup="menu"
                   onClick={() => act('shipMenu')}
@@ -3840,7 +3940,7 @@ function App() {
                   type="button"
                   className="book-btn tour-entry"
                   aria-label="3D 전시실 열기"
-                  title="3D 전시실 · 9척 비교와 단면"
+                  title={`3D 전시실 · ${PLAYABLE_SHIPS.length}척 비교와 단면`}
                   onClick={() => act('museum')}
                 >
                   <Ship />
@@ -3983,7 +4083,7 @@ function App() {
                         ],
                         [
                           '주포 포탑',
-                          4,
+                          6,
                           (id: ShipClass) => SHIP_STATS[id].turrets.length,
                           (id: ShipClass) =>
                             isCarrierClass(id)
@@ -4042,6 +4142,9 @@ function App() {
                       </span>
                       <span className="era-badge era-dd">
                         시나노: 8.5km 안의 아군 재장전 35% 가속
+                      </span>
+                      <span className="era-badge era-dd">
+                        후소: 356mm 6포탑(12문) · 중앙 3·4번 포탑은 측면 전용
                       </span>
                     </div>
                     <p className="cmp-note cmp-duo">
@@ -4533,7 +4636,7 @@ function App() {
                     {!room && (
                       <p>
                         <b>항모</b>에서 와스프·다이호·시나노 출격 훈련을 시작해요.
-                        함선 9척을 구석구석 살펴보려면{' '}
+                        함선 {PLAYABLE_SHIPS.length}척을 구석구석 살펴보려면{' '}
                         <b>대백과 → 3D 전시실</b>을 눌러요. 돌아올 때까지 혼자
                         하던 전투는 멈춰요.
                       </p>
@@ -4582,8 +4685,9 @@ function App() {
                       24초 뒤에 다시 쓸 수 있어요.
                     </p>
                     <p>
-                      <b>9척 함대(A 4척 / B 5척)</b>: 미즈호는 <b>정찰(E)</b>로
-                      우리 편의 조준을 돕고, 항모는 <b>출격</b>·<b>엄호(E)</b>·
+                      <b>10척 함대(A 4척 / B 6척)</b>: 미즈호는 <b>정찰(E)</b>로
+                      우리 편의 조준을 돕고, 후소는 <b>6개 주포탑</b>의 측면 일제
+                      사격이 강력해요. 항모는 <b>출격</b>·<b>엄호(E)</b>·
                       <b>기종 전환(T)</b>을 써요. 적 함재기는 모든 배가{' '}
                       <b>대공 방어</b>로 막고, 전투 불능이 된 배의 승무원은{' '}
                       <b>구명보트</b>로 모두 구조돼요.

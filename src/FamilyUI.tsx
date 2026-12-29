@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Coffee, LogOut, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react'
 import { SPOTS, type SpotId } from './rescue'
 import { SHIP_SPECS } from './ship'
@@ -24,6 +24,8 @@ export type FamilyInfo = {
   leader: 0 | 1 | null
   discoveries: { subject: 'light' | 'fishing'; by: 0 | 1 }[]
   home: [boolean, boolean]
+  // True while a seat is disconnected (temporary helm or after grace timeout).
+  away: [boolean, boolean]
   // The last signal of each sender.
   signals: [FamilySignal | null, FamilySignal | null]
   // `asked` is the ship that asked for a rest and still waits for an answer.
@@ -120,11 +122,12 @@ function Crew({ info }: { info: FamilyInfo }) {
       {([info.self, info.self === 0 ? 1 : 0] as const).map((slot) => {
         const ship = info.ships[slot]
         const own = slot === info.self
+        const away = !own && info.away[slot]
         return (
           <li key={slot} data-mate={!own || undefined}>
             <span className="fam-dot" />
             <span>
-              {own ? '내 배' : '가족 배'}
+              {own ? '내 배' : away ? '가족 배 · 임시 조종' : '가족 배'}
               <b>{ship ? SHIP_SPECS[ship].name : '기다리는 중'}</b>
             </span>
           </li>
@@ -166,15 +169,94 @@ function Logbook({ info }: { info: FamilyInfo }) {
         <li>
           <SpotIcon id="home" />
           <b>항구</b>
-          <span>두 배가 함께 돌아왔어요</span>
+          <span>
+            {info.away[1 - info.self]
+              ? '항구에 무사히 돌아왔어요'
+              : '두 배가 함께 돌아왔어요'}
+          </span>
         </li>
       )}
     </ul>
   )
 }
 
-export function FamilyUI({ info, act }: { info: FamilyInfo; act: Act }) {
+// Shown while the SDK automatically reconnects in the same tab.
+// Blocks offline controls underneath while keeping explicit exit possible.
+export function ReconnectDialog({
+  phase,
+  act,
+}: {
+  phase: FamilyInfo['phase']
+  act: Act
+}) {
+  const box = useRef<HTMLDialogElement>(null)
+  const head = useRef<HTMLHeadingElement>(null)
+  useLayoutEffect(() => {
+    const dialog = box.current
+    dialog?.showModal()
+    head.current?.focus({ preventScroll: true })
+    const hold = (e: KeyboardEvent) => {
+      e.stopPropagation()
+      if (e.key === 'Escape') e.preventDefault()
+    }
+    addEventListener('keydown', hold, true)
+    return () => {
+      removeEventListener('keydown', hold, true)
+      dialog?.close()
+    }
+  }, [])
+
+  return (
+    <dialog
+      ref={box}
+      className="fam-shade sig-rest sig-reconn"
+      aria-labelledby="reconn-title"
+      onCancel={(e) => e.preventDefault()}
+      onClose={() => box.current?.showModal()}
+    >
+      <section className="fam-card">
+        <Scene mate="awaited" />
+        <div className="fam-page">
+          <div>
+            <small>가족 항해 · 임시 조종</small>
+            <h2 id="reconn-title" ref={head} tabIndex={-1}>
+              다시 연결하고 있어요
+            </h2>
+            <p role="status">
+              {phase === 'done'
+                ? '잠시만 기다려 주세요. 연결되면 항해일지로 바로 돌아가요.'
+                : '잠시만 기다려 주세요. 내 배는 임시 조종으로 안전하게 항해해요.'}
+            </p>
+          </div>
+          <div className="sig-reconn-pill" aria-hidden="true">
+            <RotateCcw className="sig-spin" />
+            <span>같은 배로 돌아가는 중</span>
+          </div>
+          <button
+            type="button"
+            className="fam-leave"
+            onClick={() => act('leave')}
+          >
+            <LogOut />
+            나가기
+          </button>
+        </div>
+      </section>
+    </dialog>
+  )
+}
+
+export function FamilyUI({
+  info,
+  reconnecting = false,
+  act,
+}: {
+  info: FamilyInfo
+  reconnecting?: boolean
+  act: Act
+}) {
   const { phase } = info
+  const mateAway = info.away[1 - info.self]
   const head = useRef<HTMLHeadingElement>(null)
   useEffect(() => head.current?.focus({ preventScroll: true }), [phase])
 
@@ -186,9 +268,10 @@ export function FamilyUI({ info, act }: { info: FamilyInfo; act: Act }) {
     lead = '두 배가 모이면 함께 출항해요'
     body = <Waiting info={info} />
   } else if (phase === 'done') {
-    title = '함께 해냈어요!'
-    lead =
-      info.round > 1
+    title = mateAway ? '무사히 마쳤어요!' : '함께 해냈어요!'
+    lead = mateAway
+      ? '가족이 1분 안에 돌아오지 못하면 새 방에서 다시 만나요.'
+      : info.round > 1
         ? `벌써 ${info.round}번째 가족 항해를 마쳤어요`
         : '우리 가족의 항해일지'
     body = (
@@ -205,11 +288,16 @@ export function FamilyUI({ info, act }: { info: FamilyInfo; act: Act }) {
 
   return (
     <div className="rsq fam" data-phase={phase}>
+      {reconnecting && <ReconnectDialog phase={phase} act={act} />}
       <div className="fam-shade">
         <section className="fam-card" aria-labelledby="fam-title">
           <Scene
             mate={
-              phase === 'waiting' ? 'awaited' : phase === 'ended' ? 'gone' : 'here'
+              phase === 'waiting'
+                ? 'awaited'
+                : phase === 'ended' || mateAway
+                  ? 'gone'
+                  : 'here'
             }
           />
           <div className="fam-page">
@@ -222,8 +310,16 @@ export function FamilyUI({ info, act }: { info: FamilyInfo; act: Act }) {
             </div>
             {body}
             {phase === 'done' && (
-              <button type="button" className="rsq-main" onClick={() => act('again')}>
-                <RotateCcw />한 번 더 항해하기
+              <button
+                type="button"
+                className="rsq-main"
+                disabled={mateAway || reconnecting}
+                onClick={() => act('again')}
+              >
+                <RotateCcw />
+                {mateAway
+                  ? '가족이 돌아오면 다시 출항해요'
+                  : '한 번 더 항해하기'}
               </button>
             )}
             <button type="button" className="fam-leave" onClick={() => act('leave')}>
@@ -244,6 +340,7 @@ export function FamilyMenu({
   volume,
   reduceFx,
   canRest,
+  mateAway = false,
   act,
 }: {
   chart: boolean
@@ -251,6 +348,7 @@ export function FamilyMenu({
   volume: number
   reduceFx: boolean
   canRest: boolean
+  mateAway?: boolean
   act: Act
 }) {
   return (
@@ -258,7 +356,11 @@ export function FamilyMenu({
       <div className="rsq-say">
         <div>
           <b>내 메뉴</b>
-          <span>바다와 배는 계속 움직여요. 나가면 함께하는 항해가 끝나요.</span>
+          <span>
+            {mateAway
+              ? '가족 배는 임시 조종 중이에요. 혼자서도 항해를 마칠 수 있어요.'
+              : '바다와 배는 계속 움직여요. 나가면 함께하는 항해가 끝나요.'}
+          </span>
         </div>
       </div>
       <button type="button" className="rsq-main" onClick={() => act('pause')}>

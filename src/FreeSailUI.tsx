@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import {
   FamilyMenu,
+  ReconnectDialog,
   mateName,
   withObject,
   withSubject,
@@ -189,8 +190,9 @@ function familyCue(
   stopped: boolean,
   news: { found: boolean; picked: boolean },
 ): Note | null {
-  const { self, target, home, discoveries } = family
+  const { self, target, home, away, discoveries } = family
   const mate = mateName(family)
+  const mateAway = away[1 - self]
   const left = missing(free)
   const find = news.found && discoveries[discoveries.length - 1]
   if (find) {
@@ -202,13 +204,17 @@ function familyCue(
           ? `${what} 찾았어요!`
           : `${withSubject(mate)} ${what} 찾았어요!`,
       sub: left
-        ? `이제 ${withObject(SPOTS[left].name)} 함께 찾아봐요`
-        : '항구를 누르면 함께 돌아가요',
+        ? mateAway
+          ? `이제 ${withObject(SPOTS[left].name)} 찾아봐요`
+          : `이제 ${withObject(SPOTS[left].name)} 함께 찾아봐요`
+        : mateAway
+          ? '항구를 누르면 돌아가요'
+          : '항구를 누르면 함께 돌아가요',
     }
   }
   if (!left) {
     const returning = target === 'home' && free.destination === 'home'
-    if (target === 'home' && home[self])
+    if (target === 'home' && home[self] && !mateAway)
       return {
         art: <SpotIcon id="home" />,
         title: '항구에 먼저 왔어요',
@@ -218,9 +224,11 @@ function familyCue(
       return {
         art: <SpotIcon id="home" />,
         title: target === 'home' ? '항구에서 만나요' : '둘 다 찾았어요!',
-        sub: '항구를 누르면 함께 돌아가요',
+        sub: mateAway
+          ? '항구를 누르면 혼자서도 마칠 수 있어요'
+          : '항구를 누르면 함께 돌아가요',
       }
-    if (!stopped && home[self === 0 ? 1 : 0])
+    if (!stopped && !mateAway && home[self === 0 ? 1 : 0])
       return {
         art: <SpotIcon id="home" />,
         title: '함께 항구로 가는 중',
@@ -284,12 +292,13 @@ function familyNote(
 function MateLine({ r, family }: { r: Rescue; family: FamilyInfo }) {
   const [own, mate] = r.world.boats
   if (!mate) return null
+  const away = family.away[1 - family.self]
   const km = (Math.hypot(mate.x - own.x, mate.z - own.z) * 0.1).toFixed(1)
   return (
-    <span className="free-mate-line">
+    <span className="free-mate-line" data-away={away || undefined}>
       <i className="fam-dot" />
       {mateName(family)}
-      <em>{km} km</em>
+      {away ? <strong className="sig-away-tag">임시 조종</strong> : <em>{km} km</em>}
     </span>
   )
 }
@@ -410,12 +419,16 @@ export default function FreeSailUI({
   volume,
   reduceFx,
   family,
+  reconnecting = false,
+  reconnected = false,
   act,
 }: {
   r: Rescue
   free: Free
   // Present on a family voyage: boats[0] is ours and boats[1] is the other ship.
   family?: FamilyInfo
+  reconnecting?: boolean
+  reconnected?: boolean
   helm: Helm
   paused: boolean
   chart: boolean
@@ -431,7 +444,7 @@ export default function FreeSailUI({
   const { scope } = free
   const { tracks, reporting } = useSearch(useVoyage(r, family), scope)
   const news = useNews(r.world.time, family)
-  const signals = useSignals(r.world.time, family)
+  const signals = useSignals(r.world.time, family, reconnecting)
   const scoping = scope.open && !chart && !paused
   const [b, mate] = r.world.boats
   const look = signals?.received?.spot
@@ -441,14 +454,19 @@ export default function FreeSailUI({
       family={family}
       side={look ? TURNS[turnIndex(bearing(b, SPOTS[look]))] : null}
       sky={sky}
+      reconnected={reconnected}
       act={act}
     />
   )
-  const resting = family?.rest.paused && <RestDialog family={family} act={act} />
+  const modal = reconnecting ? (
+    <ReconnectDialog phase={family?.phase ?? 'playing'} act={act} />
+  ) : (
+    family?.rest.paused && <RestDialog family={family} act={act} />
+  )
   if (hidden && !scoping)
     return (
       <div className="rsq free" data-calm={calm}>
-        {resting}
+        {modal}
         <div className="rsq-top">
           {tray}
           <button
@@ -500,11 +518,11 @@ export default function FreeSailUI({
       className="rsq free"
       data-chart={chart || undefined}
       data-scope={scoping || undefined}
-      data-tray={signals?.showing || undefined}
+      data-tray={(signals?.showing || reconnected) || undefined}
       data-own-menu={(family && paused) || undefined}
       data-calm={calm}
     >
-      {resting}
+      {modal}
       {scoping && <ScopeSight scope={scope} sky={sky} act={act} />}
       <div className="rsq-top">
         {tray}
@@ -638,6 +656,7 @@ export default function FreeSailUI({
               volume={volume}
               reduceFx={reduceFx}
               canRest={!!signals?.canAsk}
+              mateAway={!!signals?.mateAway}
               act={act}
             />
           ) : paused ? (

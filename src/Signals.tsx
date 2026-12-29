@@ -18,6 +18,7 @@ import {
   Scene,
   mateName,
   withObject,
+  withSubject,
   type FamilyInfo,
   type FamilySignal,
 } from './FamilyUI'
@@ -52,16 +53,36 @@ const newLog = (voyage: string) => ({
   endedAt: -Infinity,
   withdrawn: false,
   sentAt: -Infinity,
+  mateAway: false,
+  awayAt: -Infinity,
+  backAt: -Infinity,
 })
 
-export function useSignals(time: number, family?: FamilyInfo) {
+export function useSignals(
+  time: number,
+  family?: FamilyInfo,
+  reconnecting = false,
+) {
   const [quiet, setQuiet] = useState(keptQuiet)
   const log = useRef(newLog('')).current
   if (!family) return null
-  const { self, signals, rest } = family
+  const { self, signals, rest, away } = family
   const mate = self === 0 ? 1 : 0
+  const mateAway = away[mate]
+  const anyAway = away[0] || away[1]
   const voyage = `${family.code}:${family.round}`
   if (log.voyage !== voyage) Object.assign(log, newLog(voyage))
+  if (reconnecting) log.asked = null
+  if (mateAway !== log.mateAway) {
+    if (mateAway) {
+      log.awayAt = time
+      log.backAt = -Infinity
+    } else {
+      log.backAt = time
+      log.awayAt = -Infinity
+    }
+    log.mateAway = mateAway
+  }
   // A break clears the signal itself, but not the wait before the next one.
   const last = signals[self]
   if (last) log.sentAt = Math.max(log.sentAt, last.at)
@@ -69,20 +90,32 @@ export function useSignals(time: number, family?: FamilyInfo) {
     if (rest.asked === self) {
       log.askedAt = time
       log.withdrawn = false
-    } else if (log.asked === self && !rest.paused && !log.withdrawn)
+    } else if (
+      log.asked === self &&
+      !rest.paused &&
+      !log.withdrawn &&
+      !anyAway &&
+      !reconnecting
+    )
       log.endedAt = time
     log.asked = rest.asked
   }
   const live = (signal: FamilySignal | null) =>
     signal && time - signal.at < SHOWN_FOR ? signal : null
-  const sent = live(signals[self])
-  const received = quiet ? null : live(signals[mate])
-  const calling = rest.asked === mate
-  const asking = rest.asked === self
-  const unanswered = rest.asked === null && time - log.endedAt < 3
+  const sent = anyAway ? null : live(signals[self])
+  const received = quiet || anyAway ? null : live(signals[mate])
+  const calling = !anyAway && rest.asked === mate
+  const asking = !anyAway && rest.asked === self
+  const unanswered =
+    !anyAway && rest.asked === null && time - log.endedAt < 3
+  const mateJustLeft = mateAway && time - log.awayAt < 5
+  const mateJustBack = !mateAway && time - log.backAt < 4
   return {
     quiet,
     setQuiet: (next: boolean) => setQuiet((keptQuiet = next)),
+    mateAway,
+    mateJustLeft,
+    mateJustBack,
     sent,
     received,
     justSent: !!sent && time - sent.at < 2,
@@ -94,12 +127,21 @@ export function useSignals(time: number, family?: FamilyInfo) {
     asking,
     unanswered,
     canAsk:
-      rest.asked === null && !rest.paused && time - log.askedAt >= ASK_EVERY,
+      !anyAway &&
+      rest.asked === null &&
+      !rest.paused &&
+      time - log.askedAt >= ASK_EVERY,
     withdraw: () => {
       log.withdrawn = true
     },
     // Something is in the tray under the top bar.
-    showing: !!received || calling || asking || unanswered,
+    showing:
+      !!received ||
+      calling ||
+      asking ||
+      unanswered ||
+      mateJustLeft ||
+      mateJustBack,
   }
 }
 type Signals = NonNullable<ReturnType<typeof useSignals>>
@@ -132,8 +174,8 @@ export function SignalButton({
     if (sky) setOpen(false)
   }, [sky])
   useEffect(() => {
-    if (s.calling) setOpen(false)
-  }, [s.calling])
+    if (s.calling || s.mateAway) setOpen(false)
+  }, [s.calling, s.mateAway])
   useEffect(() => {
     if (open) sheet.current?.focus({ preventScroll: true })
   }, [open, aiming])
@@ -166,11 +208,17 @@ export function SignalButton({
         ref={button}
         type="button"
         className="rsq-pill sig-btn"
+        disabled={s.mateAway}
         data-sent={s.justSent || undefined}
-        aria-label={'가족 신호 보내기' + (s.quiet ? ' · 받는 신호 꺼짐' : '')}
-        aria-expanded={open}
+        aria-label={
+          s.mateAway
+            ? '임시 조종 중에는 신호를 보낼 수 없어요'
+            : '가족 신호 보내기' + (s.quiet ? ' · 받는 신호 꺼짐' : '')
+        }
+        aria-expanded={open && !s.mateAway}
         aria-controls="sig-sheet"
         onClick={() => {
+          if (s.mateAway) return
           if (sky) act('sky')
           setAiming(false)
           setOpen(!open)
@@ -182,7 +230,7 @@ export function SignalButton({
       <span className="sig-sr" role="status">
         {s.justSent && s.sent && `${SIGNALS[s.sent.kind].label} 신호를 보냈어요`}
       </span>
-      {open && (
+      {open && !s.mateAway && (
         <section
           ref={sheet}
           id="sig-sheet"
@@ -276,6 +324,7 @@ export function SignalTray({
   family,
   side,
   sky,
+  reconnected = false,
   act,
 }: {
   s: Signals
@@ -283,13 +332,14 @@ export function SignalTray({
   // Which way to look from our own bridge.
   side: string | null
   sky: boolean
+  reconnected?: boolean
   act: Act
 }) {
   // Here, not in the button: a question can also come while the menu is open.
   useEffect(() => {
     if (s.calling && sky) act('sky')
   }, [s.calling])
-  if (!s.showing) return null
+  if (!s.showing && !reconnected) return null
   const mate = mateName(family)
   const signal = s.received
   const Icon = signal && SIGNALS[signal.kind].Icon
@@ -336,6 +386,33 @@ export function SignalTray({
           </div>
         </div>
       )}
+      {reconnected ? (
+        <div className="sig-note sig-reconnected">
+          <Check />
+          <div>
+            <b role="status">다시 연결됐어요</b>
+            <span>항해를 이어가요</span>
+          </div>
+        </div>
+      ) : s.mateJustLeft ? (
+        <div className="sig-note sig-away-note">
+          <Ship />
+          <div>
+            <b role="status">임시 조종 중</b>
+            <span>{withSubject(mate)} 잠시 떨어졌어요</span>
+          </div>
+        </div>
+      ) : (
+        s.mateJustBack && (
+          <div className="sig-note sig-reconnected">
+            <Check />
+            <div>
+              <b role="status">{withSubject(mate)} 돌아왔어요</b>
+              <span>다시 함께 항해해요</span>
+            </div>
+          </div>
+        )
+      )}
       {s.unanswered && (
         <div className="sig-note">
           <Coffee />
@@ -368,8 +445,9 @@ export function SignalTray({
 export function RestDialog({ family, act }: { family: FamilyInfo; act: Act }) {
   const box = useRef<HTMLDialogElement>(null)
   const head = useRef<HTMLHeadingElement>(null)
-  const { self, rest } = family
+  const { self, rest, away } = family
   const mate = mateName(family)
+  const mateAway = away[1 - self]
   const ready = rest.ready[self]
   useLayoutEffect(() => {
     const dialog = box.current
@@ -397,7 +475,7 @@ export function RestDialog({ family, act }: { family: FamilyInfo; act: Act }) {
       onClose={() => box.current?.showModal()}
     >
       <section className="fam-card">
-        <Scene mate="here" />
+        <Scene mate={mateAway ? 'gone' : 'here'} />
         <div className="fam-page">
           <div>
             <small>가족 항해</small>
@@ -405,21 +483,33 @@ export function RestDialog({ family, act }: { family: FamilyInfo; act: Act }) {
               함께 쉬는 중
             </h2>
             <p role="status">
-              {ready
-                ? `${withObject(mate)} 기다려요`
-                : '두 배 모두 멈췄어요. 둘 다 준비되면 출항해요'}
+              {mateAway
+                ? '가족 배는 임시 조종 중이에요. 준비되면 혼자서도 바로 출항해요'
+                : ready
+                  ? `${withObject(mate)} 기다려요`
+                  : '두 배 모두 멈췄어요. 둘 다 준비되면 출항해요'}
             </p>
           </div>
           <ul className="fam-crew" aria-label="출항 준비">
-            {([self, self === 0 ? 1 : 0] as const).map((slot) => (
-              <li key={slot} data-mate={slot !== self || undefined}>
-                {rest.ready[slot] ? <Check /> : <Coffee />}
-                <span>
-                  {slot === self ? '내 배' : mate}
-                  <b>{rest.ready[slot] ? '준비 끝!' : '쉬는 중'}</b>
-                </span>
-              </li>
-            ))}
+            {([self, self === 0 ? 1 : 0] as const).map((slot) => {
+              const slotAway = slot !== self && mateAway
+              const slotReady = rest.ready[slot] || slotAway
+              return (
+                <li key={slot} data-mate={slot !== self || undefined}>
+                  {slotReady ? <Check /> : <Coffee />}
+                  <span>
+                    {slot === self ? '내 배' : mate}
+                    <b>
+                      {slotAway
+                        ? '임시 조종'
+                        : rest.ready[slot]
+                          ? '준비 끝!'
+                          : '쉬는 중'}
+                    </b>
+                  </span>
+                </li>
+              )
+            })}
           </ul>
           <button
             type="button"
