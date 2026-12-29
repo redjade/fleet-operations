@@ -74,6 +74,7 @@ const SHIP_META: Record<
   taiho: { name: '다이호', code: '1944', speedKn: 33 },
   shinano: { name: '시나노', code: '1944', speedKn: 27 },
   fuso: { name: '후소', code: '1944', speedKn: 24.5 },
+  montana: { name: '몬태나', code: 'BB-67', speedKn: 28 },
 }
 
 const fmtKm = (units: number): string => (units * 0.1).toFixed(1)
@@ -642,6 +643,59 @@ function ShipSilhouette({
             cx={(tx * lenSc).toFixed(2)}
             cy={0}
             r={Math.max(0.8, 0.96 * lenSc)}
+            fill={stroke}
+          />
+        ))}
+      </g>
+    )
+  }
+
+  if (ship === 'montana') {
+    // Broad 4-turret battleship silhouette: 2 triple turrets fore, 2 aft, compact bridge & twin funnels.
+    const turretXs = [8.0, 5.4, -5.4, -8.0]
+    return (
+      <g>
+        <path
+          d={`M ${bow.toFixed(1)} 0 C ${foreCtrl.toFixed(1)} ${(-halfBeam * 0.85).toFixed(2)}, ${midFore.toFixed(1)} ${(-halfBeam).toFixed(2)}, ${midAft.toFixed(1)} ${(-halfBeam).toFixed(2)} L ${sternCorner.toFixed(1)} ${(-halfBeam * 0.74).toFixed(2)} L ${sternTip.toFixed(1)} 0 L ${sternCorner.toFixed(1)} ${(halfBeam * 0.74).toFixed(2)} L ${midAft.toFixed(1)} ${halfBeam.toFixed(2)} C ${midFore.toFixed(1)} ${halfBeam.toFixed(2)}, ${foreCtrl.toFixed(1)} ${(halfBeam * 0.85).toFixed(2)}, ${bow.toFixed(1)} 0 Z`}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={hullStroke}
+          strokeLinejoin="round"
+        />
+        {/* Armored bridge block + two distinct funnels */}
+        <rect
+          x={(1.5 * lenSc).toFixed(2)}
+          y={(-1.55).toFixed(2)}
+          width={(2.2 * lenSc).toFixed(2)}
+          height={(3.1).toFixed(2)}
+          rx={0.7}
+          fill={stroke}
+          opacity={0.9}
+        />
+        <rect
+          x={(-0.5 * lenSc).toFixed(2)}
+          y={(-1.05).toFixed(2)}
+          width={(1.3 * lenSc).toFixed(2)}
+          height={(2.1).toFixed(2)}
+          rx={0.55}
+          fill={stroke}
+          opacity={0.82}
+        />
+        <rect
+          x={(-2.4 * lenSc).toFixed(2)}
+          y={(-1.05).toFixed(2)}
+          width={(1.3 * lenSc).toFixed(2)}
+          height={(2.1).toFixed(2)}
+          rx={0.55}
+          fill={stroke}
+          opacity={0.82}
+        />
+        {turretXs.map((tx, idx) => (
+          <circle
+            key={idx}
+            cx={(tx * lenSc).toFixed(2)}
+            cy={0}
+            r={Math.max(0.9, 1.05 * lenSc)}
             fill={stroke}
           />
         ))}

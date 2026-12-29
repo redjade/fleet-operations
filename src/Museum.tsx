@@ -109,7 +109,10 @@ interface WalkStopMeta {
 const MODEL_LEN = 32
 const IOWA_LEN_M = SHIP_SPECS.iowa.lengthM
 const BISMARCK_LEN_M = SHIP_SPECS.bismarck.lengthM
+const MONTANA_LEN_M = SHIP_SPECS.montana.lengthM
+const MAX_SURFACE_LEN_M = Math.max(IOWA_LEN_M, MONTANA_LEN_M)
 const UNITS_PER_METER = MODEL_LEN / IOWA_LEN_M
+const SURFACE_RULER_LEN_U = MAX_SURFACE_LEN_M * UNITS_PER_METER
 const HUMAN_HEIGHT_M = 1.65
 const HUMAN_HEIGHT_U = HUMAN_HEIGHT_M * UNITS_PER_METER
 const EYE_HEIGHT_M = 1.56
@@ -131,10 +134,18 @@ function isSurfaceShip(kind: ShipClass): kind is SurfaceShip {
 const MUSEUM_SURFACE_SHIPS: readonly SurfaceShip[] =
   SURFACE_SHIPS.filter(isSurfaceShip)
 
-// ship.ts builds every surface hull at true scale except Bismarck, which fills the full 32 units
+// ship.ts builds every surface hull at true scale except Bismarck (32 units);
+// Montana normalizes against its true 280.8m length regardless of hull halfLength.
 function shipScale(kind: ShipClass): number {
   if (isCarrierId(kind)) return carrierScale(kind)
-  return kind === 'bismarck' ? BISMARCK_LEN_M / IOWA_LEN_M : 1.0
+  if (kind === 'bismarck') return BISMARCK_LEN_M / IOWA_LEN_M
+  if (kind === 'montana') {
+    return (
+      (MONTANA_LEN_M * UNITS_PER_METER) /
+      (HULL_PROFILES.montana.halfLength * 2)
+    )
+  }
+  return 1.0
 }
 
 function shipSternAlignX(kind: ShipClass): number {
@@ -148,9 +159,10 @@ function hasDetailedInterior(kind: ShipClass): kind is DetailedShip {
 // Lane of each ship in its own exhibit: A team on -Z and B team on +Z of the surface ruler,
 // and the three carriers side by side in the carrier hall (Wasp outermost, so its port lift shows)
 const SCALE_SHIP_Z: Record<ShipClass, number> = {
-  iowa: -4.6,
-  washington: -11.0,
-  tiger: -16.8,
+  montana: -4.6,
+  iowa: -10.8,
+  washington: -16.6,
+  tiger: -21.2,
   bismarck: 4.5,
   fuso: 10.3,
   mizuho: 15.1,
@@ -169,6 +181,7 @@ const SCALE_HUMAN_XZ: Record<ShipClass, [number, number]> = {
   mizuho: [7.4, 0.62],
   asashio: [3.8, 0.44],
   fuso: [7.7, 1.18],
+  montana: [9.8, 1.28],
   wasp: [1.35, -1.12],
   taiho: [1.15, -1.12],
   shinano: [1.15, -1.45],
@@ -183,6 +196,7 @@ const BOW_BULB: Record<ShipClass, [number, number]> = {
   asashio: [0.04, 0.015],
   mizuho: [0.05, 0.02],
   fuso: [0.12, 0.045],
+  montana: [0.34, 0.12],
   // taiho.ts lofts complete carrier hulls, bow included
   wasp: [0, 0],
   taiho: [0, 0],
@@ -243,6 +257,11 @@ const PROPULSION_TEXT: Record<
     title: '4개의 청동 프로펠러와 추진축',
     desc: '후소는 4개의 청동 프로펠러로 묵직한 전함 선체를 밀어 24.5노트로 항해했어요. 함미 아래 4개의 추진축과 방향타가 배치돼 있어요.',
   },
+  montana: {
+    pin: '4축 프로펠러 · 쌍타',
+    title: '4개의 청동 프로펠러와 쌍타 (계획 설계)',
+    desc: '몬태나는 4개의 청동 프로펠러와 나란한 2개의 방향타로 거대한 6만 톤급 선체를 28노트로 밀도록 설계됐어요. 실제로 건조되지는 못한 계획함이에요.',
+  },
 }
 
 const MUSEUM_SHIP_LABELS: Record<ShipClass, string> = {
@@ -256,6 +275,7 @@ const MUSEUM_SHIP_LABELS: Record<ShipClass, string> = {
   taiho: '다이호',
   shinano: '시나노',
   fuso: '후소',
+  montana: '몬태나',
 }
 
 // Planes, crew and plaques dressing each carrier (deck spots are carrier-local x, z)
@@ -592,8 +612,8 @@ function createRulerTexture(ownedTextures: Set<T.Texture>): T.CanvasTexture {
   ctx.fillRect(0, 22, 2048, 3)
   ctx.fillRect(0, 231, 2048, 3)
 
-  const pxPerM = 2048 / IOWA_LEN_M
-  for (let m = 0; m <= 270; m += 5) {
+  const pxPerM = 2048 / MAX_SURFACE_LEN_M
+  for (let m = 0; m <= 280; m += 5) {
     const x = m * pxPerM
     const major = m % 50 === 0
     const mid = m % 10 === 0
@@ -619,8 +639,7 @@ function createRulerTexture(ownedTextures: Set<T.Texture>): T.CanvasTexture {
       )
     }
   }
-  // Exact 7-ship length marks. Each label clears the ticks behind it, and 222.1m reads to the
-  // right of its own mark so it never touches the 200m tick or Fuso's 212.8m mark.
+  // Exact 8-ship length marks. Each label clears the ticks behind it and neighboring marks.
   const marks: [
     ShipClass,
     string,
@@ -633,15 +652,16 @@ function createRulerTexture(ownedTextures: Set<T.Texture>): T.CanvasTexture {
     ['tiger', '타이거', '#6cf0c2', 24, 82, 'right'],
     ['mizuho', '미즈호', '#ffb3d1', 22, 205, 'right'],
     ['fuso', '후소', '#f7b267', 23, 82, 'right'],
-    ['washington', '워싱턴', '#a9c8ff', 24, 82, 'left'],
+    ['washington', '워싱턴', '#a9c8ff', 22, 82, 'left'],
     ['bismarck', '비스마르크', '#ff9878', 22, 212, 'right'],
+    ['iowa', '아이오와', '#7be3ff', 21, 82, 'right'],
   ]
   for (const [id, name, color, size, y, align] of marks) {
     const x = SHIP_SPECS[id].lengthM * pxPerM
     const text = `${SHIP_SPECS[id].lengthM.toFixed(1)}m ${name}`
     ctx.font = `900 ${size}px "Malgun Gothic", sans-serif`
     const w = ctx.measureText(text).width
-    const tx = align === 'left' ? x + 10 : x - (id === 'bismarck' ? 16 : 10)
+    const tx = align === 'left' ? x + 8 : x - (id === 'bismarck' ? 16 : 8)
     ctx.fillStyle = '#0d2336'
     ctx.fillRect(
       (align === 'left' ? tx : tx - w) - 4,
@@ -655,13 +675,15 @@ function createRulerTexture(ownedTextures: Set<T.Texture>): T.CanvasTexture {
     ctx.fillText(text, tx, y)
   }
 
-  // Two lines right of the 251.0m mark, below the 3D length-difference bar
-  ctx.fillStyle = '#7be3ff'
+  // New longest ship (280.8m Montana) in two clean lines at the right end
+  ctx.fillStyle = '#0d2336'
+  ctx.fillRect(1934, 140, 108, 91)
+  ctx.fillStyle = '#ffe066'
   ctx.fillRect(2042, 25, 6, 206)
-  ctx.font = '900 26px "Malgun Gothic", sans-serif'
+  ctx.font = '900 24px "Malgun Gothic", sans-serif'
   ctx.textAlign = 'right'
-  ctx.fillText('270.4m', 2032, 160)
-  ctx.fillText('아이오와', 2032, 191)
+  ctx.fillText(`${MONTANA_LEN_M.toFixed(1)}m`, 2034, 174)
+  ctx.fillText('몬태나', 2034, 206)
 
   const tex = new T.CanvasTexture(c)
   tex.colorSpace = T.SRGBColorSpace
@@ -1459,6 +1481,87 @@ function buildUnderwaterHull(
     )
     stock.position.set(-11.35, -0.66, 0)
     group.add(stock)
+  } else if (kind === 'montana') {
+    // Montana: 4 shafts (2 inboard skeg shafts + 2 outboard shafts with A-brackets) + twin parallel rudders
+    const lx = halfL / 16
+    const bz = prof.maxHalfBeam / 1.96
+    const inZ = 0.54 * bz
+    const outZ = 1.06 * bz
+    const skegY = T.MathUtils.lerp(bottomY, prof.maxKeelDepth, 0.33)
+    const inY = T.MathUtils.lerp(bottomY, prof.maxKeelDepth, 0.58)
+    const outY = T.MathUtils.lerp(bottomY, prof.maxKeelDepth, 0.47)
+    const rudY = T.MathUtils.lerp(bottomY, prof.maxKeelDepth, 0.42)
+    const stockTop = bottomY + 0.08
+    const stockLen = Math.max(0.36, stockTop - rudY)
+    for (const side of [-1, 1]) {
+      const skeg = new T.Mesh(
+        new T.BoxGeometry(3.4 * lx, 0.46, 0.15),
+        hullRedMat,
+      )
+      skeg.position.set(-11.55 * lx, skegY, side * inZ)
+      group.add(skeg)
+
+      const inShaft = new T.Mesh(
+        new T.CylinderGeometry(0.046, 0.046, 1.35 * lx, 10),
+        shaftMat,
+      )
+      inShaft.rotation.z = Math.PI / 2
+      inShaft.position.set(-13.0 * lx, inY, side * inZ)
+      group.add(inShaft)
+
+      const inProp = buildPropeller(5, 0.32, bronzeMat)
+      inProp.position.set(-13.52 * lx, inY, side * inZ)
+      group.add(inProp)
+      propellers.push(inProp)
+
+      const outShaft = new T.Mesh(
+        new T.CylinderGeometry(0.046, 0.046, 3.6 * lx, 10),
+        shaftMat,
+      )
+      outShaft.rotation.z = Math.PI / 2
+      outShaft.position.set(-10.1 * lx, outY, side * outZ)
+      group.add(outShaft)
+
+      const strut1 = new T.Mesh(
+        new T.CylinderGeometry(0.026, 0.026, 0.5, 8),
+        hullRedMat,
+      )
+      strut1.position.set(-11.55 * lx, outY + 0.19, side * (outZ - 0.12))
+      strut1.rotation.x = side * 0.48
+      group.add(strut1)
+
+      const strut2 = new T.Mesh(
+        new T.CylinderGeometry(0.026, 0.026, 0.46, 8),
+        hullRedMat,
+      )
+      strut2.position.set(-11.55 * lx, outY + 0.13, side * (outZ + 0.12))
+      strut2.rotation.x = -side * 0.42
+      group.add(strut2)
+
+      const outProp = buildPropeller(4, 0.33, bronzeMat)
+      outProp.position.set(-11.95 * lx, outY, side * outZ)
+      group.add(outProp)
+      propellers.push(outProp)
+
+      const rudder = new T.Mesh(
+        new T.BoxGeometry(0.7, 0.64, 0.095),
+        hullRedMat,
+      )
+      rudder.position.set(-14.62 * lx, rudY, side * (inZ * 0.94))
+      rudder.castShadow = true
+      group.add(rudder)
+
+      const stock = new T.Mesh(
+        new T.CylinderGeometry(0.046, 0.046, stockLen, 10),
+        shaftMat,
+      )
+      stock.position.set(
+        -14.48 * lx,
+        rudY + stockLen * 0.5,
+        side * (inZ * 0.94),
+      )
+      group.add(stock)
+    }
   } else {
     // Asashio: high-speed twin-shaft destroyer propulsion + single centerline rudder
     for (const side of [-1, 1]) {
@@ -2756,32 +2859,32 @@ export default function Museum({
         if (nextScaleFocus === 'bow-diff') {
           return frameGoalForViewport(
             {
-              pos: new T.Vector3(19.2, 6.2, 13.5),
-              target: new T.Vector3(13.6, 0.9, 0.0),
+              pos: new T.Vector3(22.2, 8.2, 13.8),
+              target: new T.Vector3(15.2, 0.9, -2.8),
             },
-            0.95,
-            1.8,
+            1.02,
+            1.95,
             free,
           )
         }
         if (nextScaleFocus === 'beam') {
           return frameGoalForViewport(
             {
-              pos: new T.Vector3(41.0, 12.5, 0.8),
-              target: new T.Vector3(2.0, 0.6, 0.8),
+              pos: new T.Vector3(45.5, 13.8, -1.4),
+              target: new T.Vector3(2.5, 0.6, -1.4),
             },
-            1.26,
-            2.7,
+            1.32,
+            2.9,
             free,
           )
         }
         return frameGoalForViewport(
           {
-            pos: new T.Vector3(8.8, 52.0, 32.5),
-            target: new T.Vector3(2.6, -0.8, 0.8),
+            pos: new T.Vector3(10.0, 57.5, 34.5),
+            target: new T.Vector3(3.2, -0.8, -1.4),
           },
-          1.22,
-          3.95,
+          1.26,
+          4.2,
           free,
         )
       }
@@ -3267,7 +3370,9 @@ export default function Museum({
         {
           id: 'bow',
           label:
-            activeShip === 'iowa' || activeShip === 'washington'
+            activeShip === 'iowa' ||
+            activeShip === 'washington' ||
+            activeShip === 'montana'
               ? '구상선수 (파도 저항 감소)'
               : '함수 하부 선체',
           worldPos: new T.Vector3(
@@ -3295,8 +3400,12 @@ export default function Museum({
         },
         {
           id: 'bow-diff',
-          label: '길이 차이 19.4m',
-          worldPos: new T.Vector3(14.85, 0.65, 0),
+          label: `최장 ${MONTANA_LEN_M.toFixed(1)}m (+${(MONTANA_LEN_M - IOWA_LEN_M).toFixed(1)}m)`,
+          worldPos: new T.Vector3(
+            -16 + (IOWA_LEN_M + MONTANA_LEN_M) * 0.5 * UNITS_PER_METER,
+            0.65,
+            0,
+          ),
           kind: 'scale',
         },
       ])
@@ -3467,10 +3576,10 @@ export default function Museum({
     keyLight.shadow.mapSize.set(2048, 2048)
     keyLight.shadow.camera.near = 2
     keyLight.shadow.camera.far = 110
-    keyLight.shadow.camera.left = -28
-    keyLight.shadow.camera.right = 28
-    keyLight.shadow.camera.top = 24
-    keyLight.shadow.camera.bottom = -24
+    keyLight.shadow.camera.left = -30
+    keyLight.shadow.camera.right = 30
+    keyLight.shadow.camera.top = 28
+    keyLight.shadow.camera.bottom = -28
     keyLight.shadow.bias = -0.0004
     scene.add(keyLight)
 
@@ -3598,7 +3707,7 @@ export default function Museum({
       }
     }
 
-    // 1. Scale Comparison Group (all 7 surface ships aligned by stern at 0m + Meter Ruler + 1.65m Humans)
+    // 1. Scale Comparison Group (all 8 surface ships aligned by stern at 0m + Meter Ruler + 1.65m Humans)
     const scaleGroup = new T.Group()
     const scaleRigs: Record<SurfaceShip, ShipRig> = {
       iowa: createFullShipRig('iowa', false),
@@ -3608,6 +3717,7 @@ export default function Museum({
       mizuho: createFullShipRig('mizuho', false),
       asashio: createFullShipRig('asashio', false),
       fuso: createFullShipRig('fuso', false),
+      montana: createFullShipRig('montana', false),
     }
     for (const kind of MUSEUM_SURFACE_SHIPS) {
       scaleRigs[kind].wrapper.position.set(
@@ -3617,9 +3727,8 @@ export default function Museum({
       )
       scaleGroup.add(scaleRigs[kind].wrapper)
     }
-    const bisS = shipScale('bismarck')
 
-    // Visual 3D Ruler Platform running between A-team (-Z) and B-team (+Z) from 0m (-16) to 270.4m (+16)
+    // Visual 3D Ruler Platform running between A-team (-Z) and B-team (+Z) from 0m (-16) to 280.8m
     const rulerTex = createRulerTexture(ownedTextures)
     const rulerMat = new T.MeshStandardMaterial({
       map: rulerTex,
@@ -3627,23 +3736,28 @@ export default function Museum({
       metalness: 0.15,
     })
     ownedMaterials.add(rulerMat)
-    const rulerBoard = new T.Mesh(new T.BoxGeometry(32.0, 0.08, 2.2), rulerMat)
-    rulerBoard.position.set(0, 0.04, 0)
+    const rulerBoard = new T.Mesh(
+      new T.BoxGeometry(SURFACE_RULER_LEN_U, 0.08, 2.2),
+      rulerMat,
+    )
+    rulerBoard.position.set(-16 + SURFACE_RULER_LEN_U * 0.5, 0.04, 0)
     rulerBoard.receiveShadow = true
     scaleGroup.add(rulerBoard)
 
-    // Glowing bow length-difference bracket (251.0m to 270.4m = 19.4m)
+    // Glowing bow length-difference bracket (270.4m Iowa to 280.8m Montana = 10.4m)
+    const iowaBowX = -16 + IOWA_LEN_M * UNITS_PER_METER
+    const montanaBowX = -16 + MONTANA_LEN_M * UNITS_PER_METER
     const diffMat = new T.MeshBasicMaterial({
       color: 0xffd166,
       transparent: true,
       opacity: 0.85,
     })
     ownedMaterials.add(diffMat)
-    const diffLen = 32 - 32 * bisS
+    const diffLen = montanaBowX - iowaBowX
     const diffBar = new T.Mesh(new T.BoxGeometry(diffLen, 0.06, 0.12), diffMat)
-    diffBar.position.set(16 - diffLen * 0.5, 0.34, 0)
+    diffBar.position.set(iowaBowX + diffLen * 0.5, 0.34, 0)
     scaleGroup.add(diffBar)
-    for (const bx of [16 - diffLen, 16]) {
+    for (const bx of [iowaBowX, montanaBowX]) {
       const post = new T.Mesh(new T.BoxGeometry(0.08, 0.55, 6.2), diffMat)
       post.position.set(bx, 0.26, 0)
       scaleGroup.add(post)
@@ -3657,6 +3771,13 @@ export default function Museum({
       string,
       [number, number],
     ][] = [
+      [
+        'montana',
+        '몬태나 (280.8m · 계획함)',
+        'A팀 계획 전함 · 16인치 12문',
+        '#ffe066',
+        [montanaBowX + 3.9, SCALE_SHIP_Z.montana],
+      ],
       [
         'iowa',
         '아이오와 (270.4m)',
@@ -3767,7 +3888,7 @@ export default function Museum({
 
     scene.add(scaleGroup)
 
-    // 2. Single-Ship Showcase Rigs (all 7 surface ships for Underwater; Iowa & Bismarck for Cutaway/Walk)
+    // 2. Single-Ship Showcase Rigs (all 8 surface ships for Underwater; Iowa & Bismarck for Cutaway/Walk)
     const soloRigs: Record<SurfaceShip, ShipRig> = {
       iowa: createFullShipRig('iowa', true),
       washington: createFullShipRig('washington', false),
@@ -3776,6 +3897,7 @@ export default function Museum({
       mizuho: createFullShipRig('mizuho', false),
       asashio: createFullShipRig('asashio', false),
       fuso: createFullShipRig('fuso', false),
+      montana: createFullShipRig('montana', false),
     }
     for (const kind of MUSEUM_SURFACE_SHIPS) {
       soloRigs[kind].wrapper.visible = false
@@ -4430,7 +4552,7 @@ export default function Museum({
         const portraitBoost = Math.max(1, 1.55 / aspect)
         orbit.minDistance = 0.55
         orbit.maxDistance =
-          (isCarrier || st.mode === 'scale' ? 80 : 58) * portraitBoost
+          (isCarrier || st.mode === 'scale' ? 92 : 58) * portraitBoost
 
         const goal = camGoalRef.current
         if (goal) {
@@ -4446,9 +4568,9 @@ export default function Museum({
           }
         }
         orbit.update()
-        orbit.target.x = T.MathUtils.clamp(orbit.target.x, -26, 26)
+        orbit.target.x = T.MathUtils.clamp(orbit.target.x, -28, 28)
         orbit.target.y = T.MathUtils.clamp(orbit.target.y, -4.5, 10)
-        orbit.target.z = T.MathUtils.clamp(orbit.target.z, -22, 22)
+        orbit.target.z = T.MathUtils.clamp(orbit.target.z, -25, 25)
       }
 
       const liftDepth = isCarrier ? carrierLiftRef.current.depth : 0
@@ -4589,10 +4711,8 @@ export default function Museum({
   const activeWalkMeta =
     walkStops.find((s) => s.id === walkStop) ?? walkStops[0]
 
-  const lengthDiffM = (IOWA_LEN_M - BISMARCK_LEN_M).toFixed(1)
-  const beamDiffM = (SHIP_SPECS.bismarck.beamM - SHIP_SPECS.iowa.beamM).toFixed(
-    1,
-  )
+  const lengthDiffM = (MONTANA_LEN_M - IOWA_LEN_M).toFixed(1)
+  const bismarckDiffM = (MONTANA_LEN_M - BISMARCK_LEN_M).toFixed(1)
   const carrierBeamDiffM = (
     CARRIER_SPECS.shinano.beamM - CARRIER_SPECS.taiho.beamM
   ).toFixed(1)
@@ -5093,9 +5213,9 @@ export default function Museum({
                       (scaleFocus === 'human-gun'
                         ? `1.65m 사람과 ${MUSEUM_SHIP_LABELS[activeShip]} 주포 크기 비교`
                         : scaleFocus === 'bow-diff'
-                          ? `아이오와가 ${lengthDiffM}m 더 길어요!`
+                          ? `몬태나가 아이오와보다 ${lengthDiffM}m 더 길어요!`
                           : scaleFocus === 'beam'
-                            ? `비스마르크가 ${beamDiffM}m 더 넓어요!`
+                            ? `몬태나가 선폭 ${SHIP_SPECS.montana.beamM}m로 가장 넓어요!`
                             : `${MUSEUM_SURFACE_SHIPS.length}척 수상함 실제 비율 크기 비교`)}
                     {mode === 'underwater' &&
                       (underwaterFocus === 'props'
@@ -5312,10 +5432,10 @@ export default function Museum({
                     {scaleFocus === 'human-gun'
                       ? '갑판 위에 서 있는 키 1.65m 사람과 주포탑을 가까이에서 비교해 보세요! 전함·순양함·수상기 모함·구축함의 체급 차이를 한눈에 느낄 수 있어요.'
                       : scaleFocus === 'bow-diff'
-                        ? `일곱 척의 배꼬리(함미)를 0m에 맞춰 나란히 세웠어요. 아이오와(270.4m)가 비스마르크(251.0m)보다 ${lengthDiffM}m 더 길고, 구축함 아사시오(118.0m)의 2.3배나 돼요!`
+                        ? `여덟 척의 배꼬리(함미)를 0m에 맞춰 나란히 세웠어요. 계획 전함 몬태나(${MONTANA_LEN_M}m)가 아이오와(${IOWA_LEN_M}m)보다 ${lengthDiffM}m, 비스마르크(${BISMARCK_LEN_M}m)보다 ${bismarckDiffM}m 더 길고, 구축함 아사시오(118.0m)의 2.4배나 돼요!`
                         : scaleFocus === 'beam'
-                          ? `정면에서 보면 비스마르크의 선체 폭(36.0m)이 아이오와·워싱턴(33.0m)·후소(33.1m)보다 넓고, 순양함 타이거(19.5m)·수상기 모함 미즈호(18.8m)·구축함 아사시오(10.35m)는 훨씬 날렵해요.`
-                          : '전함 아이오와·워싱턴·비스마르크·후소, 전후 경순양함 HMS 타이거(1959), 수상기 모함 미즈호, 고속 구축함 아사시오까지 7척을 실제 제원 비율 그대로 0~270m 눈금자와 나란히 세웠어요!'}
+                          ? `정면에서 보면 계획 전함 몬태나의 선체 폭(${SHIP_SPECS.montana.beamM}m)이 비스마르크(36.0m)·아이오와·워싱턴(33.0m)·후소(33.1m)보다 넓고, 순양함 타이거(19.5m)·수상기 모함 미즈호(18.8m)·구축함 아사시오(10.35m)는 훨씬 날렵해요.`
+                          : '계획 전함 몬태나(미건조)와 전함 아이오와·워싱턴·비스마르크·후소, 전후 경순양함 HMS 타이거(1959), 수상기 모함 미즈호, 고속 구축함 아사시오까지 8척을 실제 제원 비율 그대로 0~280m 눈금자와 나란히 세웠어요!'}
                   </p>
 
                   <div className="fleet-museum__stats">
@@ -5334,7 +5454,9 @@ export default function Museum({
                               ? '전후 취역(1959) 경순양함'
                               : id === 'asashio'
                                 ? '35노트 고속 구축함'
-                                : `${s.role} · ${s.speedKn}kn`}
+                                : id === 'montana'
+                                  ? `미건조 계획 전함 · ${s.speedKn}kn`
+                                  : `${s.role} · ${s.speedKn}kn`}
                           </span>
                         </div>
                       )
@@ -5349,7 +5471,7 @@ export default function Museum({
                       [
                         ['overview', '전체 길이 비교'],
                         ['human-gun', '사람(1.65m) vs 주포'],
-                        ['bow-diff', '19.4m 길이 차이'],
+                        ['bow-diff', '280.8m 최장 비교'],
                         ['beam', '선폭(너비) 비교'],
                       ] as const
                     ).map(([id, label]) => (

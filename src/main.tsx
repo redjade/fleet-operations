@@ -148,6 +148,7 @@ const SHIP_MENU_LABEL: Record<ShipClass, string> = {
   taiho: '다이호',
   shinano: '시나노',
   fuso: '후소',
+  montana: '몬태나',
 }
 const ROLE_BADGE: Record<ShipClass, string> = {
   iowa: '전함',
@@ -160,6 +161,7 @@ const ROLE_BADGE: Record<ShipClass, string> = {
   taiho: '항공모함',
   shinano: '지원 항모',
   fuso: '전함',
+  montana: '계획 전함 (미건조)',
 }
 const BOOK_BADGE: Partial<Record<ShipClass, [cls: string, text: string]>> = {
   washington: ['era-dd', '호위 특기 · 레이더 10초 · 7.5km 안의 아군과 공유'],
@@ -170,6 +172,7 @@ const BOOK_BADGE: Partial<Record<ShipClass, [cls: string, text: string]>> = {
   taiho: ['era-dd', '장갑 항모 · 함재기 출격 · 전투기 엄호 12초'],
   shinano: ['era-dd', '지원 특기 · 8.5km 안의 아군 재장전 35% 가속'],
   fuso: ['era-dd', '6포탑 12문 일제 사격 · 중앙 3·4번 포탑은 측면 전용'],
+  montana: ['era-planned', 'BB-67 · 앞뒤로 주포탑 두 기씩'],
 }
 // Team sizes the server accepts: the 4 v 5 special operation.
 const TEAM_CAP = [4, 5] as const
@@ -179,7 +182,7 @@ const TEAM_SHIPS = ([0, 1] as const).map((t) =>
 )
 // Barrels per turret, for the main gun sound. Carriers have no main guns.
 const barrelsPerTurret = (id: ShipClass) =>
-  id === 'iowa' || id === 'washington' ? 3 : 2
+  id === 'iowa' || id === 'washington' || id === 'montana' ? 3 : 2
 
 // Korean object particle: 을 after a final consonant (워싱턴을), 를 otherwise.
 const withObjectMark = (name: string) =>
@@ -2970,7 +2973,12 @@ function App() {
                             onClick={() => act('ship', id)}
                           >
                             <span>{SHIP_MENU_LABEL[id]}</span>
-                            <em>{ROLE_BADGE[id].replace(' (1959)', '')}</em>
+                            <em>
+                              {ROLE_BADGE[id].replace(
+                                / \((?:1959|미건조)\)/,
+                                '',
+                              )}
+                            </em>
                           </button>
                         ))}
                       </div>
@@ -4071,7 +4079,7 @@ function App() {
                       [
                         [
                           '전장',
-                          280,
+                          290,
                           (id: ShipClass) => SHIP_SPECS[id].lengthM,
                           (id: ShipClass) => `${SHIP_SPECS[id].lengthM}m`,
                         ],
@@ -4146,18 +4154,26 @@ function App() {
                       <span className="era-badge era-dd">
                         후소: 356mm 6포탑(12문) · 중앙 3·4번 포탑은 측면 전용
                       </span>
+                      <span className="era-badge era-planned">
+                        몬태나 (BB-67): 미건조 계획 전함 · 16인치 4포탑(12문) ·
+                        두꺼운 장갑
+                      </span>
                     </div>
                     <p className="cmp-note cmp-duo">
                       <b>
-                        아이오와(고속 장거리) vs 워싱턴(근접 호위·SG 레이더)
+                        아이오와(고속) vs 워싱턴(호위·레이더) vs
+                        몬태나(계획함·중장갑)
                       </b>
                       <br />
-                      아이오와는 더 빠르고 멀리 쏴요. 워싱턴은 더 튼튼하고 잘
-                      돌며, 레이더로 가까운 친구의 포탄까지 잘 모이게 도와줘요.
+                      아이오와는 빠르고, 워싱턴은 레이더로 가까운 친구를
+                      도와요. 실제로 지어지지 못한 계획함 몬태나는 느리게
+                      돌지만 두꺼운 장갑과 앞뒤 대칭 4포탑으로 묵직하게
+                      맞서요.
                     </p>
                     <p className="cmp-note">
-                      실제 제원은 각 함선 기준 연도 기록이며, 게임
-                      사거리·재장전은 짧은 해전 템포에 맞춰 조정한 수치예요.
+                      실제 제원은 각 함선 기준 연도 기록(몬태나는 미건조 계획
+                      제원)이며, 게임 사거리·재장전은 짧은 해전 템포에 맞춰
+                      조정한 수치예요.
                     </p>
                     <div className="book-sources">
                       {PLAYABLE_SHIPS.flatMap(
@@ -4685,12 +4701,13 @@ function App() {
                       24초 뒤에 다시 쓸 수 있어요.
                     </p>
                     <p>
-                      <b>10척 함대(A 4척 / B 6척)</b>: 미즈호는 <b>정찰(E)</b>로
-                      우리 편의 조준을 돕고, 후소는 <b>6개 주포탑</b>의 측면 일제
-                      사격이 강력해요. 항모는 <b>출격</b>·<b>엄호(E)</b>·
-                      <b>기종 전환(T)</b>을 써요. 적 함재기는 모든 배가{' '}
-                      <b>대공 방어</b>로 막고, 전투 불능이 된 배의 승무원은{' '}
-                      <b>구명보트</b>로 모두 구조돼요.
+                      <b>11척 함대(A 5척 / B 6척)</b>: 계획함{' '}
+                      <b>몬태나</b>는 두꺼운 장갑과 앞뒤 대칭 4포탑으로 묵직하게
+                      싸워요. 미즈호는 <b>정찰(E)</b>로 우리 편의 조준을 돕고,
+                      후소는 <b>6개 주포탑</b>의 측면 일제 사격이 강력해요.
+                      항모는 <b>출격</b>·<b>엄호(E)</b>·<b>기종 전환(T)</b>을
+                      써요. 적 함재기는 모든 배가 <b>대공 방어</b>로 막고, 전투
+                      불능이 된 배의 승무원은 <b>구명보트</b>로 모두 구조돼요.
                     </p>
                     <p>
                       해전에서 적함과 <b>충돌</b>하면 상대 속도에 따라 양쪽

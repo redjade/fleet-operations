@@ -351,6 +351,33 @@ export const SHIP_SPECS: Record<ShipClass, ShipSpec> = {
       },
     ],
   },
+  montana: {
+    name: '몬태나',
+    en: 'USS MONTANA',
+    year: '1941',
+    code: 'BB-67',
+    role: '전함',
+    era: '1941년 계획 · 1943년 7월 취소 (미건조 설계안)',
+    lengthM: 280.8,
+    beamM: 36.93,
+    displacementT: 72104,
+    speedKn: 28,
+    mainGuns: '16인치(40.6cm) 50구경장 3연장 × 4 (계획 12문)',
+    secondaryGuns: '5인치(12.7cm) 54구경장 2연장 × 10 (계획 20문)',
+    aaGuns: '대공기관포 다수 (모형의 배치는 추정)',
+    aircraft: '수상정찰기 계획 탑재 (함미 사출기·크레인)',
+    armorNote:
+      '미국에서 설계했지만 1943년 7월에 건조 계획이 취소됐어요. 이 모형은 설계안을 보고 상상해 만든 모습이에요. 배가 천천히 도니 미리 방향을 잡고, 목표가 옆에 왔을 때 네 포탑을 함께 써 보세요',
+    gameRangeKm: 29.5,
+    gameReloadS: 3.65,
+    gameSpeedKn: 28,
+    sources: [
+      {
+        label: 'NHHC — Montana-class Battleships (BB-67 through BB-71)',
+        url: 'https://www.history.navy.mil/content/history/nhhc/our-collections/photography/us-navy-ships/battleships/montana-class-bb-67-71.html',
+      },
+    ],
+  },
 }
 
 export const SHIP_PARTS: Record<ShipClass, ShipPart[]> = {
@@ -914,6 +941,62 @@ export const SHIP_PARTS: Record<ShipClass, ShipPart[]> = {
       cam: [-5.2, 3.4, 7.0],
     },
   ],
+  montana: [
+    {
+      id: 'main',
+      label: '주포',
+      title: '16인치(40.6cm) 50구경장 3연장 주포 × 4',
+      spec: '계획 12문 (앞 2·뒤 2) · 게임 사거리 29.5 km · 재장전 3.65초',
+      desc: '앞에 두 기, 뒤에 두 기가 있어요. 한 포탑에 포가 세 문씩이니 모두 열두 문이에요. 후소도 열두 문인데 포탑은 몇 기일까요?',
+      pos: [10.25, 2.35, 0],
+      cam: [5.6, 4.2, 8.4],
+    },
+    {
+      id: 'secondary',
+      label: '부포',
+      title: '5인치(12.7cm) 54구경장 2연장 부포',
+      spec: '계획 10포탑 20문 (양측 5기) · 게임 자동 사격',
+      desc: '아이오와의 5인치 38구경장보다 포신이 더 긴 54구경장 양용포를 한쪽에 다섯 기씩 2층으로 엇갈려 놓는 설계였어요. 가까이 다가온 배와 비행기를 함께 겨누는 역할을 맡아요.',
+      pos: [1.35, 2.48, 1.3],
+      cam: [3.2, 3.3, 7.6],
+    },
+    {
+      id: 'aa',
+      label: '대공포',
+      title: '갑판 양옆 대공기관포좌 (상상 배치)',
+      spec: '게임 모형 · 당시 미국 전함 참고',
+      desc: '갑판 양쪽에서 작은 포들이 모여 있는 곳을 찾아보세요. 비행기가 어느 쪽에서 날아와도 하늘을 지킬 수 있게 당시 미국 전함을 참고해 배치했어요.',
+      pos: [5.15, 1.72, 1.68],
+      cam: [3.0, 2.8, 6.4],
+    },
+    {
+      id: 'bridge',
+      label: '함교·연돌',
+      title: '낮고 넓은 계단식 함교와 쌍연돌',
+      spec: '1941년 계획 · 전장 280.8m · 전폭 36.93m · 계획 28노트',
+      desc: '속력을 28노트로 낮춘 대신 배 폭을 36.93m로 넓혀 방어력을 키운 설계예요. 넓고 낮은 선체 위로 계단식 밀폐 함교와 뒤로 살짝 기운 두 개의 연돌이 나란히 서 있어요.',
+      pos: [3.04, 3.62, 0],
+      cam: [4.2, 3.2, 8.4],
+    },
+    {
+      id: 'radar',
+      label: '레이더·지휘기',
+      title: '사격지휘기와 마스트 대공 레이더',
+      spec: '전후 주포 지휘기 · 양측 부포 지휘기 · 마스트 레이더',
+      desc: '함교 앞뒤와 양옆의 사격지휘기가 표적 거리를 재고, 마스트 위 격자 레이더가 하늘과 바다를 살피는 모습으로 설계안을 재현했어요. 게임에서는 별도 레이더 기술은 없어요.',
+      pos: [1.92, 5.95, 0],
+      cam: [3.4, 1.9, 7.2],
+    },
+    {
+      id: 'catapult',
+      label: '사출기',
+      title: '함미 수상기 사출기와 격자 크레인',
+      spec: '발사대 2기 · 회수용 격자 크레인 · 게임 수상정찰기',
+      desc: '4번 주포탑 뒤쪽 넓은 함미 갑판에 정찰용 수상기를 띄우는 발사대 두 기와 바다에 내린 비행기를 끌어올리는 크레인을 두었어요. 실제 항해 기록은 없는 미건조 계획함이에요.',
+      pos: [-14.85, 2.15, 0.84],
+      cam: [-6.4, 4.0, 8.4],
+    },
+  ],
 }
 
 export type HullProfile = {
@@ -975,6 +1058,12 @@ const ijnHull = 0x68727a,
   ijnLight = 0xb8c0c4,
   ijnLino = 0x6d4c3b,
   seaplaneGreen = 0x54685a
+// Late-war US Navy Measure 22 graded finish for conjectural USS Montana (BB-67).
+const mtHaze = 0x9caab3,
+  mtOcean = 0x627483,
+  mtDeck = 0x3f5060,
+  mtDark = 0x242e38,
+  mtWhite = 0xd6dbd9
 
 type Pt = [number, number, number]
 const sides = [-1, 1]
@@ -1010,6 +1099,11 @@ const fusoSheer = (x: number) => {
   const base = T.MathUtils.lerp(1.06 + sternRise, 1.25, qStep)
   return base + 0.33 * Math.pow(Math.max(0, (x - 5.8) / 6.805), 1.95)
 }
+// Level broad battleship weatherdeck with long graceful American bow sheer and slight stern lift.
+const montanaSheer = (x: number) =>
+  1.24 +
+  0.36 * Math.pow(Math.max(0, (x - 7.0) / 9.615), 1.9) +
+  0.04 * Math.pow(Math.max(0, (-11.5 - x) / 5.115), 2)
 const carrierDeck = () => 2.3
 
 export const HULL_PROFILES: Record<ShipClass, HullProfile> = {
@@ -1304,6 +1398,36 @@ export const HULL_PROFILES: Record<ShipClass, HullProfile> = {
     rakeFactor: 0.39,
     rakeTop: 1.58,
     rakePow: 4.3,
+  },
+  montana: {
+    stations: [
+      [-16.615, 0.76],
+      [-16.32, 1.18],
+      [-15.5, 1.52],
+      [-13.2, 1.88],
+      [-9.6, 2.12],
+      [-5.6, 2.185],
+      [4.0, 2.185],
+      [7.0, 2.12],
+      [9.8, 1.84],
+      [11.8, 1.42],
+      [14.0, 0.8],
+      [15.6, 0.32],
+      [16.615, 0.014],
+    ],
+    deckSheer: montanaSheer,
+    halfLength: 16.615,
+    maxHalfBeam: 2.185,
+    maxBeam: 4.37,
+    waterlineHalfBeam: 2.08,
+    maxKeelDepth: -1.54,
+    sternCutStart: -10.8,
+    bowRiseStart: 14.12,
+    bottomY: -0.86,
+    bottomBeamMult: 0.76,
+    rakeFactor: 0.4,
+    rakeTop: 1.6,
+    rakePow: 4.6,
   },
 }
 
@@ -5269,6 +5393,861 @@ export function fuso(): ShipModel {
   return { root, turrets, scoutPos: [-11.42, 1.88, 0.5] }
 }
 
+// ---------------------------------------------------------------------------
+// USS Montana (BB-67 · Conjectural 1941 design, cancelled July 1943 before keel)
+// True scale: 280.8m -> 33.23u (x in [-16.615, +16.615]), maxBeam 4.37u (36.93m),
+// waterlineHalfBeam 2.08u, 4x3 16"/50 (fore, fore, aft, aft; 2 & 3 superfiring),
+// 10x2 5"/54 secondaries, two raked funnels, stepped enclosed bridge.
+// ---------------------------------------------------------------------------
+function buildMontanaHull(p: Parts) {
+  const prof = HULL_PROFILES.montana
+  const st = prof.stations
+  const L = prof.halfLength
+  const hull: number[] = [],
+    deck: number[] = [],
+    waterway: number[] = []
+  function quad(out: number[], a: Pt, b: Pt, c: Pt, d: Pt) {
+    out.push(...a, ...b, ...c, ...a, ...c, ...d)
+  }
+  function point(x: number, s: number, j: number): Pt {
+    const sy = montanaSheer(x)
+    const y = [prof.bottomY, -0.02, sy * 0.5, sy - 0.07, sy][j]
+    const rake =
+      (prof.rakeTop - y) * Math.pow(Math.max(0, x / L), prof.rakePow)
+    // Long flared American Atlantic bow: narrows at waterline while the sheer deck stays broad.
+    const flare = 1 - [0, 0.14, 0.08, 0, 0][j] * smoothstep01(7.5, 14.5, x)
+    // Waterline beam mult 0.952 * 2.185 = 2.080 matching waterlineHalfBeam.
+    const beam =
+      width(x, st) * [prof.bottomBeamMult, 0.952, 0.99, 1, 0.986][j] * flare
+    return [x - prof.rakeFactor * rake, y, s * beam]
+  }
+  const inner = (x: number, s: number): Pt => {
+    const edge = point(x, s, 4)
+    return [edge[0], edge[1], s * Math.max(0, Math.abs(edge[2]) - 0.09)]
+  }
+  for (const s of sides) {
+    for (let i = 1; i < st.length; i++) {
+      const a = st[i - 1][0],
+        b = st[i][0]
+      const count = Math.max(2, Math.ceil((b - a) / 0.52))
+      for (let k = 0; k < count; k++) {
+        const x = T.MathUtils.lerp(a, b, k / count),
+          X = T.MathUtils.lerp(a, b, (k + 1) / count)
+        for (let j = 0; j < 4; j++)
+          quad(
+            hull,
+            point(x, s, j),
+            point(X, s, j),
+            point(X, s, j + 1),
+            point(x, s, j + 1),
+          )
+        const e0 = inner(x, s),
+          e1 = inner(X, s)
+        quad(waterway, point(x, s, 4), point(X, s, 4), e1, e0)
+        quad(deck, e0, e1, [e1[0], e1[1], 0], [e0[0], e0[1], 0])
+        const rail = (u: number, h: number): Pt => {
+          const e = point(u, s, 4)
+          return [e[0], e[1] + h, e[2] * 0.985]
+        }
+        p.rod(mtOcean, rail(x, -0.04), rail(x, 0.16), 0.011)
+        p.rod(mtOcean, rail(x, 0.01), rail(X, 0.01), 0.026)
+        for (const h of [0.085, 0.155])
+          p.rod(mtHaze, rail(x, h), rail(X, h), 0.009)
+      }
+    }
+    // Bollards along forecastle, waist and wide cruiser stern.
+    for (const x of [
+      -15.4, -13.6, -11.4, -8.5, -5.0, -1.8, 2.2, 5.8, 8.8, 11.4, 13.6,
+    ]) {
+      const z = s * (width(x, st) - 0.21)
+      const sy = montanaSheer(x)
+      p.box(mtOcean, x, sy + 0.032, z, 0.31, 0.062, 0.17)
+      for (const dx of [-0.085, 0.085])
+        p.tube(mtDark, x + dx, sy + 0.11, z, 0.044, 0.125)
+    }
+    // Hawsepipe, stockless anchor nestled into flared bow, chain run and capstan.
+    const az = (width(14.55, st) - 0.01) * s
+    p.rod(mtDark, [14.28, 1.22, az], [14.68, 0.86, az - 0.06 * s], 0.044)
+    p.rod(
+      mtOcean,
+      [14.38, 0.82, az + 0.02 * s],
+      [14.92, 0.96, az - 0.15 * s],
+      0.052,
+    )
+    p.rod(
+      mtDark,
+      [13.35, montanaSheer(13.35) + 0.05, s * 0.42],
+      [14.75, montanaSheer(14.75) + 0.05, s * 0.28],
+      0.044,
+    )
+    p.tube(mtDark, 13.35, montanaSheer(13.35) + 0.09, s * 0.42, 0.17, 0.18)
+    p.tube(mtHaze, 13.35, montanaSheer(13.35) + 0.19, s * 0.42, 0.18, 0.042)
+    // V-shaped bow wave breakwater ahead of Turret 1.
+    p.rod(
+      mtOcean,
+      [13.05, montanaSheer(13.05) + 0.1, 0],
+      [12.1, montanaSheer(12.1) + 0.095, s * 1.12],
+      0.066,
+    )
+    p.rod(
+      mtDark,
+      [13.05, montanaSheer(13.05) + 0.175, 0],
+      [12.1, montanaSheer(12.1) + 0.165, s * 1.12],
+      0.024,
+    )
+  }
+  // Bow jackstaff, aft centerline capstan & quarterdeck hatch.
+  p.tube(mtOcean, 16.46, montanaSheer(16.46) + 0.44, 0, 0.018, 0.88)
+  p.tube(mtDark, -13.15, montanaSheer(-13.15) + 0.09, 0, 0.18, 0.18)
+  p.tube(mtHaze, -13.15, montanaSheer(-13.15) + 0.19, 0, 0.19, 0.04)
+  p.box(mtOcean, -12.15, montanaSheer(-12.15) + 0.055, 0, 0.56, 0.11, 0.52)
+  for (const x of [-L, L])
+    for (let j = 0; j < 4; j++)
+      quad(
+        hull,
+        point(x, 1, j),
+        point(x, -1, j),
+        point(x, -1, j + 1),
+        point(x, 1, j + 1),
+      )
+  p.surface(hull, 1, 0xffffff)
+  p.surface(deck, 2, 0xffffff)
+  p.surface(waterway, 0, mtDeck)
+}
+
+// Enclosed twin 5"/54 Mark 16 mount (longer, heavier housing than the 5"/38).
+function montanaTwin5Inch54(
+  p: Parts,
+  x: number,
+  y: number,
+  z: number,
+  yaw: number,
+) {
+  const c = Math.cos(yaw),
+    sn = Math.sin(yaw)
+  const at = (lx: number, ly: number, lz: number): Pt => [
+    x + lx * c - lz * sn,
+    y + ly,
+    z + lx * sn + lz * c,
+  ]
+  const block = (
+    color: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    l: number,
+    h: number,
+    w: number,
+  ) => {
+    const [bx, by, bz] = at(lx, ly, lz)
+    p.add(new T.BoxGeometry(l, h, w), color, bx, by, bz, 0, -yaw)
+  }
+  p.tube(mtOcean, x, y + 0.04, z, 0.33, 0.08)
+  p.tube(mtDark, x, y + 0.1, z, 0.3, 0.05)
+  const shell = new T.Shape(
+    (
+      [
+        [-0.37, 0],
+        [0.35, 0],
+        [0.35, 0.21],
+        [0.19, 0.46],
+        [-0.33, 0.46],
+        [-0.37, 0.39],
+      ] as [number, number][]
+    ).map(([u, v]) => new T.Vector2(u, v)),
+  )
+  const house = new T.ExtrudeGeometry(shell, {
+    depth: 0.58,
+    bevelSegments: 1,
+    bevelThickness: 0.012,
+    bevelSize: 0.012,
+  }).translate(0, 0, -0.29)
+  p.add(house, mtHaze, x, y + 0.13, z, 0, -yaw)
+  block(mtDeck, -0.08, 0.605, 0, 0.48, 0.02, 0.56)
+  block(mtOcean, -0.17, 0.635, 0.15, 0.13, 0.05, 0.11)
+  block(mtDark, -0.39, 0.35, 0, 0.022, 0.27, 0.22)
+  for (const dz of [-0.13, 0.13]) {
+    block(mtDark, 0.29, 0.41, dz, 0.13, 0.21, 0.095)
+    p.rod(mtOcean, at(0.28, 0.42, dz), at(0.6, 0.49, dz), 0.044)
+    p.rod(mtHaze, at(0.55, 0.48, dz), at(1.16, 0.61, dz), 0.03)
+  }
+}
+
+// Quad AA gun mount in a round splinter tub, trained outboard.
+function montanaQuadAA(p: Parts, x: number, y: number, z: number) {
+  const s = Math.sign(z)
+  const wall = new T.CylinderGeometry(0.3, 0.3, 0.25, 20, 1, true)
+  p.add(wall, mtHaze, x, y + 0.125, z)
+  p.tube(mtDeck, x, y + 0.03, z, 0.295, 0.05)
+  p.add(
+    new T.TorusGeometry(0.3, 0.014, 6, 20),
+    mtOcean,
+    x,
+    y + 0.25,
+    z,
+    Math.PI / 2,
+  )
+  p.tube(mtDark, x, y + 0.14, z, 0.115, 0.2)
+  p.box(mtOcean, x, y + 0.3, z, 0.33, 0.14, 0.2)
+  for (const dx of [-0.12, -0.05, 0.05, 0.12]) {
+    p.rod(
+      mtDark,
+      [x + dx, y + 0.33, z + s * 0.06],
+      [x + dx, y + 0.55, z + s * 0.54],
+      0.014,
+    )
+    p.rod(
+      mtDark,
+      [x + dx, y + 0.52, z + s * 0.47],
+      [x + dx, y + 0.56, z + s * 0.56],
+      0.021,
+    )
+  }
+}
+
+// Mk 37 secondary-battery director with late-war Mk 12/22 radar array, orientable by yaw.
+function montanaMk37(
+  p: Parts,
+  x: number,
+  foot: number,
+  y: number,
+  z: number,
+  yaw: number,
+) {
+  const c = Math.cos(yaw),
+    sn = Math.sin(yaw)
+  const at = (lx: number, ly: number, lz: number): Pt => [
+    x + lx * c - lz * sn,
+    y + ly,
+    z + lx * sn + lz * c,
+  ]
+  const block = (
+    color: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    l: number,
+    h: number,
+    w: number,
+  ) => {
+    const [bx, by, bz] = at(lx, ly, lz)
+    p.add(new T.BoxGeometry(l, h, w), color, bx, by, bz, 0, -yaw)
+  }
+  p.tube(mtOcean, x, (foot + y) / 2, z, 0.23, Math.max(0.12, y - foot))
+  p.tube(mtDark, x, y + 0.02, z, 0.25, 0.05)
+  block(mtHaze, 0, 0.19, 0, 0.48, 0.3, 0.48)
+  block(mtDeck, 0, 0.355, 0, 0.44, 0.025, 0.44)
+  block(glass, 0.25, 0.24, 0, 0.02, 0.07, 0.24)
+  // Transverse optical rangefinder arms.
+  p.add(
+    new T.CylinderGeometry(0.048, 0.048, 0.84, 10),
+    mtOcean,
+    x,
+    y + 0.23,
+    z,
+    Math.PI / 2,
+    -yaw,
+  )
+  for (const lz of [-0.12, 0.12])
+    p.rod(mtDark, at(0, 0.35, lz), at(0, 0.56, lz), 0.016)
+  // Rectangular Mk 12 lattice + orange-peel Mk 22 side dish.
+  block(mtWhite, 0.03, 0.55, 0, 0.06, 0.22, 0.46)
+  for (const lz of [-0.21, 0, 0.21]) block(mtDark, 0.06, 0.55, lz, 0.02, 0.2, 0.02)
+  block(mtOcean, 0.05, 0.52, 0.31, 0.07, 0.14, 0.11)
+}
+
+// Mk 38 main-battery director with wide optical rangefinder and late-war Mk 8 radar dish.
+function montanaMk38(p: Parts, x: number, y: number, dirX: number) {
+  p.tube(mtDark, x, y + 0.05, 0, 0.28, 0.1)
+  p.slab(mtHaze, x, y + 0.24, 0, 0.62, 0.28, 0.58, 0.08)
+  p.slab(mtDeck, x, y + 0.395, 0, 0.56, 0.026, 0.52, 0.08)
+  p.add(
+    new T.CylinderGeometry(0.062, 0.062, 1.26, 12),
+    mtOcean,
+    x - dirX * 0.06,
+    y + 0.25,
+    0,
+    Math.PI / 2,
+  )
+  for (const z of [-0.63, 0.63])
+    p.box(mtDark, x - dirX * 0.06, y + 0.25, z, 0.13, 0.12, 0.05)
+  p.box(mtDark, x, y + 0.44, 0, 0.1, 0.08, 0.22)
+  // Slotted late-war Mk 8 fire-control radar antenna.
+  p.box(mtWhite, x + dirX * 0.05, y + 0.54, 0, 0.1, 0.16, 0.68)
+  for (let i = -3; i <= 3; i++)
+    p.box(mtDark, x + dirX * 0.105, y + 0.54, i * 0.095, 0.015, 0.13, 0.016)
+}
+
+// SG surface-search parabolic radar on a compact turning pedestal.
+function montanaSG(p: Parts, x: number, y: number) {
+  p.tube(mtDark, x, y + 0.08, 0, 0.045, 0.16)
+  p.tube(mtOcean, x, y + 0.18, 0, 0.072, 0.065)
+  const dish = new T.CylinderGeometry(
+    0.26,
+    0.26,
+    0.16,
+    16,
+    1,
+    true,
+    Math.PI,
+    Math.PI,
+  )
+    .scale(0.55, 1, 1)
+    .translate(0.1, 0, 0)
+  p.add(dish, mtWhite, x, y + 0.32, 0)
+  for (const dy of [-0.08, 0.08])
+    p.rod(
+      mtDark,
+      [x + 0.1, y + 0.32 + dy, -0.26],
+      [x + 0.1, y + 0.32 + dy, 0.26],
+      0.011,
+    )
+  p.rod(mtDark, [x - 0.04, y + 0.32, 0], [x + 0.19, y + 0.32, 0], 0.013)
+}
+
+// SK air-search bedspring lattice radar mounted on the foremast.
+function montanaSK(p: Parts, x: number, y: number) {
+  const { box, rod } = p
+  const w = 1.18,
+    h = 0.78
+  for (const z of [-w / 2, 0, w / 2]) box(mtHaze, x, y, z, 0.055, h, 0.034)
+  for (const dy of [-h / 2, 0, h / 2])
+    box(mtHaze, x, y + dy, 0, 0.055, 0.034, w + 0.04)
+  for (let i = -6; i <= 6; i++)
+    if (i % 6) box(mtDark, x - 0.018, y, i * (w / 13), 0.016, h, 0.012)
+  for (let j = -3; j <= 3; j++)
+    if (j % 3) box(mtDark, x - 0.018, y + j * (h / 7), 0, 0.016, 0.012, w)
+  for (let i = -3; i <= 3; i++)
+    for (const dy of [-0.26, -0.09, 0.09, 0.26]) {
+      const z = i * 0.155
+      box(mtWhite, x + 0.065, y + dy, z, 0.09, 0.012, 0.012)
+      box(mtWhite, x + 0.11, y + dy, z, 0.015, 0.015, 0.105)
+    }
+  for (const s of sides)
+    for (const dy of [-0.26, 0.26])
+      rod(mtOcean, [x - 0.18, y, 0], [x - 0.02, y + dy, s * 0.4], 0.017)
+}
+
+function montanaSuperstructure(p: Parts) {
+  const { box, tube, slab, rod } = p
+
+  // Broad, low two-tier armored deckhouse giving Montana her wide American stance.
+  slab(mtHaze, 0, 1.51, 0, 11.3, 0.54, 2.58, 0.44)
+  slab(mtDeck, 0, 1.8, 0, 11.42, 0.045, 2.7, 0.44)
+  slab(mtHaze, -0.15, 2.01, 0, 8.8, 0.4, 1.8, 0.3)
+  slab(mtDeck, -0.15, 2.23, 0, 8.92, 0.045, 1.92, 0.3)
+
+  const door = (x: number, y: number, z: number) => {
+    const s = Math.sign(z)
+    box(mtDark, x, y, z, 0.15, 0.3, 0.024)
+    box(mtOcean, x, y, z + s * 0.016, 0.12, 0.27, 0.018)
+    box(mtWhite, x + 0.035, y, z + s * 0.029, 0.02, 0.05, 0.014)
+  }
+  const raft = (x: number, y: number, z: number) => {
+    p.add(
+      new T.TorusGeometry(0.13, 0.036, 6, 16).scale(1.45, 1, 1),
+      mtWhite,
+      x,
+      y,
+      z,
+    )
+    for (const dx of [-0.07, 0, 0.07])
+      box(mtDark, x + dx, y, z, 0.012, 0.2, 0.012)
+  }
+  const glaze = (
+    x: number,
+    top: number,
+    l: number,
+    w: number,
+    corner: number,
+  ) => {
+    const wy = top - 0.145,
+      wh = 0.12
+    slab(glass, x, wy, 0, l + 0.022, wh, w + 0.022, corner)
+    for (const dy of [-wh / 2 - 0.012, wh / 2 + 0.012])
+      slab(mtOcean, x, wy + dy, 0, l + 0.044, 0.02, w + 0.044, corner)
+    const pad = corner + 0.03
+    for (const s of sides) {
+      for (let j = pad; j <= l - pad + 0.001; j += 0.18)
+        box(
+          mtHaze,
+          x - l / 2 + j,
+          wy,
+          s * (w / 2 + 0.02),
+          0.024,
+          wh + 0.028,
+          0.028,
+        )
+      for (let j = pad; j <= w - pad + 0.001; j += 0.18)
+        box(
+          mtHaze,
+          x + s * (l / 2 + 0.02),
+          wy,
+          -w / 2 + j,
+          0.028,
+          wh + 0.028,
+          0.024,
+        )
+    }
+  }
+
+  for (const s of sides) {
+    // 01 deckhouse watertight doors, recessed 4-slat louver vents and life floats.
+    for (const x of [4.65, 2.35, 0.45, -1.75, -3.55, -5.05])
+      door(x, 1.52, s * 1.31)
+    for (const x of [3.95, 1.35, -0.75, -2.65, -4.45]) {
+      box(mtOcean, x, 1.53, s * 1.312, 0.36, 0.24, 0.042)
+      for (let j = 0; j < 4; j++)
+        box(mtDark, x, 1.455 + j * 0.05, s * 1.336, 0.32, 0.02, 0.018)
+    }
+    for (const x of [2.45, 0.25, -1.85, -3.65]) door(x, 2.01, s * 0.922)
+    for (const x of [3.05, -0.15, -3.15]) raft(x, 1.54, s * 1.345)
+    for (const x of [1.45, -1.25]) raft(x, 2.02, s * 0.95)
+    // Perimeter guard rails around 01 (broken around upper 5"/54 barbettes) and 02 deckhouses.
+    for (const [a, b, y, z] of [
+      [-5.3, -2.96, 1.82, 1.31],
+      [-2.14, 0.94, 1.82, 1.31],
+      [1.76, 5.3, 1.82, 1.31],
+      [-4.25, 3.95, 2.25, 0.92],
+    ]) {
+      const n = Math.max(2, Math.round((b - a) / 0.46))
+      for (let i = 0; i <= n; i++) {
+        const px = a + ((b - a) * i) / n
+        rod(mtHaze, [px, y, s * z], [px, y + 0.145, s * z], 0.009)
+      }
+      for (const h of [0.075, 0.145])
+        rod(mtHaze, [a, y + h, s * z], [b, y + h, s * z], 0.009)
+    }
+  }
+
+  // Heavy cylindrical armored conning tower & forward Mk 37 secondary director.
+  tube(mtHaze, 4.55, 2.18, 0, 0.33, 0.78)
+  tube(mtDark, 4.55, 2.48, 0, 0.338, 0.048)
+  slab(mtDeck, 4.55, 2.59, 0, 0.62, 0.045, 0.74, 0.14)
+  montanaMk37(p, 4.55, 2.59, 2.74, 0, 0)
+
+  // Low, broad, stepped enclosed American bridge tower (4 clean chamfered tiers).
+  const bridgeTiers: [number, number, number, number, number, number, boolean][] =
+    [
+      // x, y-center, length, height, width, corner, glazed
+      [3.1, 2.52, 2.16, 0.56, 1.66, 0.24, false],
+      [3.04, 3.06, 1.64, 0.5, 1.42, 0.22, true],
+      [2.98, 3.55, 1.22, 0.46, 1.16, 0.18, true],
+      [2.92, 4.0, 0.86, 0.42, 0.88, 0.14, false],
+    ]
+  for (const [x, y, l, h, w, corner, isGlazed] of bridgeTiers) {
+    const top = y + h / 2
+    slab(mtHaze, x, y, 0, l, h, w, corner)
+    slab(mtDeck, x, top + 0.02, 0, l + 0.18, 0.046, w + 0.2, corner + 0.02)
+    if (isGlazed) {
+      glaze(x, top, l, w, corner)
+    } else {
+      for (const dx of [-0.26, 0, 0.26])
+        p.add(
+          new T.CylinderGeometry(0.036, 0.036, w + 0.05, 10),
+          mtDark,
+          x + dx,
+          y + 0.07,
+          0,
+          Math.PI / 2,
+        )
+    }
+    // Wrap-around bridge level railings (Tier 1 stops cleanly at the bridge wing bulkheads).
+    const railSpans: [number, number][] =
+      y < 2.6
+        ? [
+            [x - l / 2 + 0.22, 2.91],
+            [3.57, x + l / 2 - 0.22],
+          ]
+        : [[x - l / 2 + 0.2, x + l / 2 - 0.2]]
+    for (const s of sides) {
+      const rz = s * (w / 2 + 0.07)
+      for (const [r0, r1] of railSpans) {
+        rod(mtHaze, [r0, top + 0.14, rz], [r1, top + 0.14, rz], 0.011)
+        const n = Math.max(1, Math.round((r1 - r0) / 0.34))
+        for (let i = 0; i <= n; i++) {
+          const px = r0 + ((r1 - r0) * i) / n
+          rod(mtOcean, [px, top + 0.02, rz], [px, top + 0.14, rz], 0.01)
+        }
+      }
+    }
+  }
+  // Wide cantilevered navigation bridge wings with peloruses & diagonal support struts.
+  box(mtDeck, 3.24, 2.82, 0, 0.62, 0.05, 2.66)
+  for (const s of sides) {
+    box(mtHaze, 3.24, 2.93, s * 1.315, 0.62, 0.17, 0.03)
+    for (const dx of [-0.3, 0.3])
+      box(mtHaze, 3.24 + dx, 2.93, s * 1.04, 0.028, 0.17, 0.56)
+    rod(mtOcean, [3.24, 2.8, s * 1.24], [3.24, 2.42, s * 0.83], 0.026)
+    tube(mtDark, 3.32, 2.98, s * 1.15, 0.032, 0.26)
+    p.add(
+      new T.CylinderGeometry(0.034, 0.034, 0.24, 8),
+      mtWhite,
+      3.36,
+      3.13,
+      s * 1.15,
+      0,
+      0,
+      Math.PI / 2,
+    )
+    // Upper signal searchlights on Tier 3 wings.
+    tube(mtDark, 2.66, 3.9, s * 0.6, 0.024, 0.22)
+    p.add(
+      new T.CylinderGeometry(0.072, 0.072, 0.1, 12),
+      mtWhite,
+      2.66,
+      4.05,
+      s * 0.62,
+      Math.PI / 2,
+    )
+    raft(3.05, 2.52, s * 0.865)
+  }
+  montanaMk38(p, 2.92, 4.23, 1)
+  // Forward SG surface radar bracketed cleanly on the bridge front face.
+  box(mtDeck, 3.62, 3.66, 0, 0.44, 0.04, 0.42)
+  for (const s of sides)
+    rod(mtOcean, [3.4, 3.34, s * 0.14], [3.78, 3.64, s * 0.14], 0.02)
+  montanaSG(p, 3.66, 3.68)
+
+  // Helper for Montana's braced tripod masts with double signal yardarms.
+  const mast = (
+    x: number,
+    foot: number,
+    top: number,
+    yard: number,
+    w: number,
+    legDx: number,
+  ) => {
+    tube(mtOcean, x, (foot + top) / 2, 0, 0.072, top - foot, 0, 0.042)
+    for (const s of sides) {
+      rod(
+        mtOcean,
+        [x + legDx, foot, s * 0.28],
+        [x, foot + (top - foot) * 0.72, 0],
+        0.032,
+      )
+      rod(mtDark, [x, yard, s * w], [x, top - 0.06, 0], 0.009)
+      for (const dz of [0.45, 0.75, 1])
+        rod(
+          mtDark,
+          [x, yard, s * w * dz],
+          [x - 0.05, foot + 0.14, s * 0.52 * dz],
+          0.005,
+        )
+    }
+    box(mtHaze, x, yard, 0, 0.048, 0.048, w * 2)
+    box(mtHaze, x, yard - 0.42, 0, 0.038, 0.038, w * 1.28)
+  }
+  // Braced tripod foremast just abaft the bridge, carrying SK bedspring radar.
+  mast(1.82, 2.24, 5.56, 5.2, 0.96, -0.3)
+  slab(mtDeck, 1.82, 4.65, 0, 0.42, 0.04, 0.48, 0.08)
+  slab(mtDeck, 1.82, 5.58, 0, 0.36, 0.038, 0.38, 0.06)
+  tube(mtDark, 1.82, 5.7, 0, 0.058, 0.24)
+  montanaSK(p, 1.92, 5.95)
+  rod(mtDark, [1.82, 5.76, 0], [1.82, 6.72, 0], 0.015)
+
+  // Two muscular, gently raked elliptical funnels spaced well apart.
+  for (const fx of [0.68, -2.02]) {
+    slab(mtOcean, fx, 2.41, 0, 1.46, 0.36, 1.14, 0.26)
+    const rake = 0.11
+    const stackX = (y: number) => fx - (y - 2.4) * rake
+    for (const [y, sc, depth, col] of [
+      [3.16, 1, 1.32, mtHaze],
+      [3.86, 1.05, 0.075, mtOcean],
+      [4.04, 1, 0.3, mtHaze],
+      [4.25, 1.05, 0.14, mtDark],
+      [4.328, 0.88, 0.02, 0x0b1014],
+    ]) {
+      const stack = new T.CylinderGeometry(0.4 * sc, 0.42 * sc, depth, 28)
+      stack.scale(1.48, 1, 0.9)
+      p.add(stack, col, stackX(y), y, 0, 0, 0, rake)
+    }
+    for (const y of [2.76, 3.08, 3.4]) {
+      const band = new T.CylinderGeometry(0.422, 0.422, 0.024, 28)
+      band.scale(1.48, 1, 0.9)
+      p.add(band, mtOcean, stackX(y), y, 0, 0, 0, rake)
+    }
+    for (const s of sides) {
+      rod(
+        mtOcean,
+        [stackX(2.58) + 0.44, 2.58, s * 0.28],
+        [stackX(4.12) + 0.44, 4.12, s * 0.28],
+        0.036,
+      )
+      for (let j = 0; j < 11; j++) {
+        const ly = 2.68 + j * 0.125
+        box(mtWhite, stackX(ly) - 0.2, ly, s * 0.39, 0.19, 0.015, 0.02)
+      }
+    }
+    for (let i = -2; i <= 2; i++)
+      box(mtOcean, stackX(4.35) + i * 0.16, 4.35, 0, 0.024, 0.035, 0.64)
+  }
+
+  // Port & starboard wing Mk 37 secondary directors between the two funnels.
+  for (const s of sides) {
+    montanaMk37(p, -0.68, 2.24, 2.52, s * 0.66, s * (Math.PI / 2))
+  }
+
+  // Aft tripod mainmast with secondary SG surface radar.
+  mast(-3.12, 2.24, 5.05, 4.68, 0.78, 0.24)
+  slab(mtDeck, -3.12, 5.07, 0, 0.32, 0.036, 0.32, 0.06)
+  montanaSG(p, -3.12, 5.09)
+
+  // Compact stepped aft control tower with Aft Mk 38 & Aft Mk 37 directors.
+  for (const [x, y, l, h, w, isGlazed] of [
+    [-3.94, 2.52, 1.2, 0.56, 1.32, false],
+    [-3.94, 3.02, 0.92, 0.44, 0.98, true],
+  ] as [number, number, number, number, number, boolean][]) {
+    const top = y + h / 2
+    slab(mtHaze, x, y, 0, l, h, w, 0.16)
+    slab(mtDeck, x, top + 0.02, 0, l + 0.14, 0.045, w + 0.16, 0.18)
+    if (isGlazed) glaze(x, top, l, w, 0.16)
+    else for (const s of sides) door(x + 0.15, y - 0.05, s * (w / 2 + 0.02))
+  }
+  montanaMk38(p, -3.94, 3.26, -1)
+  montanaMk37(p, -5.06, 1.82, 2.46, 0, Math.PI)
+
+  for (const s of sides) {
+    // 10 twin 5"/54 Mark 16 mounts: 3 per side on main deck, 2 per side superfiring on 01-deck.
+    for (const [x, lead] of [
+      [3.35, 0.22],
+      [-0.75, 0],
+      [-4.25, -0.22],
+    ])
+      montanaTwin5Inch54(p, x, 1.24, s * 1.68, s * (Math.PI / 2 - lead))
+    for (const [x, lead] of [
+      [1.35, 0.12],
+      [-2.55, -0.12],
+    ]) {
+      tube(mtHaze, x, 1.54, s * 1.3, 0.36, 0.62)
+      tube(mtDeck, x, 1.84, s * 1.3, 0.42, 0.05)
+      montanaTwin5Inch54(p, x, 1.86, s * 1.3, s * (Math.PI / 2 - lead))
+    }
+
+    // Conjectural multi-barrel AA splinter tubs along deck flanks & 01 terraces.
+    montanaQuadAA(p, 5.15, 1.24, s * 1.68)
+    montanaQuadAA(p, 4.85, 1.82, s * 0.88)
+    montanaQuadAA(p, -4.85, 1.82, s * 0.88)
+    montanaQuadAA(p, -5.65, 1.24, s * 1.68)
+    montanaQuadAA(p, -12.65, 1.24, s * 1.42)
+
+    // Shielded light AA mounts along bow forecastle & stern fantail rails.
+    for (const x of [12.6, 12.0, -11.8, -13.4]) {
+      const y = montanaSheer(x),
+        z = s * (width(x, HULL_PROFILES.montana.stations) - 0.36)
+      tube(mtOcean, x, y + 0.11, z, 0.036, 0.22)
+      box(mtHaze, x, y + 0.25, z + s * 0.04, 0.2, 0.16, 0.018)
+      rod(mtDark, [x, y + 0.25, z], [x, y + 0.36, z + s * 0.32], 0.012)
+    }
+
+    // Stowed midship motor launch on davit cradles + lattice boat crane.
+    const bx = -0.68,
+      bz = s * 1.12
+    for (const dx of [-0.28, 0.28]) box(mtDark, bx + dx, 1.87, bz, 0.05, 0.11, 0.26)
+    slab(mtHaze, bx, 1.98, bz, 0.94, 0.14, 0.29, 0.12)
+    slab(mtWhite, bx, 2.07, bz, 0.8, 0.032, 0.21, 0.09)
+    box(mtOcean, bx - 0.14, 2.13, bz, 0.28, 0.1, 0.16)
+
+    const foot: Pt = [-1.58, 1.82, s * 1.1],
+      tip: Pt = [-0.72, 2.94, s * 1.4]
+    tube(mtOcean, foot[0], 2.18, foot[2], 0.056, 0.72)
+    const head: Pt = [foot[0], 2.54, foot[2]],
+      heel: Pt = [foot[0], 2.06, foot[2]]
+    rod(mtHaze, heel, tip, 0.022)
+    rod(mtHaze, head, tip, 0.016)
+    const mix = (a: Pt, b: Pt, t: number): Pt => [
+      a[0] + (b[0] - a[0]) * t,
+      a[1] + (b[1] - a[1]) * t,
+      a[2] + (b[2] - a[2]) * t,
+    ]
+    for (let j = 0; j < 5; j++)
+      rod(mtOcean, mix(heel, tip, j / 5), mix(head, tip, (j + 0.5) / 5), 0.01)
+    rod(mtDark, tip, [tip[0], 2.64, tip[2]], 0.007)
+  }
+}
+
+// Heavy armored 16"/50 triple turret gunhouse with 3 individually recoiling barrels.
+function montanaGunhouse(mat: T.MeshStandardMaterial) {
+  const p = pieces(mat, 4.46, () => 1.62, 33.23, 0.38)
+  const { tube, box, slab, rod } = p
+  tube(mtOcean, 0, 0.145, 0, 0.94, 0.31)
+  tube(mtDark, 0, 0.305, 0, 0.96, 0.072)
+  tube(mtHaze, 0, 0.36, 0, 0.935, 0.058)
+  // Broad, heavily armored sloped-face American triple gunhouse.
+  const profile: [number, number][] = [
+    [-1.14, 0.72],
+    [-0.96, 0.94],
+    [0.68, 0.94],
+    [1.08, 0.76],
+    [1.08, -0.76],
+    [0.68, -0.94],
+    [-0.96, -0.94],
+    [-1.14, -0.72],
+  ]
+  const top = (i: number): Pt => [
+    profile[i][0] * 0.89 - 0.11,
+    1.0,
+    profile[i][1] * 0.955,
+  ]
+  const base = (i: number): Pt => [profile[i][0], 0.365, profile[i][1]]
+  const verts: number[] = []
+  for (let i = 0; i < 8; i++) {
+    const j = (i + 1) % 8
+    verts.push(
+      ...base(i),
+      ...base(j),
+      ...top(i),
+      ...top(i),
+      ...base(j),
+      ...top(j),
+    )
+    verts.push(...top(i), ...top(j), -0.1, 1.0, 0)
+  }
+  p.surface(verts, 0, mtHaze)
+  slab(mtDeck, -0.16, 1.018, 0, 1.78, 0.026, 1.72, 0.16)
+  for (const s of sides) {
+    // Armored optical rangefinder ears, sight hoods, vents, grab rails & rear doors.
+    slab(mtOcean, -0.56, 0.78, s * 0.96, 0.5, 0.27, 0.23, 0.045)
+    box(glass, -0.55, 0.81, s * 1.09, 0.32, 0.09, 0.024)
+    box(mtOcean, 0.14, 0.74, s * 0.93, 0.25, 0.13, 0.05)
+    box(glass, 0.16, 0.75, s * 0.96, 0.15, 0.052, 0.016)
+    tube(mtHaze, -0.46, 1.055, s * 0.54, 0.17, 0.056)
+    tube(mtOcean, -0.46, 1.095, s * 0.54, 0.14, 0.036)
+    for (const dx of [-0.78, -0.12, 0.22])
+      box(mtHaze, dx, 1.05, s * 0.74, 0.13, 0.042, 0.085)
+    for (let j = 0; j < 5; j++)
+      box(mtOcean, -0.74 + j * 0.33, 0.925, s * 0.91, 0.048, 0.044, 0.056)
+    rod(mtWhite, [-0.74, 0.93, s * 0.94], [0.58, 0.93, s * 0.94], 0.013)
+    rod(mtHaze, [-0.82, 1.055, s * 0.34], [0.54, 1.055, s * 0.34], 0.012)
+    for (const dx of [-0.66, -0.24, 0.18, 0.48])
+      box(mtDark, dx, 1.048, s * 0.34, 0.032, 0.05, 0.042)
+    for (const dy of [0.46, 0.56, 0.66, 0.76, 0.86])
+      box(mtDark, -1.11, dy, s * 0.46, 0.05, 0.022, 0.18)
+    box(mtDark, -1.135, 0.655, s * 0.18, 0.026, 0.37, 0.175)
+    box(mtOcean, -1.148, 0.655, s * 0.18, 0.022, 0.34, 0.145)
+    box(mtWhite, -1.163, 0.65, s * 0.22, 0.018, 0.022, 0.058)
+  }
+  const barrelZ = [-0.52, 0, 0.52]
+  for (const z of barrelZ) box(mtDark, 0.96, 0.68, z, 0.22, 0.52, 0.36)
+
+  // Blast bags stay on `guns`; each 16"/50 barrel starts at x = -0.02 so -0.42 recoil never gaps.
+  const bags = pieces(mat, 4.46, () => 1.62, 33.23, 0.38)
+  const barrelObjs: T.Object3D[] = []
+  for (const z of barrelZ) {
+    bags.tube(mtDark, 0.16, 0, z, 0.205, 0.4, -Math.PI / 2, 0.162)
+    const barrel = pieces(mat, 4.46, () => 1.62, 33.23, 0.38)
+    for (const [x, l, r, tip, c] of [
+      [0.48, 1.0, 0.142, 0.124, mtOcean],
+      [1.0, 0.054, 0.138, 0.138, mtDark],
+      [1.87, 1.72, 0.114, 0.083, mtHaze],
+      [2.735, 0.052, 0.092, 0.092, mtOcean],
+      [2.762, 0.012, 0.066, 0.066, 0x10161a],
+    ])
+      barrel.tube(c, x, 0, z, r, l, -Math.PI / 2, tip)
+    const slide = new T.Group()
+    slide.add(barrel.build())
+    barrelObjs.push(slide)
+  }
+  const group = new T.Group()
+  group.add(p.build())
+  const guns = new T.Group()
+  guns.position.set(0.96, 0.68, 0)
+  guns.rotation.z = 0.115
+  guns.add(bags.build(), ...barrelObjs)
+  group.add(guns)
+  return {
+    group,
+    guns,
+    barrelObjs,
+    muzzle: [2.76, 0, 0] as [number, number, number],
+    barrels: barrelZ,
+  }
+}
+
+export function montana(): ShipModel {
+  const mat = navalFinish('montana')
+  const root = new T.Group()
+  // Constant height span matches hullPaint('montana') so Measure 22 bands stay dead level.
+  const p = pieces(mat, 4.46, () => 1.62, 33.23, 0.38)
+  buildMontanaHull(p)
+  montanaSuperstructure(p)
+
+  // Low armored ring for Turret 1 + raised barbettes for superfiring Turrets 2 and 3.
+  p.tube(mtOcean, 10.25, 1.28, 0, 0.94, 0.12)
+  p.tube(mtOcean, 7.45, 1.62, 0, 0.94, 0.76)
+  p.tube(mtOcean, -7.35, 1.6, 0, 0.94, 0.72)
+
+  // Twin stern lattice catapults on the wide fantail with aircraft recovery crane between them.
+  const catX = -14.85,
+    catY = montanaSheer(catX)
+  for (const s of sides) {
+    const z = s * 0.84
+    p.tube(mtOcean, catX, catY + 0.12, z, 0.24, 0.24)
+    p.tube(mtDark, catX, catY + 0.25, z, 0.26, 0.04)
+    for (const dz of [-0.08, 0.08]) {
+      p.box(mtHaze, catX, catY + 0.38, z + dz, 2.3, 0.035, 0.035)
+      p.box(mtOcean, catX, catY + 0.28, z + dz, 2.12, 0.03, 0.03)
+      for (let i = 0; i < 10; i++) {
+        const rx = catX - 1.05 + i * 0.21
+        p.rod(
+          mtOcean,
+          [rx, catY + (i % 2 ? 0.28 : 0.38), z + dz],
+          [rx + 0.21, catY + (i % 2 ? 0.38 : 0.28), z + dz],
+          0.011,
+        )
+      }
+    }
+    for (let i = 0; i < 9; i++)
+      p.box(mtDark, catX - 1.04 + i * 0.26, catY + 0.38, z, 0.035, 0.025, 0.2)
+  }
+  // Aircraft cradle on the starboard catapult.
+  p.box(mtDark, catX, catY + 0.45, 0.84, 0.42, 0.1, 0.14)
+
+  // Centerline stern lattice handling crane angled cleanly to port, clear of scout & Turret 4.
+  const craneX = -15.88,
+    craneY = montanaSheer(craneX)
+  const boomTip: Pt = [-14.15, 3.05, -0.78]
+  p.tube(mtOcean, craneX, craneY + 0.42, 0, 0.105, 0.84)
+  p.rod(mtHaze, [craneX, craneY + 0.72, 0], [craneX, craneY + 1.82, 0], 0.044)
+  p.rod(mtHaze, [craneX, craneY + 0.56, 0], boomTip, 0.032)
+  p.rod(mtHaze, [craneX, craneY + 0.88, 0], boomTip, 0.023)
+  p.rod(mtDark, [craneX, craneY + 1.82, 0], boomTip, 0.011)
+  for (let j = 0; j < 8; j++) {
+    const at = (t: number, lift: number): Pt => [
+      T.MathUtils.lerp(craneX, boomTip[0], t),
+      T.MathUtils.lerp(craneY + lift, boomTip[1], t),
+      boomTip[2] * t,
+    ]
+    p.rod(mtOcean, at(j / 8, 0.56), at((j + 0.5) / 8, 0.88), 0.011)
+    p.rod(mtOcean, at((j + 0.5) / 8, 0.88), at((j + 1) / 8, 0.56), 0.011)
+  }
+  p.rod(mtDark, boomTip, [boomTip[0], 2.66, boomTip[2]], 0.009)
+  p.tube(mtOcean, boomTip[0], 2.62, boomTip[2], 0.048, 0.072)
+
+  // Clean blue-and-white naval ensign at the stern.
+  p.tube(mtOcean, -16.48, 1.98, 0, 0.026, 1.42)
+  p.box(0x1f4f86, -16.79, 2.48, 0, 0.6, 0.35, 0.019)
+  p.box(mtWhite, -16.79, 2.48, 0, 0.602, 0.072, 0.022)
+  root.add(p.build())
+
+  // Symmetric 4 x triple 16"/50 turrets in exact order: fore, fore (raised), aft (raised), aft.
+  const specs: [number, number, boolean][] = [
+    [10.25, 1.29, true],
+    [7.45, 1.98, true],
+    [-7.35, 1.94, false],
+    [-10.15, 1.24, false],
+  ]
+  const turrets: TurretRig[] = specs.map(([x, y, fore]) => {
+    const { group, ...rig } = montanaGunhouse(mat)
+    group.position.set(x, y, 0)
+    const restYaw = fore ? 0 : Math.PI
+    group.rotation.y = restYaw
+    root.add(group)
+    return { obj: group, ...rig, restYaw, arcLimit: 2.0, fore }
+  })
+  return { root, turrets, scoutPos: [-14.85, 2.09, 0.84] }
+}
+
 function carrier(kind: CarrierId): ShipModel {
   const model = createCarrier(kind)
   model.lift.position.y = CARRIER_DECKS[kind].deckY
@@ -5302,6 +6281,8 @@ export function createShip(kind: ShipClass, tint = 0): ShipModel {
       return mizuho()
     case 'fuso':
       return fuso()
+    case 'montana':
+      return montana()
     case 'wasp':
     case 'taiho':
     case 'shinano':

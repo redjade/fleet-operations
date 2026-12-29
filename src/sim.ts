@@ -11,6 +11,7 @@ export type ShipClass =
   | 'taiho'
   | 'shinano'
   | 'fuso'
+  | 'montana'
 export type ShipRole =
   | 'battleship'
   | 'cruiser'
@@ -29,6 +30,7 @@ export const PLAYABLE_SHIPS: readonly ShipClass[] = [
   'taiho',
   'shinano',
   'fuso',
+  'montana',
 ]
 export const SURFACE_SHIPS: readonly ShipClass[] = [
   'iowa',
@@ -38,6 +40,7 @@ export const SURFACE_SHIPS: readonly ShipClass[] = [
   'mizuho',
   'asashio',
   'fuso',
+  'montana',
 ]
 export const CARRIER_SHIPS: readonly ShipClass[] = ['wasp', 'taiho', 'shinano']
 export function isShipClass(v: unknown): v is ShipClass {
@@ -597,6 +600,49 @@ export const SHIP_STATS: Record<ShipClass, ShipSimStat> = {
       { fore: false, restYaw: Math.PI, arcLimit: 2.02, traverseRate: 0.96 },
     ],
   },
+  montana: {
+    team: 0,
+    role: 'battleship',
+    maxHp: 115,
+    topSpeed: 6.9,
+    turnMult: 0.83,
+    mainRange: 295,
+    minMainRange: 45,
+    mainReload: 3.65,
+    mainDmg: 26,
+    aiEasyReload: 6.4,
+    aiNormalReload: 4.5,
+    aiEasyDmg: 16,
+    aiNormalDmg: 21,
+    secRange: 118,
+    secReload: 2.3,
+    secDmg: 6,
+    aiEasySecDmg: 4,
+    aiNormalSecDmg: 5,
+    halfL: 16.0,
+    halfB: 3.35,
+    beamWater: 2.08,
+    beltMult: 0.88,
+    ramArmorMult: 0.88,
+    aftSalvoMult: 1.0,
+    hasScout: true,
+    hasRadar: false,
+    hasRecon: false,
+    hasAirstrike: false,
+    hasCap: false,
+    hasSupportAura: false,
+    aaRange: 82,
+    aaPower: 1.85,
+    strikeReload: 0,
+    strikeDmg: 0,
+    // Order: 1 & 2 fore (2 raised), 3 & 4 aft (3 raised) — 2 turrets each end, 4 broadside.
+    turrets: [
+      { fore: true, restYaw: 0, arcLimit: 1.98, traverseRate: 0.95 },
+      { fore: true, restYaw: 0, arcLimit: 1.98, traverseRate: 0.95 },
+      { fore: false, restYaw: Math.PI, arcLimit: 1.98, traverseRate: 0.95 },
+      { fore: false, restYaw: Math.PI, arcLimit: 1.98, traverseRate: 0.95 },
+    ],
+  },
 }
 
 export const TURRET_SPECS: Record<ShipClass, readonly TurretSpec[]> = {
@@ -610,6 +656,7 @@ export const TURRET_SPECS: Record<ShipClass, readonly TurretSpec[]> = {
   taiho: SHIP_STATS.taiho.turrets,
   shinano: SHIP_STATS.shinano.turrets,
   fuso: SHIP_STATS.fuso.turrets,
+  montana: SHIP_STATS.montana.turrets,
 }
 
 export function weatherParams(weather: Weather) {
@@ -1060,6 +1107,7 @@ const DEFAULT_RIVAL: Record<ShipClass, ShipClass> = {
   taiho: 'wasp',
   shinano: 'wasp',
   fuso: 'washington',
+  montana: 'fuso',
 }
 
 export const duel = (

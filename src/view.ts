@@ -91,6 +91,7 @@ const INSPECT_HULL_DIMS: Record<
   taiho: { deckY: 2.3, topY: 5.9, pivotY: 2.2 },
   shinano: { deckY: 2.3, topY: 6.3, pivotY: 2.2 },
   fuso: { deckY: 1.25, topY: 7.45, pivotY: 2.05 },
+  montana: { deckY: 1.55, topY: 6.95, pivotY: 1.9 },
 }
 
 const smooth01 = (u: number) => {

@@ -70,6 +70,7 @@ const NUMERAL_WINDOWS: Partial<
 > = {
   iowa: { bow: [3676, 3796], stern: [124, 216] },
   washington: { bow: [3566, 3690], stern: NO_NUMERAL },
+  montana: { bow: [3675, 3799], stern: [148, 238] },
 }
 
 function hullPaint(kind: ShipClass) {
@@ -411,6 +412,88 @@ function hullPaint(kind: ShipClass) {
         ctx.fillStyle = r() < 0.5 ? '#262f373c' : '#b6bfc430'
         ctx.fillRect(r() * 4096, r() * 196, r() * 3.2, 1)
       }
+    })
+  }
+  if (kind === 'montana') {
+    // Late-war US Navy Measure 22 graded finish in true height (y -0.38..1.62):
+    // Haze Gray 5-H upper hull over a dead-level Navy Blue 5-N lower band and crisp "67" numerals.
+    return surface(4096, 256, 6743, (ctx, r) => {
+      const row = (y: number) => (1 - (y + 0.38) / 2) * 256
+      const band = (top: number, bottom: number, c0: string, c1: string) => {
+        const g = ctx.createLinearGradient(0, row(top), 0, row(bottom))
+        g.addColorStop(0, c0)
+        g.addColorStop(1, c1)
+        ctx.fillStyle = g
+        ctx.fillRect(0, row(top), 4096, row(bottom) - row(top) + 1)
+      }
+      band(1.62, 0.66, '#9eaab3', '#8d9ba5')
+      band(0.66, 0.58, '#627484', '#566879')
+      band(0.58, 0.14, '#364a61', '#2c3e54')
+      band(0.14, -0.24, '#141b22', '#10151b')
+      band(-0.24, -0.38, '#6d2f29', '#5b2520')
+      ctx.save()
+      ctx.globalAlpha = 0.42
+      plates(ctx, r, 40, 184)
+      ctx.restore()
+      for (let x = 0; x < 4096; x += 2 + r() * 6) {
+        runoff(
+          ctx,
+          x,
+          row(1.26),
+          22 + r() * 82,
+          1 + r() * 3,
+          r() < 0.5 ? '#1a2a390d' : '#f2f8fb10',
+        )
+        runoff(
+          ctx,
+          x,
+          row(0.28) + r() * 14,
+          20,
+          r() * 5,
+          r() < 0.5 ? '#121f2b36' : '#a9c2c920',
+        )
+      }
+      // Scupper drains just below the level midship deck edge.
+      for (let x = 310; x < 3540; x += 98 + Math.round(r() * 50)) {
+        ctx.fillStyle = '#26313b'
+        ctx.fillRect(x - 6, row(1.08), 12, 4)
+        ctx.fillStyle = '#c1cbd1'
+        ctx.fillRect(x - 6, row(1.08) - 2, 12, 2)
+        runoff(ctx, x, row(1.08) + 4, 12 + r() * 20, 2.5, '#2e3f4d2e')
+      }
+      for (const [ox, oy, olen] of [
+        [980, 1.04, 22],
+        [2080, 1.04, 24],
+        [3120, 1.04, 20],
+        [3840, 1.0, 18],
+      ]) {
+        runoff(ctx, ox, row(oy), olen, 4, '#6a3d2834')
+        runoff(ctx, ox - 1, row(oy), olen * 0.78, 1.6, '#90502a68')
+      }
+      for (let j = 0; j < 480; j++) {
+        ctx.fillStyle = r() < 0.5 ? '#28364436' : '#dce5e932'
+        ctx.fillRect(r() * 4096, r() * 198, r() * 3.2, 1)
+      }
+      // Crisp white "67" bow and stern hull numerals, aspect-corrected for 33.23u length.
+      const xScale = 4096 / 33.23 / 128
+      const drawNumeral = (
+        win: NumeralWindow,
+        yWorld: number,
+        fontPx: number,
+      ) => {
+        ctx.save()
+        ctx.translate((win[0] + win[1]) / 2, row(yWorld))
+        ctx.scale(xScale, 1)
+        ctx.font = `900 ${fontPx}px Arial, sans-serif`
+        ctx.textAlign = 'center'
+        ctx.fillStyle = '#182430'
+        ctx.fillText('67', 3, 3)
+        ctx.fillStyle = '#f1f1eb'
+        ctx.fillText('67', 0, 0)
+        ctx.restore()
+      }
+      drawNumeral(NUMERAL_WINDOWS.montana!.bow, 0.82, 68)
+      drawNumeral(NUMERAL_WINDOWS.montana!.stern, 0.76, 46)
     })
   }
   if (kind === 'bismarck') {
@@ -809,6 +892,48 @@ function timber(kind: ShipClass) {
       ctx.roundRect(3.18, -1.08, 2.08, 2.16, 0.36)
       ctx.roundRect(-1.92, -0.7, 1.44, 1.4, 0.24)
       ctx.roundRect(-5.62, -1.04, 1.94, 2.08, 0.28)
+      ctx.fill()
+      ctx.restore()
+    })
+  }
+  if (kind === 'montana') {
+    // Late-war US Navy 20-B Deck Blue stained teak planking with subtle plank grain and AO.
+    return surface(4096, 512, 6720, (ctx, r) => {
+      ctx.fillStyle = '#2d3944'
+      ctx.fillRect(0, 0, 4096, 512)
+      for (let z = 0; z < 512; z += 7) {
+        for (let x = -Math.floor(144 * r()); x < 4096; x += 148) {
+          const c = 68 + Math.floor(r() * 20)
+          ctx.fillStyle = `rgb(${c},${c + 12},${c + 24})`
+          ctx.fillRect(x, z, 147, 6)
+          ctx.fillStyle = '#b4c7d636'
+          ctx.fillRect(x, z, 147, 1)
+          ctx.fillStyle = '#18212978'
+          ctx.fillRect(x + 3, z + 3, 1.5, 1.5)
+        }
+      }
+      // Forward steel anchor-chain plate near the flared bow.
+      const toX = (x: number) => (0.5 + x / 33.23) * 4096
+      ctx.fillStyle = '#3d4c59'
+      ctx.fillRect(toX(13.25), 0, 4096 - toX(13.25), 512)
+      ctx.fillStyle = '#1f293388'
+      ctx.fillRect(toX(13.25) - 2, 0, 4, 512)
+      // Contact shadows under all four triple 16" turrets and the wide midship citadel.
+      ctx.save()
+      ctx.scale(4096 / 33.23, 512 / 4.46)
+      ctx.translate(16.615, 2.23)
+      for (const x of [10.25, 7.45, -7.35, -10.15]) {
+        const g = ctx.createRadialGradient(x, 0, 0.88, x, 0, 1.46)
+        g.addColorStop(0, '#101820eb')
+        g.addColorStop(1, '#1d273000')
+        ctx.fillStyle = g
+        ctx.fillRect(x - 1.5, -1.5, 3.0, 3.0)
+      }
+      ctx.shadowColor = '#101820'
+      ctx.shadowBlur = 46
+      ctx.fillStyle = '#1c252f'
+      ctx.beginPath()
+      ctx.roundRect(-5.7, -1.3, 11.4, 2.6, 0.45)
       ctx.fill()
       ctx.restore()
     })
