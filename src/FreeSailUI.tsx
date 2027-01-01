@@ -676,10 +676,10 @@ function SpotList({
             1,
           )
           const distText = free.nearby === id ? '도착' : `${km} km`
-          const labelParts = [spot.name, `먼바다 · ${distText}`]
+          const labelParts = [spot.name, distText]
           if (act) labelParts.push(act.tag)
           const label =
-            labelParts.join(' ') +
+            labelParts.join(' ') + ' · 먼바다' +
             (done ? ' · 완료' : seen ? ' · 가 봤어요' : '')
           return (
             <button
