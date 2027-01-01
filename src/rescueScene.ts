@@ -4,6 +4,7 @@ import type { Rescue, Route } from './rescue'
 import { createDolphins } from './dolphins'
 import { SAIL_RANGE } from './ocean'
 import { createReefScene } from './reefScene'
+import { createSouthScene } from './southScene'
 import { createScenery, random, smooth, WIND } from './scenery'
 import { createScoutPlanes } from './scoutPlanes'
 import { seaHeight, seaState, type Weather } from './sea'
@@ -772,6 +773,7 @@ export function createRescueScene(scene: T.Scene) {
   const scenery = createScenery(scene)
   const scouts = createScoutPlanes(scene)
   const reef = createReefScene(scene)
+  const south = createSouthScene(scene)
   const dolphins = createDolphins(scene)
 
   // The breakwater light, in the same place as buildHarbor() puts its lantern.
@@ -785,6 +787,7 @@ export function createRescueScene(scene: T.Scene) {
     scenery.hide()
     scouts.hide()
     reef.hide()
+    south.hide()
     dolphins.hide()
     made?.root.removeFromParent()
     shown = craftShown = false
@@ -888,6 +891,21 @@ export function createRescueScene(scene: T.Scene) {
         ripple: (x, z, size, alpha, phase) =>
           decals.push(RIPPLE, x, level(x, z), z, 0, size, size, alpha, phase),
       })
+      south.update({
+        ship: b,
+        range,
+        time: t,
+        dt,
+        weather,
+        dusk,
+        reduceFx,
+        eye,
+        halo,
+        glow: (p, size, color, alpha, pull) =>
+          glows.push(p, size, color, alpha, false, pull),
+        ripple: (x, z, size, alpha, phase) =>
+          decals.push(RIPPLE, x, level(x, z), z, 0, size, size, alpha, phase),
+      })
       dolphins.update({
         rescue: r,
         ship: b,
@@ -902,6 +920,7 @@ export function createRescueScene(scene: T.Scene) {
       scenery.hide()
       scouts.hide()
       reef.hide()
+      south.hide()
       dolphins.hide()
     }
 

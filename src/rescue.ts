@@ -31,6 +31,7 @@ import {
 } from './lookout'
 import { REEF_ISLANDS } from './reef'
 import { FAR_ISLAND, OCEAN_EDGE } from './ocean'
+import { CLIFFS, SOUTH_ISLANDS, STRAIT, VOLCANO } from './regions'
 
 export type RescueShip = 'iowa' | 'bismarck'
 export type Route = 'inner' | 'outer'
@@ -42,6 +43,8 @@ export type SpotId =
   | 'light'
   | 'reef'
   | 'cape'
+  | 'strait'
+  | 'volcano'
   | 'home'
 
 // Present only on a free voyage, which stays in phase 'search' throughout.
@@ -165,6 +168,18 @@ export const SPOTS: Record<SpotId, Point & { name: string; tip: string }> = {
     name: '해돋이섬',
     tip: '먼 수평선 너머로 우뚝 솟은 섬에 아침 해가 가장 먼저 떠올라요.',
   },
+  strait: {
+    x: STRAIT.x,
+    z: STRAIT.z,
+    name: '안개 해협',
+    tip: '깎아지른 절벽 사이로 안개가 흐르는 좁은 해협이에요.',
+  },
+  volcano: {
+    x: VOLCANO.x,
+    z: VOLCANO.z,
+    name: '화산 열도',
+    tip: '검은 바위 봉우리에서 연기가 피어오르는 화산섬이에요.',
+  },
   home: {
     ...HOME,
     name: '항구',
@@ -178,6 +193,8 @@ const SPOT_IDS: readonly SpotId[] = [
   'light',
   'reef',
   'cape',
+  'strait',
+  'volcano',
   'home',
 ]
 const MARKS = createMarks(SPOTS.fishing, SPOTS.light)
@@ -296,6 +313,10 @@ function shoreRoom(x: number, z: number, reef: ReefMode = 'none'): number {
       Math.abs(z - FAR_ISLAND.z) <= 130
     )
       room = Math.min(room, islandRoom(FAR_ISLAND, x, z))
+    for (const isl of SOUTH_ISLANDS) {
+      if (Math.abs(x - isl.x) > 165 || Math.abs(z - isl.z) > 165) continue
+      room = Math.min(room, islandRoom(isl, x, z))
+    }
   }
   return room
 }
@@ -342,7 +363,10 @@ function checkSpan(
   for (let i = start; i <= end; i++) {
     const u = i / n
     const room = clearance(a.x + dx * u, a.z + dz * u, avoid, reef)
-    if (room < need && room < prev - 0.05) return false
+    // A shallow tangent along a cliff may lose only centimetres per sample.
+    // Match the helm's braking test there so it can plot a way back out.
+    const tolerance = need >= TRACK && room < HARD + 0.4 ? 0 : 0.05
+    if (room < need && room < prev - tolerance) return false
     prev = room
   }
   return true
@@ -488,6 +512,26 @@ function lineClear(
       )
     )
       return false
+    for (const isl of SOUTH_ISLANDS) {
+      if (
+        !checkCircle(
+          a,
+          b,
+          dx,
+          dz,
+          len,
+          lenSq,
+          n,
+          isl.x,
+          isl.z,
+          islandBound(isl, need),
+          need,
+          avoid,
+          reef,
+        )
+      )
+        return false
+    }
   }
   if (
     avoid &&
@@ -592,6 +636,30 @@ function findIslandVantage(spot: Point): Vantage {
   return { marks, near: farthest + 10 }
 }
 
+// Multiple safe viewpoints inside the strait channel so solo and family ships
+// stop between the cliffs (never outside the pass) and can berth well apart.
+function findStraitVantage(): Vantage {
+  const dx = CLIFFS[1].x - CLIFFS[0].x
+  const dz = CLIFFS[1].z - CLIFFS[0].z
+  const len = Math.hypot(dx, dz) || 1
+  const crossX = dx / len,
+    crossZ = dz / len
+  const alongX = crossZ,
+    alongZ = -crossX
+  const alongR = 38
+  const crossR = 21
+  const marks: Point[] = []
+  for (let i = 0; i < 36; i++) {
+    const a = (i / 36) * Math.PI * 2
+    const x =
+      STRAIT.x + alongX * Math.cos(a) * alongR + crossX * Math.sin(a) * crossR
+    const z =
+      STRAIT.z + alongZ * Math.cos(a) * alongR + crossZ * Math.sin(a) * crossR
+    if (clearance(x, z, SPOTS.fishing, 'deep') >= SAFE + 1) marks.push({ x, z })
+  }
+  return { marks, near: alongR + 12 }
+}
+
 const VANTAGES: Record<SpotId, Vantage> = {
   palms: findVantage(SPOTS.palms),
   gulls: findVantage(SPOTS.gulls),
@@ -599,6 +667,8 @@ const VANTAGES: Record<SpotId, Vantage> = {
   light: findVantage(SPOTS.light),
   reef: findVantage(SPOTS.reef),
   cape: findIslandVantage(SPOTS.cape),
+  strait: findStraitVantage(),
+  volcano: findIslandVantage(SPOTS.volcano),
   home: { marks: [BERTH], near: HARBOR_ZONE.r },
 }
 
@@ -687,6 +757,36 @@ function chartFor(avoid: Obstacle | null, reef: ReefMode = 'none'): Chart {
           radius--
         add(FAR_ISLAND.x + c * radius, FAR_ISLAND.z + s * radius)
       }
+      for (const isl of SOUTH_ISLANDS) {
+        const count = isl.rx > 40 ? 20 : 16
+        const startR = Math.ceil(islandBound(isl, SAFE + 4)) + 4
+        const minR = Math.min(isl.rx, isl.rz)
+        for (let i = 0; i < count; i++) {
+          const a = (i / count) * Math.PI * 2
+          const c = Math.cos(a),
+            s = Math.sin(a)
+          let radius = startR
+          while (
+            radius > minR &&
+            islandRoom(
+              isl,
+              isl.x + c * (radius - 1),
+              isl.z + s * (radius - 1),
+            ) >=
+              SAFE + 4
+          )
+            radius--
+          add(isl.x + c * radius, isl.z + s * radius)
+        }
+      }
+      const dx = CLIFFS[1].x - CLIFFS[0].x
+      const dz = CLIFFS[1].z - CLIFFS[0].z
+      const len = Math.hypot(dx, dz) || 1
+      const alongX = dz / len,
+        alongZ = -dx / len
+      add(STRAIT.x, STRAIT.z)
+      add(STRAIT.x + alongX * 52, STRAIT.z + alongZ * 52)
+      add(STRAIT.x - alongX * 52, STRAIT.z - alongZ * 52)
     }
     if (avoid) {
       for (let i = 0; i < 12; i++) {

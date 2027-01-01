@@ -8,9 +8,17 @@ import {
 } from './sim'
 import { SPOTS, type Point, type Rescue, type Route, type SpotId } from './rescue'
 import { Flight, RadarSweep, SearchMarks } from './SearchAids'
-import { SPOT_IDS, SpotIcon } from './spots'
+import { FAR_SPOT_IDS, SPOT_IDS, SpotIcon, isFarSpot, type FarSpotId } from './spots'
 import { REEF_ISLANDS } from './reef'
 import { FAR_ISLAND, OCEAN_LIMIT } from './ocean'
+import {
+  BEACONS,
+  CALDERA,
+  CLIFFS,
+  SOUTH_ISLANDS,
+  STRAIT,
+  VOLCANO,
+} from './regions'
 
 export type ChartScale = 'local' | 'ocean'
 
@@ -33,7 +41,12 @@ const line = (pts: Point[]) =>
   pts.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(' ')
 
 // The same shoreline the 3D island and the collision test use, scaled about its centre.
-const FREE_ISLANDS = [...DUEL_ISLANDS, ...REEF_ISLANDS, FAR_ISLAND]
+const FREE_ISLANDS = [
+  ...DUEL_ISLANDS,
+  ...REEF_ISLANDS,
+  FAR_ISLAND,
+  ...SOUTH_ISLANDS,
+]
 const LOCAL_GRID = Array.from({ length: 33 }, (_, i) => (i - 16) * 50)
 const OCEAN_GRID = [-800, -600, -400, -200, 0, 200, 400, 600, 800]
 
@@ -48,6 +61,15 @@ const OCEAN_WAVES: readonly Point[] = (() => {
         continue
       if (Math.abs(x) < LIMIT + 18 && Math.abs(z) < LIMIT + 18) continue
       if (Math.hypot(x - FAR_ISLAND.x, z - FAR_ISLAND.z) < 135) continue
+      if (Math.hypot(x - STRAIT.x, z - STRAIT.z) < 185) continue
+      if (Math.hypot(x - VOLCANO.x, z - VOLCANO.z) < 200) continue
+      if (
+        SOUTH_ISLANDS.some(
+          (isl) =>
+            Math.hypot(x - isl.x, z - isl.z) < Math.max(isl.rx, isl.rz) + 55,
+        )
+      )
+        continue
       pts.push({ x, z })
     }
   }
@@ -59,6 +81,32 @@ const RHUMB_RAYS = Array.from({ length: 8 }, (_, i) => {
   const r = OCEAN_LIMIT * 1.42
   return { x: Math.cos(a) * r, z: Math.sin(a) * r }
 })
+const ISLAND_PALETTE = {
+  bay: {
+    shore: '#f3e4bf',
+    shoreStroke: '#4a3b27',
+    hill: '#dcc890',
+    hillStroke: '#8d744a',
+    peak: '#c6ab6c',
+    peakStroke: '#77603b',
+  },
+  cliff: {
+    shore: '#e3dfd2',
+    shoreStroke: '#384247',
+    hill: '#c2c3bc',
+    hillStroke: '#646f73',
+    peak: '#9da3a1',
+    peakStroke: '#515c60',
+  },
+  volcano: {
+    shore: '#c9c0b5',
+    shoreStroke: '#2d2825',
+    hill: '#9e9084',
+    hillStroke: '#5c4f46',
+    peak: '#77685e',
+    peakStroke: '#433730',
+  },
+} as const
 const ISLANDS = FREE_ISLANDS.map((isl) => {
   const shore = islandContour(isl, 72)
   const ring = (k: number) =>
@@ -68,12 +116,19 @@ const ISLANDS = FREE_ISLANDS.map((isl) => {
           `${(isl.x + (x - isl.x) * k).toFixed(1)},${(isl.z + (z - isl.z) * k).toFixed(1)}`,
       )
       .join(' ')
+  const kind = CLIFFS.includes(isl)
+    ? ('cliff' as const)
+    : CALDERA.includes(isl)
+      ? ('volcano' as const)
+      : ('bay' as const)
   return {
+    kind,
     deep: ring(1.75),
     shoal: ring(1.36),
     shore: ring(1),
     hill: ring(0.66),
     peak: ring(0.34),
+    crater: isl === VOLCANO ? ring(0.2) : null,
   }
 })
 
@@ -177,7 +232,10 @@ const OceanPaper = memo(function OceanPaper({
 }) {
   const waves = overview
     ? OCEAN_WAVES.filter(
-        (p, i) => i % 3 === 0 && !(p.x > 250 && p.z > 500) && !(p.x < -280 && p.z < -260),
+        (p, i) =>
+          i % 3 === 0 &&
+          !(p.x < -300 && p.z < -260) &&
+          !(Math.abs(p.x) < 180 && p.z > 640),
       )
     : OCEAN_WAVES
   return (
@@ -206,6 +264,16 @@ const OceanPaper = memo(function OceanPaper({
           <stop offset="0.55" stopColor="#cce8e0" stopOpacity="0.42" />
           <stop offset="1" stopColor="#a9cfd3" stopOpacity="0" />
         </radialGradient>
+        <radialGradient id="rsq-strait-glow">
+          <stop offset="0" stopColor="#e5eff0" stopOpacity="0.58" />
+          <stop offset="0.58" stopColor="#c2dbe0" stopOpacity="0.32" />
+          <stop offset="1" stopColor="#9bc4d0" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id="rsq-volcano-glow">
+          <stop offset="0" stopColor="#c7d6d8" stopOpacity="0.56" />
+          <stop offset="0.58" stopColor="#9fc0cc" stopOpacity="0.28" />
+          <stop offset="1" stopColor="#8ebbc9" stopOpacity="0" />
+        </radialGradient>
         <linearGradient id="rsq-beam" x1="0" x2="1">
           <stop offset="0" stopColor="#ffbf4d" stopOpacity="0.75" />
           <stop offset="1" stopColor="#ffbf4d" stopOpacity="0" />
@@ -230,6 +298,18 @@ const OceanPaper = memo(function OceanPaper({
           cy={FAR_ISLAND.z}
           r={195}
           fill="url(#rsq-cape-glow)"
+        />
+        <circle
+          cx={STRAIT.x}
+          cy={STRAIT.z}
+          r={205}
+          fill="url(#rsq-strait-glow)"
+        />
+        <circle
+          cx={VOLCANO.x}
+          cy={VOLCANO.z}
+          r={220}
+          fill="url(#rsq-volcano-glow)"
         />
 
         {overview && (
@@ -301,8 +381,8 @@ const OceanPaper = memo(function OceanPaper({
 
         {overview && (
           <text
-            x={-450}
-            y={-345}
+            x={-410}
+            y={-405}
             className="free-sea-watermark"
             letterSpacing={18}
           >
@@ -331,38 +411,50 @@ const OceanPaper = memo(function OceanPaper({
           </g>
         )}
 
-        {ISLANDS.map((isl, i) => (
-          <g key={i} strokeLinejoin="round">
-            <polygon
-              points={isl.deep}
-              fill="#a9d3d6"
-              fillOpacity={0.44}
-              stroke="#4d8d9b"
-              strokeOpacity={0.42}
-              strokeWidth={overview ? 2.4 : 1}
-              strokeDasharray={overview ? '12 9' : '5 4'}
-            />
-            <polygon points={isl.shoal} fill="#8cc5c8" fillOpacity={0.62} />
-            <polygon
-              points={isl.shore}
-              fill="#f3e4bf"
-              stroke="#4a3b27"
-              strokeWidth={overview ? 3.5 : 2}
-            />
-            <polygon
-              points={isl.hill}
-              fill="#dcc890"
-              stroke="#8d744a"
-              strokeWidth={overview ? 1.8 : 0.9}
-            />
-            <polygon
-              points={isl.peak}
-              fill="#c6ab6c"
-              stroke="#77603b"
-              strokeWidth={overview ? 1.6 : 0.9}
-            />
-          </g>
-        ))}
+        {ISLANDS.map((isl, i) => {
+          const pal = ISLAND_PALETTE[isl.kind]
+          return (
+            <g key={i} strokeLinejoin="round">
+              <polygon
+                points={isl.deep}
+                fill="#a9d3d6"
+                fillOpacity={0.44}
+                stroke="#4d8d9b"
+                strokeOpacity={0.42}
+                strokeWidth={overview ? 2.4 : 1}
+                strokeDasharray={overview ? '12 9' : '5 4'}
+              />
+              <polygon points={isl.shoal} fill="#8cc5c8" fillOpacity={0.62} />
+              <polygon
+                points={isl.shore}
+                fill={pal.shore}
+                stroke={pal.shoreStroke}
+                strokeWidth={overview ? 3.5 : 2}
+              />
+              <polygon
+                points={isl.hill}
+                fill={pal.hill}
+                stroke={pal.hillStroke}
+                strokeWidth={overview ? 1.8 : 0.9}
+              />
+              <polygon
+                points={isl.peak}
+                fill={pal.peak}
+                stroke={pal.peakStroke}
+                strokeWidth={overview ? 1.6 : 0.9}
+              />
+              {isl.crater && (
+                <polygon
+                  points={isl.crater}
+                  fill="#50423b"
+                  stroke="#2c231f"
+                  strokeWidth={overview ? 1.8 : 0.9}
+                  strokeDasharray={overview ? '6 4' : '3 2'}
+                />
+              )}
+            </g>
+          )
+        })}
 
         {!overview && (
           <g transform={`translate(${beacon.x} ${beacon.z})`}>
@@ -386,7 +478,7 @@ const OceanPaper = memo(function OceanPaper({
         {overview && (
           <>
             {/* 200 world units = 20 km at the game's 0.1 km/unit scale. */}
-            <g transform="translate(335 752)">
+            <g transform="translate(-100 765)">
               <path
                 d="M 0 -10 V 0 H 200 V -10 M 100 -6 V 0"
                 fill="none"
@@ -398,7 +490,7 @@ const OceanPaper = memo(function OceanPaper({
                 20 km
               </text>
             </g>
-            <CompassRose x={675} z={675} scale={2.75} />
+            <CompassRose x={-675} z={-645} scale={2.75} />
           </>
         )}
       </g>
@@ -705,12 +797,16 @@ function takenBoxes(
 ): Box[] {
   if (overview) {
     const cape = SPOTS.cape
+    const strait = SPOTS.strait
+    const volcano = SPOTS.volcano
     const boxes: Box[] = [
-      // Compass rose, scale bar, bay frame + label, far island medallion + label.
-      [560, 560, 795, 795],
-      [315, 705, 555, 790],
+      // NW compass rose, bottom-center scale bar, bay frame + label, three far destinations.
+      [-785, -775, -565, -535],
+      [-130, 700, 130, 795],
       [-236, -236, 236, 355],
       [cape.x - 155, cape.z - 80, cape.x + 155, cape.z + 165],
+      [strait.x - 155, strait.z - 80, strait.x + 155, strait.z + 205],
+      [volcano.x - 155, volcano.z - 180, volcano.x + 155, volcano.z + 90],
       around(own, 64),
     ]
     if (flag) boxes.push([flag.x - 32, flag.z - 72, flag.x + 48, flag.z + 32])
@@ -728,7 +824,9 @@ function takenBoxes(
       around(spot, contact ? 37 : 27),
       id === 'home'
         ? nameBox(spot.x + 29, spot.z + 5, width)
-        : nameBox(spot.x - width / 2, spot.z + 44, width),
+        : id === 'strait'
+          ? nameBox(spot.x + 26, spot.z - 10, width)
+          : nameBox(spot.x - width / 2, spot.z + 44, width),
     )
     // The distance printed beside a signal that has not been seen yet.
     if (contact && !scope.found.some((f) => f === id))
@@ -807,6 +905,83 @@ function MateMark({
   )
 }
 
+const OVERVIEW_LABEL_Y: Record<FarSpotId, number> = {
+  cape: 112,
+  strait: 170,
+  volcano: -112,
+}
+
+const BEACON_PERIOD = 12
+const BEACON_FLASH = 2.4
+
+// Twin strait channel beacons flash every 12 s at time % 12 = 0 as a silent horn cue.
+function StraitBeacons({
+  time,
+  overview,
+}: {
+  time: number
+  overview: boolean
+}) {
+  const phase = ((time % BEACON_PERIOD) + BEACON_PERIOD) % BEACON_PERIOD
+  const flashing = phase < BEACON_FLASH
+  const glow = phase < 1.4 ? 1 - phase / 1.4 : 0
+  const t1 = phase < 2.0 ? phase / 2.0 : -1
+  const t2 = phase >= 0.38 && phase < 2.38 ? (phase - 0.38) / 2.0 : -1
+  const dotR = overview ? 9.5 : 4.2
+  const baseR = overview ? 15 : 6
+  const spread = overview ? 62 : 24
+  return (
+    <g
+      className="free-strait-beacons"
+      data-flash={flashing || undefined}
+      pointerEvents="none"
+    >
+      {BEACONS.map((b, i) => (
+        <g key={i} transform={`translate(${b.x} ${b.z})`}>
+          {t1 >= 0 && (
+            <circle
+              r={baseR + t1 * spread}
+              fill="none"
+              stroke="#d4822a"
+              strokeOpacity={(1 - t1) * (1 - t1) * 0.85}
+              strokeWidth={overview ? 5 : 2.2}
+              strokeDasharray={overview ? '14 11' : '5 4'}
+            />
+          )}
+          {t2 >= 0 && (
+            <circle
+              r={baseR + t2 * spread * 0.85}
+              fill="none"
+              stroke="#175969"
+              strokeOpacity={(1 - t2) * (1 - t2) * 0.55}
+              strokeWidth={overview ? 4 : 1.7}
+              strokeDasharray={overview ? '10 12' : '4 5'}
+            />
+          )}
+          {glow > 0 && (
+            <circle
+              r={dotR * (1.7 + glow * 1.1)}
+              fill="#ffbf4d"
+              fillOpacity={glow * 0.55}
+            />
+          )}
+          <circle
+            r={dotR + (overview ? 3.5 : 1.5)}
+            fill="#fff8e6"
+            fillOpacity={0.92}
+          />
+          <circle
+            r={dotR}
+            fill={glow > 0.15 ? '#ffe394' : '#d89232'}
+            stroke="#17384c"
+            strokeWidth={overview ? 3 : 1.4}
+          />
+        </g>
+      ))}
+    </g>
+  )
+}
+
 function Landmarks({
   destination,
   shared,
@@ -817,13 +992,14 @@ function Landmarks({
   overview: boolean
 }) {
   if (overview) {
-    const bayTarget = destination && destination !== 'cape' ? destination : null
+    const bayTarget =
+      destination && !isFarSpot(destination) ? destination : null
     return (
       <>
         {SPOT_IDS.map((id) => {
           const { x, z, name } = SPOTS[id]
           const going = destination === id
-          if (id === 'cape') {
+          if (isFarSpot(id)) {
             return (
               <g
                 key={id}
@@ -834,7 +1010,7 @@ function Landmarks({
                 {going && (
                   <circle
                     className="free-spot-ring"
-                    r={68}
+                    r={62}
                     fill="none"
                     stroke="#a3472b"
                     strokeWidth={11}
@@ -842,7 +1018,7 @@ function Landmarks({
                 )}
                 {!going && shared === id && (
                   <circle
-                    r={68}
+                    r={62}
                     fill="none"
                     stroke="#1f8f7a"
                     strokeWidth={10}
@@ -850,21 +1026,21 @@ function Landmarks({
                   />
                 )}
                 <circle
-                  r={50}
+                  r={46}
                   fill={going ? '#ffc54f' : '#fff8e6'}
                   stroke="#17384c"
                   strokeWidth={5.5}
                 />
                 <SpotIcon
                   id={id}
-                  x={-34}
-                  y={-34}
-                  width={68}
-                  height={68}
+                  x={-31}
+                  y={-31}
+                  width={62}
+                  height={62}
                   color="#17384c"
                 />
                 <text
-                  y={112}
+                  y={OVERVIEW_LABEL_Y[id]}
                   className="rsq-map-label free-overview-label"
                 >
                   {name}
@@ -975,6 +1151,11 @@ function Landmarks({
             {id === 'home' ? (
               // The palm beach sits just below, so this name goes beside its mark.
               <text x={32} y={5} className="rsq-map-label free-spot-side">
+                {name}
+              </text>
+            ) : id === 'strait' ? (
+              // Clear of both flanking cliffs and both channel beacons.
+              <text x={26} y={-10} className="rsq-map-label free-spot-side">
                 {name}
               </text>
             ) : (
@@ -1166,13 +1347,17 @@ export default function RescueChart({
     const pxPerUnit = Math.abs(m.a) || 1
     if (free) {
       if (overview) {
-        // Generous target for the far island, compact targets in the bay so open-sea taps stay exact.
-        const capeReach = Math.max(58, Math.min(92, 24 / pxPerUnit))
-        if (gapOf(p, SPOTS.cape) < capeReach) {
-          onVisit?.('cape')
+        // Generous targets for the three far destinations, compact targets in the bay so open-sea taps stay exact.
+        const farReach = Math.max(58, Math.min(92, 24 / pxPerUnit))
+        const farSpot = FAR_SPOT_IDS.map((id) => ({
+          id,
+          d: gapOf(p, SPOTS[id]),
+        })).sort((a, b) => a.d - b.d)[0]
+        if (farSpot.d < farReach) {
+          onVisit?.(farSpot.id)
           return
         }
-        const baySpot = SPOT_IDS.filter((id) => id !== 'cape')
+        const baySpot = SPOT_IDS.filter((id) => !isFarSpot(id))
           .map((id) => ({ id, d: gapOf(p, SPOTS[id]) }))
           .sort((a, b) => a.d - b.d)[0]
         if (baySpot.d < Math.max(18, Math.min(34, 18 / pxPerUnit))) {
@@ -1428,6 +1613,7 @@ export default function RescueChart({
           overview={overview}
         />
       )}
+      {free && <StraitBeacons time={r.world.time} overview={overview} />}
       {free && !overview && (
         <SearchMarks
           at={boat}

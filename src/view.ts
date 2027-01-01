@@ -22,6 +22,7 @@ import { createDestroyerFx } from './destroyer'
 import { EYE, scopeFov, type Lookout } from './lookout'
 import { SPOTS, type Rescue } from './rescue'
 import { reefHeight } from './reef'
+import { BEACONS } from './regions'
 import { oceanHeight, OCEAN_LIMIT, SAIL_RANGE } from './ocean'
 import { createRescueScene } from './rescueScene'
 import {
@@ -819,6 +820,7 @@ export function view(
     if (!r.free) return null
     const { destination, nearby } = r.free
     if (destination === 'home') return null
+    if (nearby === 'strait' && !r.goal) return BEACONS[0]
     if (destination) return SPOTS[destination]
     return nearby && nearby !== 'home' && !r.goal ? SPOTS[nearby] : null
   }

@@ -23,7 +23,7 @@ import {
   type FamilySignal,
 } from './FamilyUI'
 import { SPOTS, type SpotId } from './rescue'
-import { SPOT_IDS, SpotIcon } from './spots'
+import { SPOT_IDS, SpotIcon, isFarSpot } from './spots'
 import './signals.css'
 
 type Act = (k: string, v?: unknown) => void
@@ -271,6 +271,7 @@ export function SignalButton({
                   type="button"
                   key={id}
                   data-spot={id}
+                  data-far={isFarSpot(id) || undefined}
                   aria-label={`${SPOTS[id].name} 가리키기`}
                   disabled={s.cooling}
                   onClick={() => send('look', id)}

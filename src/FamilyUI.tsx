@@ -26,6 +26,8 @@ export type FamilyInfo = {
   home: [boolean, boolean]
   // True while a seat is disconnected (temporary helm or after grace timeout).
   away: [boolean, boolean]
+  hurry: [boolean, boolean]
+  canHurry: boolean
   // The last signal of each sender.
   signals: [FamilySignal | null, FamilySignal | null]
   // `asked` is the ship that asked for a rest and still waits for an answer.

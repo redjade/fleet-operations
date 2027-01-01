@@ -173,10 +173,11 @@ export function createFamily(send: (k: string, v?: unknown) => void) {
     }
     const still = resting() || offline
     const since = still ? 0 : Math.min(0.2, (now - receivedAt) / 1000)
-    const lag = newest + since - DELAY - clock
+    const rate = info.hurry?.every(Boolean) ? 2 : 1
+    const lag = newest + (since - DELAY) * rate - clock
     // A break holds the clock where it is, so the glide goes on from there.
     if (lag > MAX_LAG) clock += lag
-    else if (!still) clock += dt * clamp(1 + lag * 3, 0.5, 1.5)
+    else if (!still) clock += dt * rate * clamp(1 + lag * 3, 0.5, 1.5)
     clock = Math.min(clock, newest)
   }
 

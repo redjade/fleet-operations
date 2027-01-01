@@ -584,41 +584,70 @@
 .free-spots button[aria-pressed='true']::after {
   color: #12776f;
 }
-/* Seventh far-ocean spot spans neatly below the 6 bay spots without shrinking them. */
-.free-spots button[data-spot='cape'] {
+/* Three far-ocean choices grouped below the 6 bay spots without shrinking them. */
+.free-spots-far {
   grid-column: 1 / -1;
-  flex-direction: row;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(3px, 1vw, 6px);
+}
+.free-spots .free-spots-far button {
+  flex-direction: column;
   justify-content: center;
   align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 7px 26px 7px 14px;
+  gap: 3px;
+  min-height: 50px;
+  padding: 6px 4px;
   border-color: #ffc54f66;
-  background: linear-gradient(90deg, #0d2e42eb, #1a475ceb 55%, #234955eb);
+  background: linear-gradient(180deg, #0d2e42eb, #1a475ceb);
 }
-.free-spots button[data-spot='cape'] span {
+.free-spots .free-spot-far-head {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 100%;
+}
+.free-spots .free-spot-far-head svg {
+  flex: none;
+  width: 19px;
+  height: 19px;
+}
+.free-spots .free-spot-far-head span {
   display: inline;
   flex: 0 1 auto;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 800;
+  white-space: nowrap;
 }
-.free-spots button[data-spot='cape'] .free-spot-far {
-  font-size: 12px;
+.free-spots .free-spot-far-meta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 100%;
+}
+.free-spots .free-spot-far {
+  font-size: 11px;
   font-weight: 700;
+  line-height: 1.2;
   color: #ffd98c;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.free-spots button[data-spot='cape'][aria-pressed='true'] {
+.free-spots .free-spots-far button[aria-pressed='true'] {
   background: var(--paper);
 }
-.free-spots button[data-spot='cape'][aria-pressed='true'] .free-spot-far {
+.free-spots .free-spots-far button[aria-pressed='true'] .free-spot-far {
   color: #7a3c20;
 }
-.free-spots button[data-spot='cape'][data-seen]::after {
-  top: 50%;
-  right: 12px;
-  transform: translateY(-50%);
+.free-spots .free-spots-far button[data-seen]::after {
+  top: 2px;
+  right: 4px;
+  font-size: 10px;
+  line-height: 1;
 }
 
 /* Two-scale chart toggle (local detail vs full ocean overview), kept below
@@ -762,9 +791,20 @@
     width: 21px;
     height: 21px;
   }
-  .free-spots button[data-spot='cape'] {
-    gap: 5px;
-    padding: 6px 22px 6px 10px;
+  .free-spots .free-spots-far button {
+    gap: 2px;
+    min-height: 48px;
+    padding: 5px 3px;
+  }
+  .free-spots .free-spot-far-head {
+    gap: 3px;
+  }
+  .free-spots .free-spot-far-head svg {
+    width: 17px;
+    height: 17px;
+  }
+  .free-spots .free-spot-far-head span {
+    font-size: 12px;
   }
   .free .free-chart-scale button {
     gap: 4px;
@@ -806,8 +846,11 @@
     padding: 1px 3px;
     font-size: 9.5px;
   }
-  .free-spots button[data-spot='cape'] .free-spot-far {
-    font-size: 11px;
+  .free-spots .free-spot-far {
+    font-size: 10.5px;
+  }
+  .free-spots .free-spot-far-meta {
+    gap: 3px;
   }
 }
 /* Small charts are drawn at well under full size, so the names grow. */
@@ -821,6 +864,13 @@
   .rsq-map .free-mate text.free-overview-label {
     font-size: 66px;
     stroke-width: 16px;
+  }
+  .free .free-chart-scale:has(.free-hurry) button {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+  .free .free-chart-scale:has(.free-hurry) button svg {
+    display: none;
   }
   .rsq-map .free-scale-label {
     font-size: 52px;
@@ -841,9 +891,23 @@
     min-height: 58px;
     padding: 6px 2px 5px;
   }
-  .free-spots button[data-spot='cape'] {
-    min-height: 44px;
-    padding: 5px 24px 5px 10px;
+  .free-spots .free-spots-far button {
+    gap: 2px;
+    min-height: 46px;
+    padding: 5px 3px;
+  }
+  .free-spots .free-spot-far-head {
+    gap: 3px;
+  }
+  .free-spots .free-spot-far-head svg {
+    width: 17px;
+    height: 17px;
+  }
+  .free-spots .free-spot-far-head span {
+    font-size: 12px;
+  }
+  .free-spots .free-spot-far {
+    font-size: 10.5px;
   }
   .free:not([data-chart]) .free-note[data-action] {
     gap: 8px;

@@ -96,6 +96,8 @@ import { view, type InspectState } from './view'
 import { SHIP_PARTS, SHIP_SPECS, type PartId } from './ship'
 import type { Weather } from './sea'
 import { createAudio } from './audio'
+import { STRAIT } from './regions'
+import { canHurry } from './passage'
 import {
   SPOTS,
   orderLookout,
@@ -773,6 +775,8 @@ function setAshore(active: boolean) {
   ashore = active
 }
 let freeFresh = true
+let hurry = false
+let straitPulse = -1
 const horn = createHorn()
 const blowHorn = (kind: 'ship' | 'craft', level = 1) => {
   if (!muted) horn.play(kind, volume * level)
@@ -790,6 +794,8 @@ function clearRescue() {
   rescuePaused = rescueChart = rescueChoosing = rescueSeen = false
   freeSky = freeHidden = ashore = false
   freeFresh = true
+  hurry = false
+  straitPulse = -1
   rescuePhase = 'depart'
   rescueClock = rescueArrivedAt = 0
   rescueNextHorn = 5
@@ -992,6 +998,10 @@ function familyAct(
     return
   }
   if (session.resting()) return
+  if (k === 'hurry') {
+    session.order(k, v === true)
+    return
+  }
   const leaveChart = () => {
     // The 3D view was not drawn meanwhile, so bring the camera back to the ship.
     if (rescueChart) pendingReset = true
@@ -1099,6 +1109,11 @@ function freeAct(
   k: string,
   v: unknown,
 ): boolean {
+  if (k === 'hurry') {
+    hurry = v === true && canHurry(r)
+    return true
+  }
+  if (['stop', 'sail', 'visit', 'scope', 'scan', 'pause'].includes(k)) hurry = false
   if (k === 'pause' || k === 'map' || k === 'reset') {
     if (k !== 'reset') orderLookout(r, { type: 'close' })
     return false
@@ -1261,8 +1276,11 @@ function rescueFrame(dt: number, now: number) {
     !!r &&
     !(family ? family.reconnecting || family.session.resting() : rescuePaused)
   if (r && running && !family) {
-    stepRescue(r, dt)
-    rescueClock += dt
+    if (hurry && !canHurry(r)) hurry = false
+    for (let i = 0; i < (hurry ? 2 : 1); i++) {
+      stepRescue(r, dt)
+      rescueClock += dt
+    }
     if (rescueTip && rescueClock >= rescueTip.until) rescueTip = null
     if (r.phase !== rescuePhase) {
       rescuePhase = r.phase
@@ -1290,6 +1308,14 @@ function rescueFrame(dt: number, now: number) {
     rescueSeen = r.visible
   }
   const weather = r?.free?.weather ?? 'clear'
+  if (r?.free && boat && running) {
+    const pulse = Math.floor(r.world.time / 12)
+    const distance = Math.hypot(boat.x - STRAIT.x, boat.z - STRAIT.z)
+    if (pulse !== straitPulse && straitPulse >= 0 && distance < 158 &&
+        !r.free.nearby && boat.speed > 0.1)
+      blowHorn('ship', 0.14 + 0.2 * (1 - distance / 158))
+    straitPulse = pulse
+  }
   sfx.updateAmbience({
     speedRatio: boat ? boat.speed / FULL_SPEED : 0,
     // Free sail stays gentle: no thunder, and never the loudest surf.
@@ -2853,6 +2879,7 @@ function App() {
     return (
       <FreeSailUI
         onShore={setAshore}
+        hurry={hurry}
         family={familyInfo}
         reconnecting={familyReconnecting}
         reconnected={familyReconnected}

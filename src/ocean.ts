@@ -1,4 +1,5 @@
 import { islandEval, type IslandDef } from './sim'
+import { SOUTH_ISLANDS, regionHeight } from './regions'
 
 // Long-range routes are limited to free and family voyages.
 export const OCEAN_EDGE = 824
@@ -7,6 +8,14 @@ export const FAR_ISLAND: IslandDef = {
   x: 690, z: -640, rx: 46, rz: 38, h: 24, angle: 0.62,
 }
 export function oceanHeight(x: number, z: number) {
+  if (z > 310 && z < 670) {
+    for (const island of SOUTH_ISLANDS) {
+      if (Math.abs(x - island.x) > 90 || Math.abs(z - island.z) > 90) continue
+      const h = regionHeight(island, x, z)
+      if (h > 0) return h
+    }
+    return 0
+  }
   return Math.abs(x - FAR_ISLAND.x) < 60 && Math.abs(z - FAR_ISLAND.z) < 60
     ? Math.max(0, sampleFarIsland(x, z).y)
     : 0

@@ -31,8 +31,10 @@ import {
   type FamilyInfo,
 } from './FamilyUI'
 import RescueChart, { isOffshore, type ChartScale } from './RescueChart'
+import { canHurry } from './passage'
 import { dolphinGreeting } from './dolphins'
 import { FAR_ISLAND } from './ocean'
+import { STRAIT, VOLCANO } from './regions'
 import { PauseCard, SpeedDial, TURNS, turnIndex, type Helm } from './RescueUI'
 import { ScopePanel, ScopeSight } from './ScopeView'
 import {
@@ -48,7 +50,13 @@ import { ShoreActivity } from './ShoreActivity'
 import { RestDialog, SignalButton, SignalTray, useSignals } from './Signals'
 import { SHIP_STATS, type Boat, type Weather } from './sim'
 import { SPOTS, type Point, type Rescue, type SpotId } from './rescue'
-import { SPOT_IDS, SpotIcon } from './spots'
+import {
+  FAR_SPOT_IDS,
+  SPOT_IDS,
+  SpotIcon,
+  isFarSpot,
+  type FarSpotId,
+} from './spots'
 
 type Act = (k: string, v?: unknown) => void
 type Free = NonNullable<Rescue['free']>
@@ -66,6 +74,11 @@ const SPOT_ACTIVITY: Partial<Record<SpotId, ActivityMeta>> = {
   cape: { kind: 'treasure', action: '상륙 탐험', tag: '탐험' },
   reef: { kind: 'rescue', action: '해군 구조', tag: '구조' },
   light: { kind: 'rescue', action: '해군 구조', tag: '구조' },
+}
+
+const NAV_TIPS: Partial<Record<SpotId, string>> = {
+  strait: '절벽 양쪽에서 번갈아 등대를 찾아봐요.',
+  volcano: '검은 해안과 우뚝 솟은 칼데라를 둘러보며 조심스레 항해해요.',
 }
 
 function ActivityIcon({ kind }: { kind: ActivityKind }) {
@@ -146,12 +159,23 @@ const HEADINGS = [
 const headingOf = (yaw: number) =>
   HEADINGS[((Math.round(yaw / (Math.PI / 4)) % 8) + 8) % 8]
 
+const FAR_CENTERS: Record<FarSpotId, Point> = {
+  cape: FAR_ISLAND,
+  strait: STRAIT,
+  volcano: VOLCANO,
+}
+
+const nearFarRegion = (p: Point, id: FarSpotId) =>
+  Math.hypot(p.x - FAR_CENTERS[id].x, p.z - FAR_CENTERS[id].z) < 220
+
+const farRegionOf = (p: Point): FarSpotId | null =>
+  FAR_SPOT_IDS.find((id) => nearFarRegion(p, id)) ?? null
+
 const inOpenSea = (p: Point) =>
   Math.hypot(p.x, p.z) > 280 &&
-  Math.hypot(p.x - FAR_ISLAND.x, p.z - FAR_ISLAND.z) > 260
-
-const nearCape = (p: Point) =>
-  Math.hypot(p.x - FAR_ISLAND.x, p.z - FAR_ISLAND.z) < 220
+  FAR_SPOT_IDS.every(
+    (id) => Math.hypot(p.x - FAR_CENTERS[id].x, p.z - FAR_CENTERS[id].z) > 260,
+  )
 
 function bearing(b: Boat, p: Point) {
   const d = Math.atan2(p.z - b.z, p.x - b.x) - b.yaw
@@ -176,7 +200,7 @@ function Bearing({ rel }: { rel: number }) {
 type VoyageLeg = {
   progress: number
   km: string
-  toCape: boolean
+  target: FarSpotId | null
 }
 
 type Note = {
@@ -188,7 +212,7 @@ type Note = {
 
 // Measure along the plotted route to the berth. A new choice in mid-ocean
 // starts a new leg, and stopping the engines keeps the last known distance.
-function useCapeLeg(voyage: Rescue, r: Rescue, free: Free): VoyageLeg | null {
+function useVoyageLeg(voyage: Rescue, r: Rescue, free: Free): VoyageLeg | null {
   const ref = useRef<{
     voyage: Rescue
     key: string
@@ -202,12 +226,16 @@ function useCapeLeg(voyage: Rescue, r: Rescue, free: Free): VoyageLeg | null {
     return null
   }
   const key = `${free.destination ?? 'goal'}:${dest.x}:${dest.z}`
-  const toCape = free.destination ? free.destination === 'cape' : nearCape(dest)
+  const target: FarSpotId | null = free.destination
+    ? isFarSpot(free.destination)
+      ? free.destination
+      : null
+    : farRegionOf(dest)
   let leg = ref.current
   if (!leg || leg.voyage !== voyage || leg.key !== key) {
     ref.current = null
-    if (!toCape && (!isOffshore(boat) || isOffshore(dest))) return null
-    if (!free.destination && toCape && nearCape(boat)) return null
+    if (!target && (!isOffshore(boat) || isOffshore(dest))) return null
+    if (!free.destination && target && nearFarRegion(boat, target)) return null
     leg = ref.current = { voyage, key, start: 0, left: 0 }
   }
   if (queue.length || !leg.start) {
@@ -223,17 +251,25 @@ function useCapeLeg(voyage: Rescue, r: Rescue, free: Free): VoyageLeg | null {
   return {
     progress: 1 - leg.left / leg.start,
     km: (leg.left * 0.1).toFixed(1),
-    toCape,
+    target,
   }
 }
 
-function capeCue(
+function voyageCue(
   weather: Weather,
   rel: number,
   openSea: boolean,
   leg: VoyageLeg,
 ): string {
   if (Math.abs(rel) > Math.PI / 3) return '방향을 맞추고 있어요'
+  if (leg.target === 'strait') {
+    if (leg.progress >= 0.72) return '등대 불빛과 뱃고동 소리를 따라가요'
+    if (leg.progress > 0.45) return '안개 해협에 가까워져요 · 등대 불빛을 살펴요'
+  }
+  if (leg.target === 'volcano') {
+    if (leg.progress >= 0.72) return '검은 해안과 칼데라가 가까이 보여요'
+    if (leg.progress > 0.45) return '화산 열도가 다가와요 · 검은 해안을 살펴요'
+  }
   if (leg.progress >= 0.78) return '조금만 더 가면 도착해요'
   if (leg.progress > 0.5) return '벌써 반을 넘었어요'
   if (openSea) {
@@ -251,7 +287,7 @@ function noteFor(
   free: Free,
   stopped: boolean,
   fresh: boolean,
-  capeLeg: VoyageLeg | null,
+  voyageLeg: VoyageLeg | null,
 ): Note | null {
   const { destination, nearby } = free
   const b = r.world.boats[0]
@@ -266,14 +302,14 @@ function noteFor(
   if (destination && destination !== nearby) {
     const spot = SPOTS[destination]
     const rel = bearing(b, spot)
-    if (capeLeg)
+    if (voyageLeg)
       return {
         art: <Bearing rel={rel} />,
         title: stopped ? '잠깐 멈췄어요' : `${toward(spot.name)} 가는 중`,
         sub: stopped
           ? `출발을 누르면 ${toward(spot.name)} 가요`
-          : capeCue(free.weather, rel, openSea, capeLeg),
-        voyage: capeLeg,
+          : voyageCue(free.weather, rel, openSea, voyageLeg),
+        voyage: voyageLeg,
       }
     const km = (Math.hypot(spot.x - b.x, spot.z - b.z) * 0.1).toFixed(1)
     const heading = headingOf(b.yaw)
@@ -288,7 +324,7 @@ function noteFor(
             : '깊은 물길로 돌아가요'
           : openSea
             ? `먼바다 · ${heading} · ${km} km`
-            : offshore || destination === 'cape'
+            : offshore || isFarSpot(destination)
               ? `${TURNS[turnIndex(rel)]} · ${heading} · ${km} km`
               : `${TURNS[turnIndex(rel)]} · ${km} km`,
     }
@@ -297,7 +333,7 @@ function noteFor(
     return {
       art: <SpotIcon id={nearby} />,
       title: SPOTS[nearby].name,
-      sub: SPOTS[nearby].tip,
+      sub: NAV_TIPS[nearby] ?? SPOTS[nearby].tip,
     }
   if (stopped)
     return {
@@ -311,14 +347,14 @@ function noteFor(
     const dest = b.goal ? { x: b.goal[0], z: b.goal[1] } : r.goal
     if (!offshore && !isOffshore(dest)) return null
     const rel = bearing(b, dest)
-    if (capeLeg)
+    if (voyageLeg)
       return {
         art: <Bearing rel={rel} />,
-        title: capeLeg.toCape
-          ? '해돋이섬 쪽으로 가는 중'
+        title: voyageLeg.target
+          ? `${SPOTS[voyageLeg.target].name} 쪽으로 가는 중`
           : '항구 쪽으로 가는 중',
-        sub: capeCue(free.weather, rel, openSea, capeLeg),
-        voyage: capeLeg,
+        sub: voyageCue(free.weather, rel, openSea, voyageLeg),
+        voyage: voyageLeg,
       }
     const km = (Math.hypot(dest.x - b.x, dest.z - b.z) * 0.1).toFixed(1)
     const heading = headingOf(b.yaw)
@@ -329,6 +365,14 @@ function noteFor(
     }
   }
   if (offshore) {
+    const region = farRegionOf(b)
+    const tip = region && NAV_TIPS[region]
+    if (region && tip)
+      return {
+        art: <SpotIcon id={region} />,
+        title: SPOTS[region].name,
+        sub: tip,
+      }
     const homeKm = (
       Math.hypot(SPOTS.home.x - b.x, SPOTS.home.z - b.z) * 0.1
     ).toFixed(1)
@@ -470,11 +514,11 @@ function familyNote(
   free: Free,
   family: FamilyInfo,
   stopped: boolean,
-  capeLeg: VoyageLeg | null,
+  voyageLeg: VoyageLeg | null,
 ): Note | null {
   const { destination, nearby } = free
   const { target } = family
-  const usual = noteFor(r, free, stopped, false, capeLeg)
+  const usual = noteFor(r, free, stopped, false, voyageLeg)
   if (destination && destination !== nearby)
     return usual && !stopped && destination === target
       ? { ...usual, title: `함께 ${usual.title}` }
@@ -579,24 +623,21 @@ function SpotList({
   doneSpots: readonly SpotId[]
   onVisit: (id: SpotId) => void
 }) {
-  const cape = SPOTS.cape
-  const capeKm = (Math.hypot(cape.x - boat.x, cape.z - boat.z) * 0.1).toFixed(1)
-  const capeTag =
-    free.nearby === 'cape' ? '먼바다 · 도착' : `먼바다 · ${capeKm} km`
+  const baySpots = SPOT_IDS.filter((id) => !isFarSpot(id))
   return (
     <div
       className="free-spots"
       role="group"
       aria-label={family ? '함께 갈 곳' : '가 볼 곳'}
     >
-      {SPOT_IDS.map((id) => {
+      {baySpots.map((id) => {
         const seen = id !== 'home' && free.seen.includes(id)
         const act = !family ? SPOT_ACTIVITY[id] : undefined
         const done = !!act && doneSpots.includes(id)
         const labelParts = [SPOTS[id].name]
-        if (id === 'cape') labelParts.push(capeTag)
         if (act) labelParts.push(act.tag)
-        const label = labelParts.join(' ') + (done ? ' · 완료' : seen ? ' · 가 봤어요' : '')
+        const label =
+          labelParts.join(' ') + (done ? ' · 완료' : seen ? ' · 가 봤어요' : '')
         return (
           <button
             type="button"
@@ -611,7 +652,6 @@ function SpotList({
           >
             <SpotIcon id={id} />
             <span>{SPOTS[id].name}</span>
-            {id === 'cape' && <small className="free-spot-far">{capeTag}</small>}
             {act && (
               <em
                 className="free-spot-act"
@@ -626,6 +666,55 @@ function SpotList({
           </button>
         )
       })}
+      <div className="free-spots-far" role="group" aria-label="먼바다">
+        {FAR_SPOT_IDS.map((id) => {
+          const spot = SPOTS[id]
+          const seen = free.seen.includes(id)
+          const act = !family ? SPOT_ACTIVITY[id] : undefined
+          const done = !!act && doneSpots.includes(id)
+          const km = (Math.hypot(spot.x - boat.x, spot.z - boat.z) * 0.1).toFixed(
+            1,
+          )
+          const distText = free.nearby === id ? '도착' : `${km} km`
+          const labelParts = [spot.name, `먼바다 · ${distText}`]
+          if (act) labelParts.push(act.tag)
+          const label =
+            labelParts.join(' ') +
+            (done ? ' · 완료' : seen ? ' · 가 봤어요' : '')
+          return (
+            <button
+              type="button"
+              key={id}
+              data-spot={id}
+              data-far="true"
+              data-seen={seen || undefined}
+              data-shared={family?.target === id || undefined}
+              aria-pressed={free.destination === id}
+              aria-label={label}
+              onClick={() => onVisit(id)}
+            >
+              <span className="free-spot-far-head">
+                <SpotIcon id={id} />
+                <span>{spot.name}</span>
+              </span>
+              <span className="free-spot-far-meta">
+                <small className="free-spot-far">{distText}</small>
+                {act && (
+                  <em
+                    className="free-spot-act"
+                    data-kind={act.kind}
+                    data-done={done || undefined}
+                    aria-hidden="true"
+                  >
+                    <ActivityIcon kind={act.kind} />
+                    {act.tag}
+                  </em>
+                )}
+              </span>
+            </button>
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -654,6 +743,7 @@ function ScopeButton({ free, act }: { free: Free; act: Act }) {
 
 export default function FreeSailUI({
   onShore,
+  hurry,
   r,
   free,
   helm,
@@ -673,6 +763,7 @@ export default function FreeSailUI({
   r: Rescue
   free: Free
   onShore: (active: boolean) => void
+  hurry: boolean
   // Present on a family voyage: boats[0] is ours and boats[1] is the other ship.
   family?: FamilyInfo
   reconnecting?: boolean
@@ -689,10 +780,15 @@ export default function FreeSailUI({
   act: Act
 }) {
   const calm = reduceFx || undefined
+  const allowed = family ? family.canHurry : canHurry(r)
+  const mine = family ? family.hurry?.[family.self] : hurry
+  const both = family ? family.hurry?.every(Boolean) : hurry
+  const requested = family?.hurry?.some(Boolean) && !both
+  const timeLabel = both ? '2배 끄기' : requested ? mine ? '요청 취소' : '2배 동의' : family ? '2배 요청' : '시간 2배'
   const { scope } = free
   const voyage = useVoyage(r, family)
   const { tracks, reporting } = useSearch(voyage, scope)
-  const capeLeg = useCapeLeg(voyage, r, free)
+  const voyageLeg = useVoyageLeg(voyage, r, free)
   const [prevVoyage, setPrevVoyage] = useState(voyage)
   const [doneSpots, setDoneSpots] = useState<SpotId[]>([])
   const [openActivity, setOpenActivity] = useState<SpotId | null>(null)
@@ -725,7 +821,7 @@ export default function FreeSailUI({
     if (
       chart &&
       chartScale === 'local' &&
-      (id === 'cape' ? !nearCape(b) : isOffshore(b))
+      (isFarSpot(id) ? !nearFarRegion(b, id) : isOffshore(b))
     ) {
       setChartScale('ocean')
     }
@@ -780,8 +876,8 @@ export default function FreeSailUI({
       : search && AidIcon
         ? { art: <AidIcon />, ...search }
         : family
-          ? (cue ?? familyNote(r, free, family, stopped, capeLeg))
-          : noteFor(r, free, stopped, fresh, capeLeg)
+          ? (cue ?? familyNote(r, free, family, stopped, voyageLeg))
+          : noteFor(r, free, stopped, fresh, voyageLeg)
   const atAnchor =
     !family &&
     !chart &&
@@ -855,7 +951,7 @@ export default function FreeSailUI({
             <b>{spec.name}</b>
             <span>
               <Navigation />
-              {knots} kn
+              {knots} kn{both ? ' · 시간 2배' : ''}
             </span>
             {family && <MateLine r={r} family={family} />}
           </div>
@@ -950,7 +1046,7 @@ export default function FreeSailUI({
           <div
             className="free-chart-scale"
             role="group"
-            aria-label="해도 보기 크기"
+            aria-label="해도 크기와 항해 시간"
           >
             <button
               type="button"
@@ -970,6 +1066,10 @@ export default function FreeSailUI({
               <ZoomOut />
               먼바다
             </button>
+            {allowed && (
+              <button type="button" className="free-hurry" aria-pressed={!!mine}
+                onClick={() => act('hurry', !mine)}>{timeLabel}</button>
+            )}
           </div>
           {say && !paused && !signals?.showing && (
             <div className="free-chart-say">

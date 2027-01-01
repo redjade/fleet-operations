@@ -1,7 +1,14 @@
 import type { ReactNode, SVGProps } from 'react'
 import type { SpotId } from './rescue'
 
-// West to east, so the list reads in the same order as the chart.
+export type FarSpotId = 'strait' | 'volcano' | 'cape'
+
+// West to east, bay places first, then the three far-ocean destinations.
+export const FAR_SPOT_IDS: readonly FarSpotId[] = ['strait', 'volcano', 'cape']
+
+export const isFarSpot = (id: SpotId): id is FarSpotId =>
+  id === 'cape' || id === 'strait' || id === 'volcano'
+
 export const SPOT_IDS: readonly SpotId[] = [
   'fishing',
   'light',
@@ -9,7 +16,7 @@ export const SPOT_IDS: readonly SpotId[] = [
   'home',
   'palms',
   'reef',
-  'cape',
+  ...FAR_SPOT_IDS,
 ]
 
 const SPOT_ART: Record<SpotId, ReactNode> = {
@@ -19,6 +26,22 @@ const SPOT_ART: Record<SpotId, ReactNode> = {
       <path d="M8.5 12a3.5 3.5 0 0 1 7 0" />
       <path d="M3 18.5c2.2-3.5 4.8-5.5 9-5.5s6.8 2 9 5.5" />
       <path d="M2 20.5q2.5-1.5 5 0t5 0t5 0t5 0" />
+    </>
+  ),
+  strait: (
+    <>
+      <path d="M2.5 15.5 5 5.5 9.5 10.5" />
+      <path d="M21.5 15.5 19 5.5 14.5 10.5" />
+      <circle cx="12" cy="6.5" r="1.5" />
+      <path d="M6.5 14.5h11M3.5 18h17" />
+      <path d="M2.5 21q2.4-1.3 4.8 0t4.7 0t4.8 0t4.7 0" />
+    </>
+  ),
+  volcano: (
+    <>
+      <path d="M3 19 8.5 9.5q3.5 2.2 7 0L21 19" />
+      <path d="M10.5 7.5c-.4-1.8.8-3 1.5-4M14.2 7.2c.6-1.4 1.8-2 2.8-2.2M7.8 7.2c-.5-1.2-1.4-1.8-2.3-2" />
+      <path d="M2 21q2.5-1.3 5 0t5 0t5 0t5 0" />
     </>
   ),
   reef: (

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { SOUTH_ISLANDS } from './regions'
 import { FAR_ISLAND, oceanHeight, SAIL_RANGE } from './ocean'
 import { REEF_ISLANDS, reefHeight } from './reef'
 import type { Rescue } from './rescue'
@@ -908,6 +909,12 @@ function openSeaFactor(ship: Boat, nearby: string | null): number {
   const aheadX = x + Math.cos(ship.yaw) * 34
   const aheadZ = z + Math.sin(ship.yaw) * 34
   const aheadClear = landNear(aheadX, aheadZ, 16) ? 0 : 1
+  if (z > 250) {
+    for (const isl of SOUTH_ISLANDS) {
+      const room = Math.hypot(x - isl.x, z - isl.z) - Math.max(isl.rx, isl.rz)
+      isle *= smooth((room - 42) / 44)
+    }
+  }
   return bay * harbor * reef * far * isle * aheadClear
 }
 
