@@ -107,7 +107,11 @@ function noteFor(
       title: stopped ? '잠깐 멈췄어요' : `${toward(spot.name)} 가는 중`,
       sub: stopped
         ? `출발을 누르면 ${toward(spot.name)} 가요`
-        : `${TURNS[turnIndex(rel)]} · ${km} km`,
+        : destination === 'reef' && b.z > -60
+          ? b.ship === 'asashio'
+            ? '얕은 샛길도 지날 수 있어요'
+            : '깊은 물길로 돌아가요'
+          : `${TURNS[turnIndex(rel)]} · ${km} km`,
     }
   }
   if (nearby)

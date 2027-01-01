@@ -406,8 +406,8 @@
 /* Places to visit, beside the chart */
 .free-spots {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 5px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: clamp(2px, 1vw, 5px);
   width: min(460px, 100%);
 }
 .free-spots button {
@@ -432,6 +432,7 @@
   color: #a3472b;
 }
 .free-spots span {
+  text-wrap: balance;
   display: grid;
   flex: 1;
   place-items: center;

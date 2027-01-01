@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Rescue, Route } from './rescue'
+import { createReefScene } from './reefScene'
 import { createScenery, random, smooth, WIND } from './scenery'
 import { createScoutPlanes } from './scoutPlanes'
 import { seaHeight, seaState, type Weather } from './sea'
@@ -768,6 +769,7 @@ export function createRescueScene(scene: T.Scene) {
   const craftAt = new T.Vector3()
   const scenery = createScenery(scene)
   const scouts = createScoutPlanes(scene)
+  const reef = createReefScene(scene)
 
   // The breakwater light, in the same place as buildHarbor() puts its lantern.
   const quayYaw = Math.atan2(-HARBOR_ANCHOR.x, -HARBOR_ANCHOR.z)
@@ -779,6 +781,7 @@ export function createRescueScene(scene: T.Scene) {
     if (!shown) return
     scenery.hide()
     scouts.hide()
+    reef.hide()
     made?.root.removeFromParent()
     shown = craftShown = false
     paths = null
@@ -860,9 +863,23 @@ export function createRescueScene(scene: T.Scene) {
         ripple: (x, z, size, alpha, phase) =>
           decals.push(RIPPLE, x, level(x, z), z, 0, size, size, alpha, phase),
       })
+      reef.update({
+        time: t,
+        dt,
+        weather,
+        dusk,
+        reduceFx,
+        eye,
+        halo,
+        glow: (p, size, color, alpha, pull) =>
+          glows.push(p, size, color, alpha, false, pull),
+        ripple: (x, z, size, alpha, phase) =>
+          decals.push(RIPPLE, x, level(x, z), z, 0, size, size, alpha, phase),
+      })
     } else {
       scenery.hide()
       scouts.hide()
+      reef.hide()
     }
 
     // Sea state on the two routes.

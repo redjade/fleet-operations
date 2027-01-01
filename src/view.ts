@@ -21,6 +21,7 @@ import {
 import { createDestroyerFx } from './destroyer'
 import { EYE, scopeFov, type Lookout } from './lookout'
 import { SPOTS, type Rescue } from './rescue'
+import { reefHeight } from './reef'
 import { createRescueScene } from './rescueScene'
 import {
   airstrikePosition,
@@ -850,11 +851,9 @@ export function view(
     for (let i = 2; i <= 14; i++) {
       const u = i / 14
       const flat = Math.sin(phi) * swing.radius * u
-      const h = terrainHeight(
-        'duel',
-        orbit.target.x + Math.sin(swing.theta) * flat,
-        orbit.target.z + Math.cos(swing.theta) * flat,
-      )
+      const x = orbit.target.x + Math.sin(swing.theta) * flat
+      const z = orbit.target.z + Math.cos(swing.theta) * flat
+      const h = Math.max(terrainHeight('duel', x, z), rescue?.free ? reefHeight(x, z) : 0)
       if (
         h > 0.4 &&
         h + clearance > orbit.target.y + 1.5 + Math.cos(phi) * swing.radius * u

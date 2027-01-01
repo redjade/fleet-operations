@@ -9,6 +9,7 @@ import {
 import { SPOTS, type Point, type Rescue, type Route, type SpotId } from './rescue'
 import { Flight, RadarSweep, SearchMarks } from './SearchAids'
 import { SPOT_IDS, SpotIcon } from './spots'
+import { REEF_ISLANDS } from './reef'
 
 const LIMIT = arenaLimit('duel')
 const SHEET = LIMIT + 8
@@ -21,7 +22,8 @@ const line = (pts: Point[]) =>
   pts.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(' ')
 
 // The same shoreline the 3D island and the collision test use, scaled about its centre.
-const ISLANDS = DUEL_ISLANDS.map((isl) => {
+const FREE_ISLANDS = [...DUEL_ISLANDS, ...REEF_ISLANDS]
+const ISLANDS = FREE_ISLANDS.map((isl) => {
   const shore = islandContour(isl, 72)
   const ring = (k: number) =>
     shore
@@ -174,7 +176,24 @@ const Paper = memo(function Paper({
           />
         ))}
 
-      {ISLANDS.map((isl, i) => (
+      {!places && (
+        <g>
+          <text x={84} y={-198} className="rsq-map-label" letterSpacing={3}>
+            산호초 군도
+          </text>
+          <path
+            d="M58 -81 Q112 -105 167 -90 Q191 -44 142 -40 T58 -81Z"
+            fill="#79d0c4" fillOpacity={0.34} stroke="#328278" strokeDasharray="2 5"
+          />
+          {[-54, -82].map((z) => (
+            <g key={z} transform={`translate(0 ${z})`}>
+              <circle cx={106.5} r={3.6} fill="#0a735d" />
+              <path d="M125.5 -4 l-4 8 h8Z" fill="#ab4435" />
+            </g>
+          ))}
+        </g>
+      )}
+      {(places ? ISLANDS.slice(0, DUEL_ISLANDS.length) : ISLANDS).map((isl, i) => (
         <g key={i} strokeLinejoin="round">
           <polygon
             points={isl.deep}
@@ -353,7 +372,7 @@ const COMPASS: Box = [148, -220, 204, -144]
 
 // Everything on the free-sail chart that the other ship's name must not cover.
 function takenBoxes(own: Point, scope: Scope, flag: Point | null): Box[] {
-  const boxes = [COMPASS, around(own, 22)]
+  const boxes: Box[] = [COMPASS, around(own, 22), [14, -218, 148, -184]]
   if (flag) boxes.push([flag.x - 11, flag.z - 25, flag.x + 17, flag.z + 11])
   for (const id of SPOT_IDS) {
     const spot = SPOTS[id]
@@ -586,7 +605,7 @@ export default function RescueChart({
       if (choosing === 'return') return
     }
     if (Math.abs(p.x) > LIMIT || Math.abs(p.z) > LIMIT) return
-    const land = DUEL_ISLANDS.some(
+    const land = (free ? FREE_ISLANDS : DUEL_ISLANDS).some(
       (isl) => islandEval(isl, p.x, p.z).normDist <= 1,
     )
     setMark((old) => ({ ...p, land, key: (old?.key ?? 0) + 1 }))

@@ -28,11 +28,12 @@ import {
   type Subject,
   type Watch,
 } from './lookout'
+import { REEF_ISLANDS } from './reef'
 
 export type RescueShip = 'iowa' | 'bismarck'
 export type Route = 'inner' | 'outer'
 export type Point = { x: number; z: number }
-export type SpotId = 'palms' | 'gulls' | 'fishing' | 'light' | 'home'
+export type SpotId = 'palms' | 'gulls' | 'fishing' | 'light' | 'reef' | 'home'
 
 // Present only on a free voyage, which stays in phase 'search' throughout.
 export type FreeSail = {
@@ -143,13 +144,26 @@ export const SPOTS: Record<SpotId, Point & { name: string; tip: string }> = {
     name: '등대',
     tip: '등대는 배들에게 섬이 어디 있는지 불빛으로 알려 줘요.',
   },
+  reef: {
+    x: 116,
+    z: -154,
+    name: '거북바위',
+    tip: '거북이 등껍질처럼 둥근 바위섬이 맑은 산호초 바다에 떠 있어요.',
+  },
   home: {
     ...HOME,
     name: '항구',
     tip: '방파제가 파도를 막아 주어서 항구 안은 잔잔해요.',
   },
 }
-const SPOT_IDS: readonly SpotId[] = ['palms', 'gulls', 'fishing', 'light', 'home']
+const SPOT_IDS: readonly SpotId[] = [
+  'palms',
+  'gulls',
+  'fishing',
+  'light',
+  'reef',
+  'home',
+]
 const MARKS = createMarks(SPOTS.fishing, SPOTS.light)
 
 const COURSES: Record<Route, readonly [number, number][]> = {
@@ -189,6 +203,9 @@ const SAFE = 20
 const HARD = 18.5
 // A planned leg stays valid with a little drift, so tight marks cannot stall.
 const TRACK = 19.2
+// Shallow-draft destroyers only need ~11 units around the reef islands, letting
+// Asashio take the central pass while larger ships keep full 18.5+ clearance.
+const REEF_SLACK = 7.5
 const EDGE = 206
 const CRAFT_KEEP = 6
 const CRAFT_ROOM = 8
@@ -219,28 +236,57 @@ const QUAY = (() => {
   }
 })()
 
+type Obstacle = Point & { moored?: Point & { radius: number }; chart?: Chart }
+type ReefMode = 'none' | 'deep' | 'shallow'
+
 const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 const isRoute = (v: unknown): v is Route => v === 'inner' || v === 'outer'
+const reefMode = (r: Rescue): ReefMode =>
+  !r.free ? 'none' : r.ship === 'asashio' ? 'shallow' : 'deep'
+
+function islandRoom(
+  isl: (typeof DUEL_ISLANDS)[number],
+  x: number,
+  z: number,
+): number {
+  const ev = islandEval(isl, x, z)
+  return (ev.r - ev.shoreRadius) * Math.min(isl.rx, isl.rz)
+}
 
 // Approximate distance from a point to the nearest solid shore or quay.
-function shoreRoom(x: number, z: number): number {
+function shoreRoom(x: number, z: number, reef: ReefMode = 'none'): number {
   let room = Math.hypot(x - QUAY.x, z - QUAY.z) - QUAY.r
-  for (const isl of DUEL_ISLANDS) {
-    const ev = islandEval(isl, x, z)
-    room = Math.min(room, (ev.r - ev.shoreRadius) * Math.min(isl.rx, isl.rz))
+  for (const isl of DUEL_ISLANDS) room = Math.min(room, islandRoom(isl, x, z))
+  if (reef !== 'none') {
+    const slack = reef === 'shallow' ? REEF_SLACK : 0
+    for (const isl of REEF_ISLANDS) {
+      if (Math.abs(x - isl.x) > 55 || Math.abs(z - isl.z) > 55) continue
+      room = Math.min(room, islandRoom(isl, x, z) + slack)
+    }
   }
   return room
 }
 
 // Same measure with the map edge and, if given, a small boat lying still.
-function clearance(x: number, z: number, avoid: Point | null): number {
+function clearance(
+  x: number,
+  z: number,
+  avoid: Obstacle | null,
+  reef: ReefMode = 'none',
+): number {
   let room = Math.min(
-    shoreRoom(x, z),
+    shoreRoom(x, z, reef),
     SAFE + EDGE - Math.max(Math.abs(x), Math.abs(z)),
   )
   if (avoid)
     room = Math.min(room, Math.hypot(x - avoid.x, z - avoid.z) - CRAFT_KEEP)
+  if (avoid?.moored)
+    room = Math.min(
+      room,
+      Math.hypot(x - avoid.moored.x, z - avoid.moored.z) -
+        (avoid.moored.radius - SAFE),
+    )
   return room
 }
 
@@ -249,16 +295,18 @@ function lineClear(
   a: Point,
   b: Point,
   need: number,
-  avoid: Point | null,
+  avoid: Obstacle | null,
+  reef: ReefMode = 'none',
 ): boolean {
   const n = Math.max(1, Math.ceil(dist(a, b) / 2))
-  let prev = clearance(a.x, a.z, avoid)
+  let prev = clearance(a.x, a.z, avoid, reef)
   for (let i = 1; i <= n; i++) {
     const u = i / n
     const room = clearance(
       a.x + (b.x - a.x) * u,
       a.z + (b.z - a.z) * u,
       avoid,
+      reef,
     )
     if (room < need && room < prev - 0.05) return false
     prev = room
@@ -266,15 +314,19 @@ function lineClear(
   return prev >= need
 }
 
-function freePoint(p: Point, avoid: Point | null): Point {
+function freePoint(
+  p: Point,
+  avoid: Obstacle | null,
+  reef: ReefMode = 'none',
+): Point {
   const x = clamp(p.x, EDGE - 1.5),
     z = clamp(p.z, EDGE - 1.5)
-  if (clearance(x, z, avoid) >= SAFE + 1) return { x, z }
+  if (clearance(x, z, avoid, reef) >= SAFE + 1) return { x, z }
   for (let radius = 2; radius <= 140; radius += 2) {
     for (let i = 0; i < 36; i++) {
       const a = (i / 36) * Math.PI * 2
       const q = { x: x + Math.cos(a) * radius, z: z + Math.sin(a) * radius }
-      if (clearance(q.x, q.z, avoid) >= SAFE + 1) return q
+      if (clearance(q.x, q.z, avoid, reef) >= SAFE + 1) return q
     }
   }
   return { ...BERTH }
@@ -292,7 +344,7 @@ function findVantage(spot: Point): Vantage {
       const a = (i / 36) * Math.PI * 2
       const x = spot.x + Math.cos(a) * radius,
         z = spot.z + Math.sin(a) * radius
-      if (clearance(x, z, SPOTS.fishing) < SAFE + 1) continue
+      if (clearance(x, z, SPOTS.fishing, 'deep') < SAFE + 1) continue
       // A few rings past the closest one let the ship stop on its own side.
       if (!marks.length) last = radius + 8
       marks.push({ x, z })
@@ -306,65 +358,144 @@ const VANTAGES: Record<SpotId, Vantage> = {
   gulls: findVantage(SPOTS.gulls),
   fishing: findVantage(SPOTS.fishing),
   light: findVantage(SPOTS.light),
+  reef: findVantage(SPOTS.reef),
   home: { marks: [BERTH], near: HARBOR_ZONE.r },
 }
 
 type Chart = { nodes: Point[]; cost: number[][] }
-// One chart per boat position to avoid: CRAFT, SPOTS.fishing or none.
-const charts = new Map<Point | null, Chart>()
+// One chart per avoided boat and reef clearance regime.
+const charts = new Map<string, Chart>()
+
+const chartKey = (avoid: Obstacle | null, reef: ReefMode) =>
+  `${avoid ? `${avoid.x},${avoid.z}` : 'none'}:${reef}`
 
 // Rings of safe water around each obstacle, linked wherever a hull can pass.
-function chartFor(avoid: Point | null): Chart {
-  const known = charts.get(avoid)
+function chartFor(avoid: Obstacle | null, reef: ReefMode = 'none'): Chart {
+  const key = chartKey(avoid, reef)
+  const known = avoid?.moored ? avoid.chart : charts.get(key)
   if (known) return known
-  const nodes: Point[] = []
+  // Reuse the static chart for a temporary obstruction. Only legs to
+  // new turning points need a fresh survey of every island.
+  const base = avoid?.moored ? chartFor(SPOTS.fishing, reef) : null
+  const kept: number[] = []
+  if (base && avoid?.moored)
+    base.nodes.forEach((p, i) => {
+      if (dist(p, avoid.moored!) >= avoid.moored!.radius + 1) kept.push(i)
+    })
+  const nodes: Point[] = base ? kept.map((i) => base.nodes[i]) : []
   const add = (x: number, z: number) => {
-    if (clearance(x, z, avoid) >= SAFE + 1) nodes.push({ x, z })
+    if (clearance(x, z, avoid, reef) >= SAFE + 1) nodes.push({ x, z })
   }
-  for (const isl of DUEL_ISLANDS) {
-    for (let i = 0; i < 24; i++) {
-      const c = Math.cos((i / 24) * Math.PI * 2),
-        s = Math.sin((i / 24) * Math.PI * 2)
-      let radius = 90
-      while (
-        radius > 20 &&
-        shoreRoom(isl.x + c * (radius - 1), isl.z + s * (radius - 1)) >= SAFE + 4
-      )
-        radius--
-      add(isl.x + c * radius, isl.z + s * radius)
+  if (!base) {
+    for (const isl of DUEL_ISLANDS) {
+      for (let i = 0; i < 24; i++) {
+        const c = Math.cos((i / 24) * Math.PI * 2),
+          s = Math.sin((i / 24) * Math.PI * 2)
+        let radius = 90
+        while (
+          radius > 20 &&
+          shoreRoom(isl.x + c * (radius - 1), isl.z + s * (radius - 1), reef) >=
+            SAFE + 4
+        )
+          radius--
+        add(isl.x + c * radius, isl.z + s * radius)
+      }
+    }
+    if (reef !== 'none') {
+      const slack = reef === 'shallow' ? REEF_SLACK : 0
+      for (const isl of REEF_ISLANDS) {
+        const start = Math.min(isl.rx, isl.rz)
+        for (let i = 0; i < 16; i++) {
+          const c = Math.cos((i / 16) * Math.PI * 2),
+            s = Math.sin((i / 16) * Math.PI * 2)
+          // Step outward from this island alone so nearby cays do not hide
+          // safe nodes facing a narrow passage.
+          let radius = start
+          while (
+            radius < 90 &&
+            islandRoom(isl, isl.x + c * radius, isl.z + s * radius) + slack <
+              SAFE + 2.5
+          )
+            radius++
+          add(isl.x + c * radius, isl.z + s * radius)
+        }
+      }
+      for (let i = 0; i < REEF_ISLANDS.length; i++)
+        for (let j = i + 1; j < REEF_ISLANDS.length; j++)
+          add(
+            (REEF_ISLANDS[i].x + REEF_ISLANDS[j].x) * 0.5,
+            (REEF_ISLANDS[i].z + REEF_ISLANDS[j].z) * 0.5,
+          )
+    }
+    if (avoid) {
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2
+        add(avoid.x + Math.cos(a) * 31, avoid.z + Math.sin(a) * 31)
+      }
     }
   }
-  if (avoid) {
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2
-      add(avoid.x + Math.cos(a) * 31, avoid.z + Math.sin(a) * 31)
+  if (avoid?.moored) {
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 10) * Math.PI
+      const radius = avoid.moored.radius + 5
+      add(
+        avoid.moored.x + Math.cos(a) * radius,
+        avoid.moored.z + Math.sin(a) * radius,
+      )
     }
   }
   const cost = nodes.map(() => nodes.map(() => Infinity))
   for (let i = 0; i < nodes.length; i++)
-    for (let j = i + 1; j < nodes.length; j++)
-      if (lineClear(nodes[i], nodes[j], SAFE, avoid))
-        cost[i][j] = cost[j][i] = dist(nodes[i], nodes[j])
+    for (let j = i + 1; j < nodes.length; j++) {
+      const p = nodes[i],
+        q = nodes[j]
+      if (base && avoid?.moored && j < kept.length) {
+        const span = base.cost[kept[i]][kept[j]]
+        if (!Number.isFinite(span) || span === 0) continue
+        const { x, z, radius } = avoid.moored
+        const u = Math.max(
+          0,
+          Math.min(
+            1,
+            ((x - p.x) * (q.x - p.x) + (z - p.z) * (q.z - p.z)) / (span * span),
+          ),
+        )
+        if (
+          Math.hypot(p.x + (q.x - p.x) * u - x, p.z + (q.z - p.z) * u - z) <
+          radius
+        )
+          continue
+        cost[i][j] = cost[j][i] = span
+      } else if (lineClear(p, q, SAFE, avoid, reef)) {
+        cost[i][j] = cost[j][i] = dist(p, q)
+      }
+    }
   const chart = { nodes, cost }
-  charts.set(avoid, chart)
+  if (avoid?.moored) avoid.chart = chart
+  else charts.set(key, chart)
   return chart
 }
 
 // Shortest safe course from a to b, excluding a. b must be free water.
-function planCourse(a: Point, b: Point, avoid: Point | null): Point[] {
+function planCourse(
+  a: Point,
+  b: Point,
+  avoid: Obstacle | null,
+  reef: ReefMode = 'none',
+): Point[] {
   const lead: Point[] = []
   let from = a
-  if (clearance(a.x, a.z, avoid) < SAFE) {
-    from = freePoint(a, avoid)
+  if (clearance(a.x, a.z, avoid, reef) < SAFE) {
+    from = freePoint(a, avoid, reef)
     lead.push(from)
   }
-  if (lineClear(from, b, SAFE, avoid)) return [...lead, { ...b }]
-  const { nodes, cost } = chartFor(avoid)
+  if (lineClear(from, b, SAFE, avoid, reef)) return [...lead, { ...b }]
+  const { nodes, cost } = chartFor(avoid, reef)
   const best = nodes.map((n) =>
-    lineClear(from, n, SAFE, avoid) ? dist(from, n) : Infinity,
+    lineClear(from, n, SAFE, avoid, reef) ? dist(from, n) : Infinity,
   )
   const finish = nodes.map((n) =>
-    lineClear(n, b, SAFE, avoid) ? dist(n, b) : Infinity,
+    lineClear(n, b, SAFE, avoid, reef) ? dist(n, b) : Infinity,
   )
   const prev = nodes.map(() => -1)
   const done = nodes.map(() => false)
@@ -412,7 +543,10 @@ function buildPath(route: Route): Point[] {
           (3 * b - a - 3 * c + d) * t * t * t)
       path.push(
         freePoint(
-          { x: curve(p0.x, p1.x, p2.x, p3.x), z: curve(p0.z, p1.z, p2.z, p3.z) },
+          {
+            x: curve(p0.x, p1.x, p2.x, p3.x),
+            z: curve(p0.z, p1.z, p2.z, p3.z),
+          },
           CRAFT,
         ),
       )
@@ -573,8 +707,35 @@ const adrift = (r: Rescue) =>
   r.phase === 'depart' || r.phase === 'search' || r.phase === 'signal'
 
 // The boat lying still that the ship must steer around, if any.
-const hazard = (r: Rescue): Point | null =>
-  r.free ? SPOTS.fishing : adrift(r) ? CRAFT : null
+const moorings = new WeakMap<Rescue, Obstacle>()
+const hazard = (r: Rescue): Obstacle | null =>
+  r.free ? (moorings.get(r) ?? SPOTS.fishing) : adrift(r) ? CRAFT : null
+
+// A stationary partner may block a whole channel. Keep the detour local
+// to this voyage, separate from the shared charts and the wire snapshot.
+export function avoidMoored(r: Rescue, other: Point | null, radius: number) {
+  const b = r.world.boats[0]
+  const dest = r.nav.dest
+  if (!other || !dest || r.nav.mode === 'idle') {
+    moorings.delete(r)
+    return
+  }
+  const old = moorings.get(r)
+  radius = Math.min(radius, Math.max(1, dist(dest, other) - 1))
+  if (
+    old?.moored &&
+    dist(old.moored, other) < 1 &&
+    old.moored.radius === radius
+  )
+    return
+  const obstacle = {
+    ...SPOTS.fishing,
+    moored: { x: other.x, z: other.z, radius },
+  }
+  moorings.set(r, obstacle)
+  const next = r.nav.queue[0]
+  if (next && !lineClear(b, next, SAFE, obstacle, reefMode(r))) steer(r, dest)
+}
 
 function syncGoal(r: Rescue) {
   const { nav } = r
@@ -592,11 +753,11 @@ function steer(r: Rescue, dest: Point) {
   nav.mode = 'manual'
   nav.halted = null
   nav.dest = dest
-  nav.queue = planCourse(r.world.boats[0], dest, hazard(r))
+  nav.queue = planCourse(r.world.boats[0], dest, hazard(r), reefMode(r))
 }
 
 function sailTo(r: Rescue, point: Point) {
-  let dest = freePoint(point, hazard(r))
+  let dest = freePoint(point, hazard(r), reefMode(r))
   // Any tap at the harbor while escorting means bringing everyone in.
   if (
     r.phase === 'escort' &&
@@ -730,24 +891,24 @@ function toWorld(r: Rescue, x: number, z: number): Point {
   return { x: b.x + x * c - z * s, z: b.z + x * s + z * c }
 }
 
-function trimQueue(r: Rescue, avoid: Point | null) {
+function trimQueue(r: Rescue, avoid: Obstacle | null, reef: ReefMode) {
   const { nav } = r
   const b = r.world.boats[0]
   while (nav.queue.length > 1) {
     const [p, q] = nav.queue
     const passed = (q.x - p.x) * (b.x - p.x) + (q.z - p.z) * (b.z - p.z) > 0
     if (!passed && dist(b, p) > LOOK_AHEAD) break
-    if (!lineClear(b, q, TRACK, avoid)) break
+    if (!lineClear(b, q, TRACK, avoid, reef)) break
     nav.queue.shift()
   }
   if (
     nav.queue.length &&
     r.world.time >= nav.replanAt &&
-    !lineClear(b, nav.queue[0], TRACK, avoid)
+    !lineClear(b, nav.queue[0], TRACK, avoid, reef)
   ) {
     nav.replanAt = r.world.time + 0.6
     nav.queue = [
-      ...planCourse(b, nav.queue[0], avoid),
+      ...planCourse(b, nav.queue[0], avoid, reef),
       ...nav.queue.slice(1),
     ]
   }
@@ -759,9 +920,10 @@ function stepShip(r: Rescue, dt: number) {
   const stat = SHIP_STATS[b.ship]
   const sea = weatherParams(r.world.weather)
   const avoid = hazard(r)
+  const reef = reefMode(r)
   let wantSpeed = 0,
     wantTurn = 0
-  trimQueue(r, avoid)
+  trimQueue(r, avoid, reef)
   const target = nav.queue[0]
   if (target) {
     const d = dist(b, target)
@@ -776,8 +938,7 @@ function stepShip(r: Rescue, dt: number) {
       nav.mode = 'idle'
       nav.dest = null
     } else {
-      const turnLimit =
-        (0.06 + 0.028 * b.speed) * stat.turnMult * sea.turnMult
+      const turnLimit = (0.06 + 0.028 * b.speed) * stat.turnMult * sea.turnMult
       wantTurn = clamp(error * 0.35, turnLimit)
       wantSpeed =
         TELEGRAPH[r.speed] *
@@ -798,7 +959,10 @@ function stepShip(r: Rescue, dt: number) {
       if (r.phase === 'escort') {
         if (dist(b, HOME) < 48) wantSpeed = Math.min(wantSpeed, 1.7)
         if (r.slow)
-          wantSpeed = Math.min(wantSpeed, r.gap > WAIT_GAP ? 0 : CRAFT_SWELL * 0.5)
+          wantSpeed = Math.min(
+            wantSpeed,
+            r.gap > WAIT_GAP ? 0 : CRAFT_SWELL * 0.5,
+          )
       }
       if (!avoid) {
         const c = toLocal(r, r.craft)
@@ -814,15 +978,12 @@ function stepShip(r: Rescue, dt: number) {
   // Never carry more way than can be taken off before shoaling water.
   const cos = Math.cos(b.yaw),
     sin = Math.sin(b.yaw)
-  const here = clearance(b.x, b.z, avoid)
+  const here = clearance(b.x, b.z, avoid, reef)
   const reach = (b.speed * b.speed) / (2 * BRAKE) + 8
   for (let s = 2; s <= reach; s += 2) {
-    const room = clearance(b.x + cos * s, b.z + sin * s, avoid)
+    const room = clearance(b.x + cos * s, b.z + sin * s, avoid, reef)
     if (room < HARD + 0.4 && room < here) {
-      wantSpeed = Math.min(
-        wantSpeed,
-        Math.sqrt(2 * BRAKE * Math.max(0, s - 3)),
-      )
+      wantSpeed = Math.min(wantSpeed, Math.sqrt(2 * BRAKE * Math.max(0, s - 3)))
       break
     }
   }
@@ -832,10 +993,7 @@ function stepShip(r: Rescue, dt: number) {
   b.speed = Math.max(
     0,
     oldSpeed +
-      clamp(
-        wantSpeed - oldSpeed,
-        dt * (wantSpeed > oldSpeed ? THRUST : BRAKE),
-      ),
+      clamp(wantSpeed - oldSpeed, dt * (wantSpeed > oldSpeed ? THRUST : BRAKE)),
   )
   b.yawRate += (wantTurn - oldRate) * (1 - Math.exp(-dt / HELM_RESPONSE))
   if (!target && Math.abs(b.yawRate) < 0.0005) b.yawRate = 0
@@ -844,7 +1002,7 @@ function stepShip(r: Rescue, dt: number) {
   const nx = b.x + travel * Math.cos(b.yaw + turn / 2),
     nz = b.z + travel * Math.sin(b.yaw + turn / 2)
   b.yaw += turn
-  const room = clearance(nx, nz, avoid)
+  const room = clearance(nx, nz, avoid, reef)
   if (room < HARD && room < here - 0.01) {
     b.speed = 0
   } else {
@@ -901,8 +1059,7 @@ function stepCraft(r: Rescue, dt: number) {
     if (nav.slip.length > 1 && dist(craft, nav.slip[0]) < 3.5) nav.slip.shift()
     aim = nav.slip[0]
     const d = dist(craft, aim)
-    want =
-      nav.slip.length === 1 && d < 2 ? 0 : Math.min(1.5, 0.35 + d * 0.16)
+    want = nav.slip.length === 1 && d < 2 ? 0 : Math.min(1.5, 0.35 + d * 0.16)
   } else if (lineClear(craft, b, CRAFT_ROOM, null)) {
     nav.wake = []
     if (local.x < -stat.halfL + 3) {
@@ -939,7 +1096,9 @@ function stepCraft(r: Rescue, dt: number) {
 
   want = Math.max(0, Math.min(top, want))
   if (aim) {
-    const error = wrap(Math.atan2(aim.z - craft.z, aim.x - craft.x) - craft.heading)
+    const error = wrap(
+      Math.atan2(aim.z - craft.z, aim.x - craft.x) - craft.heading,
+    )
     if (want > 0.05 || nav.craftSpeed > 0.05)
       craft.heading = wrap(craft.heading + clamp(error * 1.2, CRAFT_TURN) * dt)
     want *= Math.max(0.12, Math.cos(error))
@@ -976,9 +1135,7 @@ function stepMooring(r: Rescue, dt: number) {
   const { nav } = r
   const b = r.world.boats[0]
   const moored =
-    nav.queue.length === 0 &&
-    b.speed < 0.05 &&
-    dist(b, HOME) <= HARBOR_ZONE.r
+    nav.queue.length === 0 && b.speed < 0.05 && dist(b, HOME) <= HARBOR_ZONE.r
   if (!moored) {
     nav.slip = null
     nav.moored = 0
@@ -1018,11 +1175,7 @@ function inSight(r: Rescue): boolean {
   for (let i = 1; i < n; i++) {
     const u = i / n
     if (
-      isLand(
-        'duel',
-        b.x + (r.craft.x - b.x) * u,
-        b.z + (r.craft.z - b.z) * u,
-      )
+      isLand('duel', b.x + (r.craft.x - b.x) * u, b.z + (r.craft.z - b.z) * u)
     )
       return false
   }
@@ -1062,6 +1215,7 @@ export function stepRescue(r: Rescue, dt: number): void {
   }
   if (r.free) {
     lookAround(r, r.free)
+    if (!r.nav.dest) moorings.delete(r)
   } else {
     r.visible = inSight(r)
     updatePhase(r)

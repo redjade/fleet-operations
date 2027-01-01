@@ -6,6 +6,7 @@ import {
   type ShipClass,
   type Weather,
 } from './sim'
+import { reefHeight } from './reef'
 
 // The captain's telescope and the two search aids of a free voyage.
 
@@ -102,10 +103,13 @@ export function scopeFov(zoom: 2 | 4, aspect: number): number {
   return (Math.atan(half) * 360) / Math.PI
 }
 
+const groundHeight = (x: number, z: number) =>
+  Math.max(terrainHeight('duel', x, z), reefHeight(x, z))
+
 // Heights follow the 3D models: the wheelhouse of the boat and the lamp of the
 // lighthouse, 15.15 above the ground it stands on.
 export function createMarks(fishing: Point, light: Point): Marks {
-  const ground = terrainHeight('duel', light.x, light.z)
+  const ground = groundHeight(light.x, light.z)
   return {
     fishing: { x: fishing.x, z: fishing.z, y: 1.1, low: 0, high: 3, half: 2.4 },
     light: {
@@ -153,8 +157,7 @@ function hillBetween(from: Point, mark: Mark): boolean {
   const n = Math.ceil(bearing(from, mark).range / 2)
   for (let i = 1; i < n; i++) {
     const u = i / n
-    const ground = terrainHeight(
-      'duel',
+    const ground = groundHeight(
       from.x + (mark.x - from.x) * u,
       from.z + (mark.z - from.z) * u,
     )
@@ -449,7 +452,7 @@ function planeAt(
   const climb = smooth(t / 3) * smooth((span - t) / 3.5)
   const cruise = 0.8 + (21 + index * 3) * climb
   const floor = Math.max(
-    terrainHeight('duel', at.x, at.z) * 1.3,
+    groundHeight(at.x, at.z) * 1.3,
     ...SUBJECTS.map(
       (id) =>
         (marks[id].high + 6) *
