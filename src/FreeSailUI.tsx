@@ -1,4 +1,12 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  Suspense,
+  lazy,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import {
   CloudFog,
   CloudLightning,
@@ -45,8 +53,9 @@ import {
   searchNote,
   useSearch,
 } from './SearchAids'
+import type { FishZone } from './fishBook'
 import { SHIP_SPECS } from './ship'
-import { ShoreActivity } from './ShoreActivity'
+import { ShoreActivity, type ShoreActivityKind } from './ShoreActivity'
 import { RestDialog, SignalButton, SignalTray, useSignals } from './Signals'
 import { SHIP_STATS, type Boat, type Weather } from './sim'
 import { SPOTS, type Point, type Rescue, type SpotId } from './rescue'
@@ -58,22 +67,83 @@ import {
   type FarSpotId,
 } from './spots'
 
+const LazyFishing = lazy(() => import('./Fishing'))
+
 type Act = (k: string, v?: unknown) => void
 type Free = NonNullable<Rescue['free']>
-type ActivityKind = 'fish' | 'treasure' | 'rescue'
+type ActivityKind = 'fish' | ShoreActivityKind
 type ActivityMeta = {
   kind: ActivityKind
   action: string
   tag: string
 }
+type OpenActivity = {
+  spot: FishZone
+  kind: ActivityKind
+}
 
-const SPOT_ACTIVITY: Partial<Record<SpotId, ActivityMeta>> = {
-  fishing: { kind: 'fish', action: '낚시하기', tag: '낚시' },
-  gulls: { kind: 'fish', action: '낚시하기', tag: '낚시' },
+const FISH_ACTIVITY: ActivityMeta = {
+  kind: 'fish',
+  action: '낚시하기',
+  tag: '낚시',
+}
+
+const SPOT_SPECIAL_ACTIVITY: Partial<Record<SpotId, ActivityMeta>> = {
   palms: { kind: 'treasure', action: '상륙 탐험', tag: '탐험' },
   cape: { kind: 'treasure', action: '상륙 탐험', tag: '탐험' },
   reef: { kind: 'rescue', action: '해군 구조', tag: '구조' },
   light: { kind: 'rescue', action: '해군 구조', tag: '구조' },
+}
+
+function isFishZone(id: SpotId): id is FishZone {
+  return id !== 'home'
+}
+
+function activitiesForSpot(id: SpotId): readonly ActivityMeta[] {
+  if (!isFishZone(id)) return []
+  const special = SPOT_SPECIAL_ACTIVITY[id]
+  return special ? [special, FISH_ACTIVITY] : [FISH_ACTIVITY]
+}
+
+function activityKey(spot: SpotId, kind: ActivityKind) {
+  return `${spot}:${kind}`
+}
+
+function FishingLoadingFallback({
+  place,
+  onClose,
+}: {
+  place: string
+  onClose: () => void
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [onClose])
+
+  return (
+    <div
+      className="free-fish-loading"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${place} 선상 낚시 준비 중`}
+    >
+      <div className="free-fish-loading-card">
+        <b>{place} · 선상 낚시</b>
+        <span>낚시 화면을 준비하고 있어요...</span>
+        <button type="button" onClick={onClose}>
+          닫기
+        </button>
+      </div>
+    </div>
+  )
 }
 
 const NAV_TIPS: Partial<Record<SpotId, string>> = {
@@ -613,14 +683,14 @@ function SpotList({
   boat,
   family,
   homeward,
-  doneSpots,
+  doneActivities,
   onVisit,
 }: {
   free: Free
   boat: Boat
   family?: FamilyInfo
   homeward: boolean
-  doneSpots: readonly SpotId[]
+  doneActivities: readonly string[]
   onVisit: (id: SpotId) => void
 }) {
   const baySpots = SPOT_IDS.filter((id) => !isFarSpot(id))
@@ -632,12 +702,20 @@ function SpotList({
     >
       {baySpots.map((id) => {
         const seen = id !== 'home' && free.seen.includes(id)
-        const act = !family ? SPOT_ACTIVITY[id] : undefined
-        const done = !!act && doneSpots.includes(id)
+        const acts = !family ? activitiesForSpot(id) : []
+        const primary = acts[0]
+        const secondary = acts[1]
+        const primaryDone =
+          !!primary && doneActivities.includes(activityKey(id, primary.kind))
+        const secondaryDone =
+          !!secondary &&
+          doneActivities.includes(activityKey(id, secondary.kind))
+        const anyDone = primaryDone || secondaryDone
         const labelParts = [SPOTS[id].name]
-        if (act) labelParts.push(act.tag)
+        if (acts.length) labelParts.push(acts.map((a) => a.tag).join(' · '))
         const label =
-          labelParts.join(' ') + (done ? ' · 완료' : seen ? ' · 가 봤어요' : '')
+          labelParts.join(' ') +
+          (anyDone ? ' · 완료' : seen ? ' · 가 봤어요' : '')
         return (
           <button
             type="button"
@@ -650,17 +728,26 @@ function SpotList({
             aria-label={label}
             onClick={() => onVisit(id)}
           >
-            <SpotIcon id={id} />
-            <span>{SPOTS[id].name}</span>
-            {act && (
+            {secondary && (
               <em
-                className="free-spot-act"
-                data-kind={act.kind}
-                data-done={done || undefined}
+                className="free-spot-fish-pip"
+                data-done={secondaryDone || undefined}
                 aria-hidden="true"
               >
-                <ActivityIcon kind={act.kind} />
-                {act.tag}
+                <ActivityIcon kind={secondary.kind} />
+              </em>
+            )}
+            <SpotIcon id={id} />
+            <span>{SPOTS[id].name}</span>
+            {primary && (
+              <em
+                className="free-spot-act"
+                data-kind={primary.kind}
+                data-done={primaryDone || undefined}
+                aria-hidden="true"
+              >
+                <ActivityIcon kind={primary.kind} />
+                {primary.tag}
               </em>
             )}
           </button>
@@ -670,17 +757,25 @@ function SpotList({
         {FAR_SPOT_IDS.map((id) => {
           const spot = SPOTS[id]
           const seen = free.seen.includes(id)
-          const act = !family ? SPOT_ACTIVITY[id] : undefined
-          const done = !!act && doneSpots.includes(id)
+          const acts = !family ? activitiesForSpot(id) : []
+          const primary = acts[0]
+          const secondary = acts[1]
+          const primaryDone =
+            !!primary && doneActivities.includes(activityKey(id, primary.kind))
+          const secondaryDone =
+            !!secondary &&
+            doneActivities.includes(activityKey(id, secondary.kind))
+          const anyDone = primaryDone || secondaryDone
           const km = (Math.hypot(spot.x - boat.x, spot.z - boat.z) * 0.1).toFixed(
             1,
           )
           const distText = free.nearby === id ? '도착' : `${km} km`
           const labelParts = [spot.name, distText]
-          if (act) labelParts.push(act.tag)
+          if (acts.length) labelParts.push(acts.map((a) => a.tag).join(' · '))
           const label =
-            labelParts.join(' ') + ' · 먼바다' +
-            (done ? ' · 완료' : seen ? ' · 가 봤어요' : '')
+            labelParts.join(' ') +
+            ' · 먼바다' +
+            (anyDone ? ' · 완료' : seen ? ' · 가 봤어요' : '')
           return (
             <button
               type="button"
@@ -699,15 +794,25 @@ function SpotList({
               </span>
               <span className="free-spot-far-meta">
                 <small className="free-spot-far">{distText}</small>
-                {act && (
+                {primary && (
                   <em
                     className="free-spot-act"
-                    data-kind={act.kind}
-                    data-done={done || undefined}
+                    data-kind={primary.kind}
+                    data-done={primaryDone || undefined}
                     aria-hidden="true"
                   >
-                    <ActivityIcon kind={act.kind} />
-                    {act.tag}
+                    <ActivityIcon kind={primary.kind} />
+                    {primary.tag}
+                  </em>
+                )}
+                {secondary && (
+                  <em
+                    className="free-spot-act is-compact"
+                    data-kind={secondary.kind}
+                    data-done={secondaryDone || undefined}
+                    aria-hidden="true"
+                  >
+                    <ActivityIcon kind={secondary.kind} />
                   </em>
                 )}
               </span>
@@ -790,11 +895,11 @@ export default function FreeSailUI({
   const { tracks, reporting } = useSearch(voyage, scope)
   const voyageLeg = useVoyageLeg(voyage, r, free)
   const [prevVoyage, setPrevVoyage] = useState(voyage)
-  const [doneSpots, setDoneSpots] = useState<SpotId[]>([])
-  const [openActivity, setOpenActivity] = useState<SpotId | null>(null)
+  const [doneActivities, setDoneActivities] = useState<string[]>([])
+  const [openActivity, setOpenActivity] = useState<OpenActivity | null>(null)
   if (voyage !== prevVoyage) {
     setPrevVoyage(voyage)
-    setDoneSpots([])
+    setDoneActivities([])
     setOpenActivity(null)
   }
   if (family && openActivity) setOpenActivity(null)
@@ -891,22 +996,48 @@ export default function FreeSailUI({
     !r.goal &&
     Math.abs(b.speed) < 0.5
   const anchorSpot = atAnchor ? free.nearby : null
-  const anchorActivity = anchorSpot ? (SPOT_ACTIVITY[anchorSpot] ?? null) : null
-  const anchorDone = !!anchorSpot && doneSpots.includes(anchorSpot)
-  const openMeta = openActivity ? SPOT_ACTIVITY[openActivity] : undefined
+  const anchorZone = anchorSpot && isFishZone(anchorSpot) ? anchorSpot : null
+  const anchorActivities = anchorZone ? activitiesForSpot(anchorZone) : []
+  const anchorDone =
+    !!anchorZone &&
+    anchorActivities.some((a) =>
+      doneActivities.includes(activityKey(anchorZone, a.kind)),
+    )
+  const markDone = (spot: FishZone, kind: ActivityKind) => {
+    const key = activityKey(spot, kind)
+    setDoneActivities((prev) => (prev.includes(key) ? prev : [...prev, key]))
+  }
   const activityModal =
-    !family && openActivity && openMeta ? (
-      <ShoreActivity
-        kind={openMeta.kind}
-        place={SPOTS[openActivity].name}
-        reduceFx={reduceFx}
-        variant={openActivity === 'palms' || openActivity === 'fishing' ? 1 : 0}
-        onComplete={() => {
-          const spot = openActivity
-          setDoneSpots((prev) => (prev.includes(spot) ? prev : [...prev, spot]))
-        }}
-        onClose={() => setOpenActivity(null)}
-      />
+    !family && openActivity ? (
+      openActivity.kind === 'fish' ? (
+        <Suspense
+          fallback={
+            <FishingLoadingFallback
+              place={SPOTS[openActivity.spot].name}
+              onClose={() => setOpenActivity(null)}
+            />
+          }
+        >
+          <LazyFishing
+            zone={openActivity.spot}
+            place={SPOTS[openActivity.spot].name}
+            weather={free.weather}
+            dusk={free.dusk}
+            reduceFx={reduceFx}
+            onComplete={() => markDone(openActivity.spot, 'fish')}
+            onClose={() => setOpenActivity(null)}
+          />
+        </Suspense>
+      ) : (
+        <ShoreActivity
+          kind={openActivity.kind}
+          place={SPOTS[openActivity.spot].name}
+          reduceFx={reduceFx}
+          variant={openActivity.spot === 'palms' ? 1 : 0}
+          onComplete={() => markDone(openActivity.spot, openActivity.kind)}
+          onClose={() => setOpenActivity(null)}
+        />
+      )
     ) : null
   const say = cue && news.found ? cue : (search ?? cue)
   // Everything is found and our ship has not been sent home yet.
@@ -1130,7 +1261,7 @@ export default function FreeSailUI({
                   boat={b}
                   family={family}
                   homeward={homeward}
-                  doneSpots={doneSpots}
+                  doneActivities={doneActivities}
                   onVisit={visit}
                 />
               ) : (
@@ -1139,7 +1270,8 @@ export default function FreeSailUI({
                     {note && (
                       <div
                         className="rsq-card free-note"
-                        data-action={anchorActivity?.kind}
+                        data-action={anchorActivities[0]?.kind}
+                        data-dual={anchorActivities.length > 1 || undefined}
                       >
                         {note.art}
                         <div className="free-note-body">
@@ -1152,7 +1284,7 @@ export default function FreeSailUI({
                               </span>
                             )}
                           </div>
-                          {!anchorActivity && (
+                          {anchorActivities.length === 0 && (
                             <span>
                               {note.voyage && !stopped && dolphinGreeting(r) &&
                               (free.weather === 'clear' || free.weather === 'fog')
@@ -1183,17 +1315,60 @@ export default function FreeSailUI({
                           )}
                           {scope.scan >= 0 && <SearchBar scan={scope.scan} />}
                         </div>
-                        {anchorActivity && anchorSpot && (
+                        {anchorZone && anchorActivities.length === 1 && (
                           <button
                             type="button"
                             className="free-act-btn"
-                            data-activity={anchorActivity.kind}
-                            data-done={anchorDone || undefined}
-                            onClick={() => setOpenActivity(anchorSpot)}
+                            data-activity={anchorActivities[0].kind}
+                            data-done={
+                              doneActivities.includes(
+                                activityKey(
+                                  anchorZone,
+                                  anchorActivities[0].kind,
+                                ),
+                              ) || undefined
+                            }
+                            onClick={() =>
+                              setOpenActivity({
+                                spot: anchorZone,
+                                kind: anchorActivities[0].kind,
+                              })
+                            }
                           >
-                            <ActivityIcon kind={anchorActivity.kind} />
-                            {anchorActivity.action}
+                            <ActivityIcon kind={anchorActivities[0].kind} />
+                            {anchorActivities[0].action}
                           </button>
+                        )}
+                        {anchorZone && anchorActivities.length > 1 && (
+                          <div className="free-act-group">
+                            {anchorActivities.map((meta, idx) => {
+                              const done = doneActivities.includes(
+                                activityKey(anchorZone, meta.kind),
+                              )
+                              return (
+                                <button
+                                  type="button"
+                                  key={meta.kind}
+                                  className={
+                                    idx === 0
+                                      ? 'free-act-btn'
+                                      : 'free-act-btn is-secondary'
+                                  }
+                                  data-activity={meta.kind}
+                                  data-done={done || undefined}
+                                  onClick={() =>
+                                    setOpenActivity({
+                                      spot: anchorZone,
+                                      kind: meta.kind,
+                                    })
+                                  }
+                                >
+                                  <ActivityIcon kind={meta.kind} />
+                                  {meta.action}
+                                </button>
+                              )
+                            })}
+                          </div>
                         )}
                       </div>
                     )}

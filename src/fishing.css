@@ -1,0 +1,918 @@
+/* Full-viewport immersive 3D fishing HUD.
+   Isolated inside a body portal with .fish-* classes and restrained nautical styling.
+   Keeps center viewport clear for bobber (~48%x48%) and landed fish (50%x42%, middle 60% width). */
+
+.fish-root {
+  --f-ink: #f4ecd8;
+  --f-muted: #b6ccd7;
+  --f-glass: rgba(8, 26, 39, 0.8);
+  --f-glass-strong: rgba(7, 23, 35, 0.9);
+  --f-border: rgba(236, 221, 192, 0.24);
+  --f-brass: #e9bb5d;
+  --f-brass-bright: #f5cd79;
+  --f-brass-ink: #271506;
+  --f-jade: #64c7b3;
+  --f-coral: #df6c59;
+
+  position: fixed;
+  inset: 0;
+  z-index: 230;
+  overflow: hidden;
+  background: #071b29;
+  color: var(--f-ink);
+  font-family: 'Malgun Gothic', system-ui, -apple-system, sans-serif;
+  word-break: keep-all;
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.fish-root *,
+.fish-root *::before,
+.fish-root *::after {
+  box-sizing: border-box;
+}
+
+.fish-dialog {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+
+/* Full-bleed 3D canvas layer */
+.fish-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.fish-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Graceful fallback sea backdrop when WebGL is unavailable */
+.fish-fallback-backdrop {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(180deg, #1b4259 0%, #2f6579 44%, #103247 45%, #071c2b 100%);
+}
+
+.fish-root[data-dusk] .fish-fallback-backdrop {
+  background: linear-gradient(180deg, #27324b 0%, #7d594e 44%, #183044 45%, #081826 100%);
+}
+
+.fish-fallback-horizon {
+  position: absolute;
+  inset: 44.5% 0 auto 0;
+  height: 2px;
+  background: rgba(244, 236, 216, 0.28);
+}
+
+.fish-fallback-sea {
+  position: absolute;
+  inset: 45% 0 0 0;
+  background: radial-gradient(circle at 50% 10%, rgba(114, 186, 194, 0.16), transparent 65%);
+}
+
+/* Overlay HUD frame: top tools + open center + bottom controls */
+.fish-hud {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 100%;
+  height: 100%;
+  padding:
+    max(10px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
+  pointer-events: none;
+}
+
+/* Explicit button reset inside portal */
+.fish-root button {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 13px;
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.2;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  text-align: center;
+  white-space: nowrap;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    transform 0.12s ease,
+    opacity 0.15s ease;
+}
+
+.fish-root button svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+}
+
+.fish-root button:focus-visible {
+  outline: 2.5px solid var(--f-brass-bright);
+  outline-offset: 2px;
+}
+
+.fish-root button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.fish-root button:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+/* Top header bar */
+.fish-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  width: min(1080px, 100%);
+  margin: 0 auto;
+}
+
+.fish-place-card {
+  min-width: 0;
+  padding: 7px 13px;
+  border: 1px solid var(--f-border);
+  border-radius: 14px;
+  background: var(--f-glass);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+
+.fish-eyebrow {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--f-brass);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fish-root .fish-place-name {
+  margin: 1px 0 0;
+  padding: 0;
+  border: 0;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--f-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fish-top-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.fish-root .fish-tool-btn {
+  border: 1px solid var(--f-border);
+  background: var(--f-glass);
+  color: var(--f-ink);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.fish-root .fish-tool-btn:hover:not(:disabled) {
+  border-color: rgba(233, 187, 93, 0.58);
+  background: rgba(15, 44, 63, 0.9);
+}
+
+.fish-root .fish-atlas-btn {
+  border-color: rgba(233, 187, 93, 0.42);
+}
+
+.fish-root .fish-atlas-btn svg {
+  color: var(--f-brass);
+}
+
+.fish-root .fish-exit-btn:hover:not(:disabled) {
+  border-color: rgba(223, 108, 89, 0.72);
+  background: rgba(88, 34, 30, 0.85);
+}
+
+/* WebGL fallback notice banner */
+.fish-fallback-banner {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(520px, 100%);
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid rgba(233, 187, 93, 0.45);
+  border-radius: 12px;
+  background: var(--f-glass-strong);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--f-ink);
+  pointer-events: auto;
+}
+
+.fish-fallback-banner span {
+  flex: 1;
+  min-width: 0;
+}
+
+.fish-root .fish-retry-btn {
+  flex: none;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid rgba(233, 187, 93, 0.55);
+  background: rgba(233, 187, 93, 0.16);
+  color: var(--f-brass-bright);
+  font-size: 12.5px;
+}
+
+/* Compact restrained help sheet */
+.fish-help-card {
+  position: absolute;
+  top: calc(max(10px, env(safe-area-inset-top)) + 58px);
+  right: max(12px, env(safe-area-inset-right));
+  z-index: 6;
+  width: min(360px, calc(100% - 24px));
+  max-height: calc(100% - 140px);
+  overflow-y: auto;
+  padding: 13px 15px;
+  border: 1px solid rgba(233, 187, 93, 0.45);
+  border-radius: 16px;
+  background: var(--f-glass-strong);
+  box-shadow: 0 18px 44px rgba(2, 12, 20, 0.62);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  pointer-events: auto;
+}
+
+.fish-help-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.fish-help-ver {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--f-brass);
+}
+
+.fish-help-head h3 {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--f-ink);
+}
+
+.fish-root .fish-help-close {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 1px solid var(--f-border);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--f-ink);
+}
+
+.fish-help-list {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--f-muted);
+}
+
+.fish-help-list strong {
+  color: var(--f-ink);
+}
+
+.fish-help-list kbd,
+.fish-key-hint {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid rgba(244, 236, 216, 0.32);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+/* Bottom control / result dock */
+.fish-bottom {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  margin-top: auto;
+  pointer-events: none;
+}
+
+.fish-control-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: min(440px, 100%);
+  padding: 11px 13px;
+  border: 1px solid var(--f-border);
+  border-radius: 18px;
+  background: var(--f-glass);
+  box-shadow: 0 14px 36px rgba(2, 12, 20, 0.45);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+
+.fish-control-dock[data-bite] {
+  border-color: rgba(245, 205, 121, 0.78);
+  box-shadow:
+    0 14px 36px rgba(2, 12, 20, 0.5),
+    0 0 0 1px rgba(245, 205, 121, 0.25);
+}
+
+.fish-control-dock[data-tension='high'] {
+  border-color: rgba(223, 108, 89, 0.76);
+}
+
+.fish-status-line {
+  margin: 0;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.38;
+  color: var(--f-ink);
+}
+
+.fish-control-dock[data-bite] .fish-status-line {
+  color: var(--f-brass-bright);
+}
+
+.fish-control-dock[data-tension='high'] .fish-status-line {
+  color: #ffb4a6;
+}
+
+/* Reel progress and line tension meters */
+.fish-meters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.fish-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fish-meter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--f-muted);
+}
+
+.fish-meter-head em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  color: var(--f-ink);
+}
+
+.fish-meter-head em[data-band='safe'] {
+  color: var(--f-jade);
+}
+
+.fish-meter-head em[data-band='taut'] {
+  color: var(--f-brass-bright);
+}
+
+.fish-meter-head em[data-band='high'] {
+  color: #ff9c8a;
+}
+
+.fish-meter-track {
+  position: relative;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.fish-meter-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  transform-origin: 0 50%;
+  will-change: transform;
+}
+
+.fish-meter-fill.is-progress {
+  background: linear-gradient(90deg, #56b9a6, #8de2cf);
+}
+
+.fish-meter-fill.is-tension[data-band='safe'] {
+  background: linear-gradient(90deg, #50b6a2, #7ad7c4);
+}
+
+.fish-meter-fill.is-tension[data-band='taut'] {
+  background: linear-gradient(90deg, #d79e3b, #f3c66a);
+}
+
+.fish-meter-fill.is-tension[data-band='high'] {
+  background: linear-gradient(90deg, #d86452, #f18c7b);
+}
+
+/* Primary single touch/keyboard fishing action button */
+.fish-root .fish-main-btn {
+  width: 100%;
+  min-height: 50px;
+  padding: 10px 16px;
+  border: 1px solid rgba(255, 232, 180, 0.48);
+  border-radius: 13px;
+  background: linear-gradient(180deg, var(--f-brass-bright), var(--f-brass));
+  color: var(--f-brass-ink);
+  font-size: 16px;
+  font-weight: 900;
+  touch-action: none;
+}
+
+.fish-root .fish-main-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, #fae09b, #f0c56c);
+}
+
+.fish-root .fish-main-btn[data-phase='cast'],
+.fish-root .fish-main-btn[data-phase='wait'] {
+  border-color: var(--f-border);
+  background: rgba(20, 52, 72, 0.86);
+  color: var(--f-ink);
+}
+
+.fish-root .fish-main-btn[data-phase='bite'] {
+  border-color: #fff0c4;
+  box-shadow: 0 0 0 2px rgba(245, 205, 121, 0.32);
+}
+
+.fish-root .fish-main-btn[data-holding] {
+  transform: translateY(1px) scale(0.99);
+}
+
+.fish-root .fish-main-btn[data-band='high'] {
+  border-color: rgba(255, 198, 188, 0.72);
+  background: linear-gradient(180deg, #e58270, #cc5b48);
+  color: #fff8f4;
+}
+
+.fish-main-btn .fish-key-hint {
+  margin-left: 4px;
+  border-color: rgba(39, 21, 6, 0.24);
+  background: rgba(39, 21, 6, 0.12);
+  color: inherit;
+}
+
+.fish-main-btn[data-band='high'] .fish-key-hint {
+  border-color: rgba(255, 248, 244, 0.35);
+  background: rgba(255, 248, 244, 0.14);
+}
+
+/* Landed catch result card (anchored cleanly below center 50%x42% fish zone) */
+.fish-result-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(500px, 100%);
+  padding: 13px 15px;
+  border: 1px solid rgba(233, 187, 93, 0.55);
+  border-radius: 18px;
+  background: var(--f-glass-strong);
+  box-shadow: 0 18px 44px rgba(2, 12, 20, 0.58);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  pointer-events: auto;
+}
+
+.fish-result-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fish-result-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fish-species-name {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 900;
+  line-height: 1.2;
+  color: var(--f-ink);
+}
+
+.fish-length-badge {
+  flex: none;
+  padding: 3px 10px;
+  border: 1px solid rgba(233, 187, 93, 0.5);
+  border-radius: 999px;
+  background: rgba(233, 187, 93, 0.16);
+  font-size: 15px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--f-brass-bright);
+  white-space: nowrap;
+}
+
+.fish-species-hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--f-muted);
+}
+
+.fish-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 2px 0 0;
+  padding: 7px 10px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.fish-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.fish-stats dt {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--f-muted);
+}
+
+.fish-stats dd {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--f-ink);
+  white-space: nowrap;
+}
+
+.fish-save-warn {
+  margin: 0;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(223, 108, 89, 0.18);
+  border: 1px solid rgba(223, 108, 89, 0.42);
+  font-size: 12px;
+  line-height: 1.35;
+  color: #ffd1c7;
+}
+
+.fish-result-actions {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 8px;
+}
+
+.fish-root .fish-btn-primary {
+  min-height: 46px;
+  padding: 9px 14px;
+  border: 1px solid rgba(255, 232, 180, 0.48);
+  border-radius: 13px;
+  background: linear-gradient(180deg, var(--f-brass-bright), var(--f-brass));
+  color: var(--f-brass-ink);
+  font-size: 15px;
+  font-weight: 900;
+}
+
+.fish-root .fish-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #fae09b, #f0c56c);
+}
+
+.fish-root .fish-btn-secondary {
+  min-height: 46px;
+  padding: 9px 12px;
+  border: 1px solid var(--f-border);
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--f-ink);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.fish-root .fish-btn-secondary:hover:not(:disabled) {
+  border-color: rgba(233, 187, 93, 0.55);
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* Atlas overlay layer sits above the entire fishing HUD */
+.fish-atlas-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: auto;
+}
+
+/* Narrow portrait (320x568 and small phones) */
+@media (max-width: 420px) {
+  .fish-hud {
+    padding:
+      max(8px, env(safe-area-inset-top))
+      max(8px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom))
+      max(8px, env(safe-area-inset-left));
+  }
+
+  .fish-top {
+    gap: 6px;
+  }
+
+  .fish-place-card {
+    padding: 5px 9px;
+    border-radius: 12px;
+  }
+
+  .fish-eyebrow {
+    font-size: 10px;
+    letter-spacing: 0;
+  }
+
+  .fish-root .fish-place-name {
+    font-size: 15px;
+  }
+
+  .fish-top-tools {
+    gap: 5px;
+  }
+
+  .fish-tool-label,
+  .fish-atlas-prefix {
+    display: none;
+  }
+
+  .fish-root .fish-icon-btn,
+  .fish-root .fish-exit-btn {
+    width: 44px;
+    padding: 0;
+  }
+
+  .fish-root .fish-atlas-btn {
+    padding: 8px 9px;
+    font-size: 13px;
+  }
+
+  .fish-control-dock {
+    gap: 7px;
+    padding: 9px 10px;
+    border-radius: 15px;
+  }
+
+  .fish-status-line {
+    font-size: 13px;
+  }
+
+  .fish-root .fish-main-btn {
+    min-height: 46px;
+    font-size: 15px;
+  }
+
+  .fish-key-hint {
+    display: none;
+  }
+
+  .fish-result-card {
+    gap: 8px;
+    padding: 10px 11px;
+    border-radius: 15px;
+  }
+
+  .fish-species-name {
+    font-size: 18px;
+  }
+
+  .fish-length-badge {
+    font-size: 13.5px;
+    padding: 2px 8px;
+  }
+
+  .fish-species-hint {
+    font-size: 12px;
+  }
+
+  .fish-stats {
+    padding: 6px 8px;
+  }
+
+  .fish-stats dd {
+    font-size: 13px;
+  }
+
+  .fish-result-actions {
+    gap: 6px;
+  }
+
+  .fish-root .fish-btn-primary,
+  .fish-root .fish-btn-secondary {
+    min-height: 44px;
+    padding: 8px 8px;
+    font-size: 13.5px;
+  }
+}
+
+/* Short landscape (e.g. 667x375): ultra-compact top & bottom so center 50%x42% and 48%x48% stay completely open */
+@media (max-height: 460px) {
+  .fish-hud {
+    padding:
+      max(6px, env(safe-area-inset-top))
+      max(10px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom))
+      max(10px, env(safe-area-inset-left));
+  }
+
+  .fish-place-card {
+    padding: 4px 10px;
+    border-radius: 11px;
+  }
+
+  .fish-eyebrow {
+    font-size: 10px;
+  }
+
+  .fish-root .fish-place-name {
+    font-size: 15px;
+  }
+
+  .fish-root .fish-tool-btn {
+    min-height: 44px;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+
+  .fish-control-dock {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 12px;
+    width: min(580px, 100%);
+    padding: 8px 11px;
+    border-radius: 14px;
+  }
+
+  .fish-status-line {
+    text-align: left;
+    font-size: 13px;
+  }
+
+  .fish-meters {
+    grid-column: 1;
+    gap: 8px;
+  }
+
+  .fish-root .fish-main-btn {
+    grid-column: 2;
+    grid-row: 1 / -1;
+    width: auto;
+    min-width: 136px;
+    min-height: 46px;
+    padding: 8px 14px;
+    font-size: 14.5px;
+  }
+
+  .fish-result-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(170px, 0.9fr);
+    align-items: center;
+    gap: 8px 12px;
+    width: min(620px, 100%);
+    padding: 8px 12px;
+    border-radius: 14px;
+  }
+
+  .fish-result-main {
+    gap: 4px;
+  }
+
+  .fish-species-name {
+    font-size: 17px;
+  }
+
+  .fish-length-badge {
+    font-size: 13px;
+    padding: 2px 8px;
+  }
+
+  .fish-species-hint {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: 11.5px;
+    line-height: 1.3;
+  }
+
+  .fish-stats {
+    margin-top: 0;
+    padding: 4px 8px;
+  }
+
+  .fish-stats dt {
+    font-size: 10px;
+  }
+
+  .fish-stats dd {
+    font-size: 12.5px;
+  }
+
+  .fish-result-actions {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+
+  .fish-root .fish-btn-primary,
+  .fish-root .fish-btn-secondary {
+    min-height: 44px;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+}
+
+/* Smallest portrait header (e.g. 320x568) - hide eyebrow so full zone name fits (version remains in help) */
+@media (max-width: 380px) {
+  .fish-eyebrow {
+    display: none;
+  }
+
+  .fish-place-card {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 6px 10px;
+  }
+
+  .fish-root .fish-place-name {
+    margin: 0;
+    font-size: 15px;
+  }
+}
+
+/* Reduced motion */
+.fish-root[data-calm],
+.fish-root[data-calm] * {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fish-root,
+  .fish-root * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

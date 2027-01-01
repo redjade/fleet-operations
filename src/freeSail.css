@@ -418,6 +418,30 @@
 .free .free-note[data-action] {
   padding: 8px 10px 8px 11px;
 }
+.free .free-note[data-dual] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 7px 9px;
+  width: 100%;
+  padding: 8px 10px;
+}
+.free .free-note[data-dual] > svg {
+  width: 28px;
+  height: 28px;
+}
+.free .free-act-group {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+}
+.free .free-act-group .free-act-btn {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 8px;
+}
 .free .free-act-btn {
   display: inline-flex;
   align-items: center;
@@ -438,6 +462,14 @@
 .free .free-act-btn:hover:enabled {
   background: #ffd57d;
 }
+.free .free-act-btn.is-secondary {
+  color: #f4ecd8;
+  background: #1b4d61;
+  border: 1px solid #9de2f266;
+}
+.free .free-act-btn.is-secondary:hover:enabled {
+  background: #246179;
+}
 .free .free-act-btn[data-done] {
   color: #e9f6f3;
   background: #1c4c5c;
@@ -450,6 +482,50 @@
   flex: none;
   width: 18px;
   height: 18px;
+}
+
+/* Lazy-loaded fishing fallback overlay */
+.free-fish-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 230;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(7, 25, 38, 0.9);
+  pointer-events: auto;
+}
+.free-fish-loading-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(300px, 100%);
+  padding: 18px 20px;
+  border: 1px solid #f8edd540;
+  border-radius: 16px;
+  background: #0b2638;
+  color: #f4ecd8;
+  text-align: center;
+}
+.free-fish-loading-card b {
+  font-size: 16px;
+}
+.free-fish-loading-card span {
+  font-size: 13px;
+  color: #bfd4df;
+}
+.free-fish-loading-card button {
+  margin-top: 4px;
+  min-width: 84px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid #f8edd54d;
+  border-radius: 12px;
+  background: #ffffff14;
+  color: #f4ecd8;
+  font-weight: 800;
 }
 .free-voyage-prog {
   display: flex;
@@ -573,6 +649,40 @@
   height: 11px;
   color: currentColor;
 }
+.free-spots button .free-spot-act.is-compact {
+  padding: 1px 3px;
+}
+.free-spots button .free-spot-fish-pip {
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #0d3247bf;
+  color: #9de2f2;
+  font-style: normal;
+}
+.free-spots button .free-spot-fish-pip[data-done] {
+  background: #12776f80;
+  color: #8fe0c8;
+}
+.free-spots button .free-spot-fish-pip svg {
+  width: 10px;
+  height: 10px;
+  color: currentColor;
+}
+.free-spots button[aria-pressed='true'] .free-spot-fish-pip {
+  background: #0b25361a;
+  color: #1c5a70;
+}
+.free-spots button[aria-pressed='true'] .free-spot-fish-pip[data-done] {
+  background: #12776f24;
+  color: #12776f;
+}
 .free-spots button[data-seen]::after {
   content: '✓';
   position: absolute;
@@ -626,13 +736,14 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   max-width: 100%;
 }
 .free-spots .free-spot-far {
   font-size: 11px;
   font-weight: 700;
   line-height: 1.2;
+  letter-spacing: 0;
   color: #ffd98c;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -776,6 +887,25 @@
     grid-column: 1 / -1;
     width: 100%;
   }
+  .free .free-note[data-dual] .free-act-group {
+    gap: 5px;
+  }
+  .free .free-note[data-dual] .free-act-group .free-act-btn {
+    grid-column: auto;
+    gap: 4px;
+    padding: 6px 6px;
+    font-size: 13px;
+  }
+  .free .free-note[data-dual] .free-act-group .free-act-btn svg {
+    width: 15px;
+    height: 15px;
+  }
+  .free-spots > button {
+    font-size: 12px;
+  }
+  .free-spots .free-spots-far button .free-spot-act.is-compact {
+    display: none;
+  }
 }
 @media (max-width: 380px) {
   .free .rsq-dock {
@@ -784,8 +914,11 @@
   .free .rsq-dock .rsq-stop {
     min-width: 52px;
   }
-  .free-spots button {
-    font-size: 12px;
+  .free-spots > button {
+    font-size: 11.5px;
+  }
+  .free-spots > button > span {
+    letter-spacing: -0.02em;
   }
   .free-spots button > svg {
     width: 21px;
@@ -805,6 +938,9 @@
   }
   .free-spots .free-spot-far-head span {
     font-size: 12px;
+  }
+  .free-spots .free-spot-far {
+    font-size: 10.5px;
   }
   .free .free-chart-scale button {
     gap: 4px;
@@ -842,15 +978,36 @@
   .free-voyage-track {
     min-width: 56px;
   }
+  .free-spots {
+    gap: 2px;
+  }
+  .free-spots > button {
+    padding: 8px 1px 6px;
+    font-size: 10.5px;
+  }
+  .free-spots > button > span {
+    letter-spacing: -0.04em;
+  }
   .free-spots button .free-spot-act {
     padding: 1px 3px;
     font-size: 9.5px;
   }
+  .free-spots button .free-spot-act svg {
+    width: 10px;
+    height: 10px;
+  }
+  .free-spots-far {
+    gap: 3px;
+  }
+  .free-spots .free-spots-far button {
+    padding: 5px 2px;
+  }
   .free-spots .free-spot-far {
-    font-size: 10.5px;
+    font-size: 10px;
+    letter-spacing: -0.02em;
   }
   .free-spots .free-spot-far-meta {
-    gap: 3px;
+    gap: 2px;
   }
 }
 /* Small charts are drawn at well under full size, so the names grow. */
@@ -921,6 +1078,22 @@
     padding: 6px 10px;
     font-size: 13px;
   }
+  .free:not([data-chart]) .free-note[data-dual] {
+    gap: 5px 7px;
+    padding: 6px 8px;
+  }
+  .free:not([data-chart]) .free-note[data-dual] .free-act-group {
+    gap: 5px;
+  }
+  .free:not([data-chart]) .free-note[data-dual] .free-act-btn {
+    gap: 4px;
+    padding: 6px 6px;
+    font-size: 12.5px;
+  }
+  .free:not([data-chart]) .free-note[data-dual] .free-act-btn svg {
+    width: 15px;
+    height: 15px;
+  }
   .free:not([data-chart]) .free-deck {
     width: min(360px, 54%);
   }
@@ -929,6 +1102,10 @@
   }
   .free:not([data-chart]) .rsq-card.free-note {
     width: fit-content;
+    max-width: 100%;
+  }
+  .free:not([data-chart]) .rsq-card.free-note[data-dual] {
+    width: 100%;
   }
   /* Slimmer side buttons leave every speed at least 44 px in the same dock. */
   .free:not([data-chart]) .rsq-dock {
@@ -939,6 +1116,11 @@
   }
   .free:not([data-chart]) .rsq-speed button {
     min-width: 44px;
+  }
+}
+@media (min-aspect-ratio: 5/4) and (max-width: 640px) {
+  .free-spots .free-spots-far button .free-spot-act.is-compact {
+    display: none;
   }
 }
 
