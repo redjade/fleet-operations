@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import {
   CloudFog,
   CloudLightning,
@@ -19,6 +19,8 @@ import {
   Sunset,
   Telescope,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react'
 import {
   FamilyMenu,
@@ -28,7 +30,8 @@ import {
   withSubject,
   type FamilyInfo,
 } from './FamilyUI'
-import RescueChart from './RescueChart'
+import RescueChart, { isOffshore, type ChartScale } from './RescueChart'
+import { FAR_ISLAND } from './ocean'
 import { PauseCard, SpeedDial, TURNS, turnIndex, type Helm } from './RescueUI'
 import { ScopePanel, ScopeSight } from './ScopeView'
 import {
@@ -42,7 +45,7 @@ import {
 import { SHIP_SPECS } from './ship'
 import { RestDialog, SignalButton, SignalTray, useSignals } from './Signals'
 import { SHIP_STATS, type Boat, type Weather } from './sim'
-import { SPOTS, type Point, type Rescue } from './rescue'
+import { SPOTS, type Point, type Rescue, type SpotId } from './rescue'
 import { SPOT_IDS, SpotIcon } from './spots'
 
 type Act = (k: string, v?: unknown) => void
@@ -60,6 +63,27 @@ function toward(name: string) {
   const final = (name.charCodeAt(name.length - 1) - 0xac00) % 28
   return name + (final === 0 || final === 8 ? '로' : '으로')
 }
+
+const HEADINGS = [
+  '동쪽',
+  '남동쪽',
+  '남쪽',
+  '남서쪽',
+  '서쪽',
+  '북서쪽',
+  '북쪽',
+  '북동쪽',
+] as const
+
+const headingOf = (yaw: number) =>
+  HEADINGS[((Math.round(yaw / (Math.PI / 4)) % 8) + 8) % 8]
+
+const inOpenSea = (p: Point) =>
+  Math.hypot(p.x, p.z) > 280 &&
+  Math.hypot(p.x - FAR_ISLAND.x, p.z - FAR_ISLAND.z) > 260
+
+const nearCape = (p: Point) =>
+  Math.hypot(p.x - FAR_ISLAND.x, p.z - FAR_ISLAND.z) < 220
 
 function bearing(b: Boat, p: Point) {
   const d = Math.atan2(p.z - b.z, p.x - b.x) - b.yaw
@@ -91,6 +115,9 @@ function noteFor(
   fresh: boolean,
 ): Note | null {
   const { destination, nearby } = free
+  const b = r.world.boats[0]
+  const offshore = isOffshore(b)
+  const openSea = inOpenSea(b)
   if (fresh)
     return {
       art: <Compass />,
@@ -99,9 +126,9 @@ function noteFor(
     }
   if (destination && destination !== nearby) {
     const spot = SPOTS[destination]
-    const b = r.world.boats[0]
     const rel = bearing(b, spot)
     const km = (Math.hypot(spot.x - b.x, spot.z - b.z) * 0.1).toFixed(1)
+    const heading = headingOf(b.yaw)
     return {
       art: <Bearing rel={rel} />,
       title: stopped ? '잠깐 멈췄어요' : `${toward(spot.name)} 가는 중`,
@@ -111,7 +138,11 @@ function noteFor(
           ? b.ship === 'asashio'
             ? '얕은 샛길도 지날 수 있어요'
             : '깊은 물길로 돌아가요'
-          : `${TURNS[turnIndex(rel)]} · ${km} km`,
+          : openSea
+            ? `먼바다 · ${heading} · ${km} km`
+            : offshore || destination === 'cape'
+              ? `${TURNS[turnIndex(rel)]} · ${heading} · ${km} km`
+              : `${TURNS[turnIndex(rel)]} · ${km} km`,
     }
   }
   if (nearby)
@@ -123,10 +154,33 @@ function noteFor(
   if (stopped)
     return {
       art: <Compass />,
-      title: '잠깐 멈췄어요',
-      sub: '출발을 누르면 이어서 가요',
+      title: offshore ? '먼바다에 멈췄어요' : '잠깐 멈췄어요',
+      sub: r.goal
+        ? '출발을 누르면 이어서 가요'
+        : '해도에서 갈 곳을 골라 봐요',
     }
-  if (r.goal) return null
+  if (r.goal) {
+    const dest = b.goal ? { x: b.goal[0], z: b.goal[1] } : r.goal
+    if (!offshore && !isOffshore(dest)) return null
+    const rel = bearing(b, dest)
+    const km = (Math.hypot(dest.x - b.x, dest.z - b.z) * 0.1).toFixed(1)
+    const heading = headingOf(b.yaw)
+    return {
+      art: <Bearing rel={rel} />,
+      title: openSea ? '먼바다 항해 중' : '넓은 바다로 가는 중',
+      sub: `${heading} · ${km} km`,
+    }
+  }
+  if (offshore) {
+    const homeKm = (
+      Math.hypot(SPOTS.home.x - b.x, SPOTS.home.z - b.z) * 0.1
+    ).toFixed(1)
+    return {
+      art: <Compass />,
+      title: openSea ? '넓은 먼바다예요' : '도착했어요',
+      sub: `${headingOf(b.yaw)} · 항구에서 ${homeKm} km`,
+    }
+  }
   return {
     art: <Compass />,
     title: '도착했어요',
@@ -277,7 +331,11 @@ function familyNote(
     }
   }
   const left = missing(free)
-  if (!left || (nearby && nearby !== 'light' && nearby !== 'fishing'))
+  if (
+    !left ||
+    isOffshore(r.world.boats[0]) ||
+    (nearby && nearby !== 'light' && nearby !== 'fishing')
+  )
     return usual
   if (nearby && !free.scope.found.includes(nearby))
     return {
@@ -350,15 +408,19 @@ function SkySheet({ free, act }: { free: Free; act: Act }) {
 
 function SpotList({
   free,
+  boat,
   family,
   homeward,
-  act,
+  onVisit,
 }: {
   free: Free
+  boat: Boat
   family?: FamilyInfo
   homeward: boolean
-  act: Act
+  onVisit: (id: SpotId) => void
 }) {
+  const cape = SPOTS.cape
+  const capeKm = (Math.hypot(cape.x - boat.x, cape.z - boat.z) * 0.1).toFixed(1)
   return (
     <div
       className="free-spots"
@@ -377,10 +439,15 @@ function SpotList({
             data-ready={(homeward && id === 'home') || undefined}
             aria-pressed={free.destination === id}
             aria-label={SPOTS[id].name + (seen ? ' · 가 봤어요' : '')}
-            onClick={() => act('visit', id)}
+            onClick={() => onVisit(id)}
           >
             <SpotIcon id={id} />
             <span>{SPOTS[id].name}</span>
+            {id === 'cape' && (
+              <small className="free-spot-far">
+                {free.nearby === 'cape' ? '먼바다 · 도착' : `먼바다 · ${capeKm} km`}
+              </small>
+            )}
           </button>
         )
       })}
@@ -451,6 +518,25 @@ export default function FreeSailUI({
   const signals = useSignals(r.world.time, family, reconnecting)
   const scoping = scope.open && !chart && !paused
   const [b, mate] = r.world.boats
+  // Default to local detail in the home bay, and full ocean overview offshore.
+  const [prevChart, setPrevChart] = useState(chart)
+  const [chartScale, setChartScale] = useState<ChartScale>(() =>
+    isOffshore(b) ? 'ocean' : 'local',
+  )
+  if (chart !== prevChart) {
+    setPrevChart(chart)
+    if (chart) setChartScale(isOffshore(b) ? 'ocean' : 'local')
+  }
+  const visit = (id: SpotId) => {
+    act('visit', id)
+    if (
+      chart &&
+      chartScale === 'local' &&
+      (id === 'cape' ? !nearCape(b) : isOffshore(b))
+    ) {
+      setChartScale('ocean')
+    }
+  }
   const look = signals?.received?.spot
   const tray = family && signals && (
     <SignalTray
@@ -619,6 +705,7 @@ export default function FreeSailUI({
         <div className="rsq-chart">
           <RescueChart
             r={r}
+            scale={chartScale}
             search={{ tracks, reporting }}
             mate={
               family && mate
@@ -633,8 +720,33 @@ export default function FreeSailUI({
                 : undefined
             }
             onSail={(p) => act('sail', p)}
-            onVisit={(id) => act('visit', id)}
+            onVisit={visit}
+            onScale={setChartScale}
           />
+          <div
+            className="free-chart-scale"
+            role="group"
+            aria-label="해도 보기 크기"
+          >
+            <button
+              type="button"
+              data-scale="local"
+              aria-pressed={chartScale === 'local'}
+              onClick={() => setChartScale('local')}
+            >
+              <ZoomIn />
+              가까이
+            </button>
+            <button
+              type="button"
+              data-scale="ocean"
+              aria-pressed={chartScale === 'ocean'}
+              onClick={() => setChartScale('ocean')}
+            >
+              <ZoomOut />
+              먼바다
+            </button>
+          </div>
           {say && !paused && !signals?.showing && (
             <div className="free-chart-say">
               <b role="status">{say.title}</b>
@@ -691,9 +803,10 @@ export default function FreeSailUI({
               {chart ? (
                 <SpotList
                   free={free}
+                  boat={b}
                   family={family}
                   homeward={homeward}
-                  act={act}
+                  onVisit={visit}
                 />
               ) : (
                 <div className="free-deck">

@@ -270,6 +270,7 @@ export function SignalButton({
                 <button
                   type="button"
                   key={id}
+                  data-spot={id}
                   aria-label={`${SPOTS[id].name} 가리키기`}
                   disabled={s.cooling}
                   onClick={() => send('look', id)}

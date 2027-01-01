@@ -2,7 +2,8 @@ import { useRef } from 'react'
 import { Eye, Plane, Radar } from 'lucide-react'
 import type { Lookout, Subject } from './lookout'
 import { SPOTS, type Point, type Rescue } from './rescue'
-import { arenaLimit, type ShipClass } from './sim'
+import { OCEAN_LIMIT } from './ocean'
+import type { ShipClass } from './sim'
 
 // West to east, in the same order as the list of places.
 export const SUBJECTS: readonly Subject[] = ['fishing', 'light']
@@ -120,7 +121,6 @@ export function AidButton({
   )
 }
 
-const LIMIT = arenaLimit('duel')
 const RADAR_RANGE = 135
 const TRAIL_STEP = 9
 
@@ -135,12 +135,25 @@ const TRAIL = Array.from(
     `M0 0L${rim(-(i + 1) * TRAIL_STEP)}A${RADAR_RANGE} ${RADAR_RANGE} 0 0 1 ${rim(-i * TRAIL_STEP)}Z`,
 )
 
-export function RadarSweep({ at, scan }: { at: Point; scan: number }) {
+export function RadarSweep({
+  at,
+  scan,
+  scale = 1,
+}: {
+  at: Point
+  scan: number
+  scale?: number
+}) {
   const turn = scan * 360
   return (
     <g data-radar="" clipPath="url(#aid-sheet)" pointerEvents="none">
       <clipPath id="aid-sheet">
-        <rect x={-LIMIT} y={-LIMIT} width={LIMIT * 2} height={LIMIT * 2} />
+        <rect
+          x={-OCEAN_LIMIT}
+          y={-OCEAN_LIMIT}
+          width={OCEAN_LIMIT * 2}
+          height={OCEAN_LIMIT * 2}
+        />
       </clipPath>
       <g transform={`translate(${at.x} ${at.z})`} stroke="#1c6f73">
         <circle
@@ -148,14 +161,18 @@ export function RadarSweep({ at, scan }: { at: Point; scan: number }) {
           fill="#1c6f73"
           fillOpacity={0.07}
           strokeOpacity={0.6}
-          strokeWidth={2}
+          strokeWidth={+(2 * scale).toFixed(2)}
         />
         <circle
           r={RADAR_RANGE / 2}
           fill="none"
           strokeOpacity={0.35}
-          strokeWidth={1.4}
-          strokeDasharray="4 6"
+          strokeWidth={+(1.4 * scale).toFixed(2)}
+          strokeDasharray={
+            scale === 1
+              ? '4 6'
+              : `${+(4 * scale).toFixed(1)} ${+(6 * scale).toFixed(1)}`
+          }
         />
         <g className="aid-hand" style={{ transform: `rotate(${turn.toFixed(1)}deg)` }}>
           {TRAIL.map(
@@ -171,7 +188,11 @@ export function RadarSweep({ at, scan }: { at: Point; scan: number }) {
                 />
               ),
           )}
-          <path d={`M0 0V${-RADAR_RANGE}`} strokeWidth={3} strokeOpacity={0.8} />
+          <path
+            d={`M0 0V${-RADAR_RANGE}`}
+            strokeWidth={+(3 * scale).toFixed(2)}
+            strokeOpacity={0.8}
+          />
         </g>
       </g>
     </g>
@@ -248,10 +269,13 @@ export function SearchMarks({
 export function Flight({
   planes,
   tracks,
+  scale = 1,
 }: {
   planes: Lookout['planes']
   tracks: Point[][]
+  scale?: number
 }) {
+  const planeScale = +(2.4 * scale).toFixed(2)
   return (
     <g pointerEvents="none">
       {planes.map((p, i) => (
@@ -263,8 +287,12 @@ export function Flight({
             fill="none"
             stroke="#8d3b5c"
             strokeOpacity={0.6}
-            strokeWidth={2.4}
-            strokeDasharray="6 5"
+            strokeWidth={planeScale}
+            strokeDasharray={
+              scale === 1
+                ? '6 5'
+                : `${+(6 * scale).toFixed(1)} ${+(5 * scale).toFixed(1)}`
+            }
             strokeLinejoin="round"
           />
           <g
@@ -272,7 +300,7 @@ export function Flight({
             style={{ transform: `translate(${p.x.toFixed(1)}px, ${p.z.toFixed(1)}px)` }}
           >
             <g
-              transform={`rotate(${((p.yaw * 180) / Math.PI).toFixed(1)}) scale(2.4)`}
+              transform={`rotate(${((p.yaw * 180) / Math.PI).toFixed(1)}) scale(${planeScale})`}
               fill="#fff8e6"
               stroke="#5f2440"
               strokeWidth={0.8}

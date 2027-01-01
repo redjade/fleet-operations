@@ -448,22 +448,128 @@
 .free-spots button[aria-pressed='true']::after {
   color: #12776f;
 }
+/* Seventh far-ocean spot spans neatly below the 6 bay spots without shrinking them. */
+.free-spots button[data-spot='cape'] {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 7px 14px;
+  border-color: #ffc54f66;
+  background: linear-gradient(90deg, #0d2e42eb, #1a475ceb 55%, #234955eb);
+}
+.free-spots button[data-spot='cape'] span {
+  display: inline;
+  flex: 0 1 auto;
+  font-size: 14px;
+  font-weight: 800;
+}
+.free-spots button[data-spot='cape'] .free-spot-far {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffd98c;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.free-spots button[data-spot='cape'][aria-pressed='true'] {
+  background: var(--paper);
+}
+.free-spots button[data-spot='cape'][aria-pressed='true'] .free-spot-far {
+  color: #7a3c20;
+}
+.free-spots button[data-spot='cape'][data-seen]::after {
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+}
+
+/* Two-scale chart toggle (local detail vs full ocean overview), kept below
+   the chart canvas so it never covers edge cues or ships. */
+.free .rsq-chart {
+  position: relative;
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  justify-items: center;
+  gap: 6px;
+}
+.free-chart-scale {
+  display: inline-flex;
+  gap: 3px;
+  max-width: 100%;
+  padding: 3px;
+  border: 1px solid #f8edd54d;
+  border-radius: 999px;
+  background: var(--glass);
+  pointer-events: auto;
+}
+.free .free-chart-scale button {
+  gap: 5px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.free .free-chart-scale button svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.free .free-chart-scale button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--paper);
+}
 
 /* Landmarks on the chart */
 .free-spot {
   cursor: pointer;
 }
+.free-edge-cue {
+  cursor: pointer;
+}
 .rsq-map .free-spot-side {
   text-anchor: start;
+}
+.rsq-map .free-overview-label {
+  font-size: 46px;
+  stroke-width: 11px;
+}
+.rsq-map .free-bay-label {
+  fill: #174b54;
+}
+.rsq-map .free-scale-label {
+  font-size: 38px;
+  stroke-width: 9px;
+  fill: #23505f;
+}
+.rsq-map .free-sea-watermark {
+  font-size: 64px;
+  fill: #23505f;
+  fill-opacity: 0.24;
+  stroke: none;
 }
 .free-spot-ring {
   animation: rsq-breathe 2.4s ease-in-out infinite;
 }
-.rsq[data-calm] .free-spot-ring {
+.free-route-ocean {
+  animation: free-flow-ocean 2.4s linear infinite;
+}
+@keyframes free-flow-ocean {
+  to {
+    stroke-dashoffset: -52;
+  }
+}
+.rsq[data-calm] .free-spot-ring,
+.rsq[data-calm] .free-route-ocean {
   animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .free-spot-ring {
+  .free-spot-ring,
+  .free-route-ocean {
     animation: none;
   }
 }
@@ -499,6 +605,15 @@
   .free-spots button {
     font-size: 12px;
   }
+  .free-spots button[data-spot='cape'] {
+    gap: 6px;
+    padding: 6px 10px;
+  }
+  .free .free-chart-scale button {
+    gap: 4px;
+    padding: 6px 9px;
+    font-size: 12px;
+  }
 }
 /* Four tools leave about 80 px for the longest ship name. */
 @media (max-width: 340px) {
@@ -530,9 +645,19 @@
 }
 /* Small charts are drawn at well under full size, so the names grow. */
 @media (max-width: 600px), (max-height: 520px) {
-  .rsq-map .free-spot text {
+  .rsq-map .free-spot text:not(.free-overview-label),
+  .rsq-map .free-edge-cue text {
     font-size: 21px;
     stroke-width: 5px;
+  }
+  .rsq-map .free-overview-label,
+  .rsq-map .free-mate text.free-overview-label {
+    font-size: 66px;
+    stroke-width: 16px;
+  }
+  .rsq-map .free-scale-label {
+    font-size: 52px;
+    stroke-width: 12px;
   }
   /* The taller letters still clear the ring around a chosen place. */
   .free-spot-below {
@@ -542,6 +667,17 @@
 
 /* Phone, sideways */
 @media (max-height: 520px) and (min-width: 541px) {
+  .free .rsq-chart {
+    gap: 4px;
+  }
+  .free-spots button {
+    min-height: 58px;
+    padding: 6px 2px 5px;
+  }
+  .free-spots button[data-spot='cape'] {
+    min-height: 44px;
+    padding: 5px 10px;
+  }
   .free:not([data-chart]) .free-deck {
     width: min(360px, 54%);
   }
@@ -631,9 +767,6 @@
   height: 100%;
   background: var(--lamp);
   transform-origin: 0 50%;
-}
-.free .rsq-chart {
-  position: relative;
 }
 /* Upright, the report keeps to the empty corner left of the compass and above
    the lighthouse. Taps pass through to the chart. */

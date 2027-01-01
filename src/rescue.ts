@@ -10,6 +10,7 @@ import {
   start,
   terrainHeight,
   weatherParams,
+  type IslandDef,
   type ShipClass,
   type Weather,
   type World,
@@ -29,11 +30,19 @@ import {
   type Watch,
 } from './lookout'
 import { REEF_ISLANDS } from './reef'
+import { FAR_ISLAND, OCEAN_EDGE } from './ocean'
 
 export type RescueShip = 'iowa' | 'bismarck'
 export type Route = 'inner' | 'outer'
 export type Point = { x: number; z: number }
-export type SpotId = 'palms' | 'gulls' | 'fishing' | 'light' | 'reef' | 'home'
+export type SpotId =
+  | 'palms'
+  | 'gulls'
+  | 'fishing'
+  | 'light'
+  | 'reef'
+  | 'cape'
+  | 'home'
 
 // Present only on a free voyage, which stays in phase 'search' throughout.
 export type FreeSail = {
@@ -150,6 +159,12 @@ export const SPOTS: Record<SpotId, Point & { name: string; tip: string }> = {
     name: '거북바위',
     tip: '거북이 등껍질처럼 둥근 바위섬이 맑은 산호초 바다에 떠 있어요.',
   },
+  cape: {
+    x: FAR_ISLAND.x,
+    z: FAR_ISLAND.z,
+    name: '해돋이섬',
+    tip: '먼 수평선 너머로 우뚝 솟은 섬에 아침 해가 가장 먼저 떠올라요.',
+  },
   home: {
     ...HOME,
     name: '항구',
@@ -162,6 +177,7 @@ const SPOT_IDS: readonly SpotId[] = [
   'fishing',
   'light',
   'reef',
+  'cape',
   'home',
 ]
 const MARKS = createMarks(SPOTS.fishing, SPOTS.light)
@@ -244,26 +260,42 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 const isRoute = (v: unknown): v is Route => v === 'inner' || v === 'outer'
 const reefMode = (r: Rescue): ReefMode =>
   !r.free ? 'none' : r.ship === 'asashio' ? 'shallow' : 'deep'
+const navEdge = (reef: ReefMode) => (reef === 'none' ? EDGE : OCEAN_EDGE)
 
-function islandRoom(
-  isl: (typeof DUEL_ISLANDS)[number],
-  x: number,
-  z: number,
-): number {
+function islandRoom(isl: IslandDef, x: number, z: number): number {
   const ev = islandEval(isl, x, z)
   return (ev.r - ev.shoreRadius) * Math.min(isl.rx, isl.rz)
+}
+
+// Conservative circle radius around an island outside which islandRoom >= need.
+function islandBound(isl: IslandDef, need: number): number {
+  return (
+    (1.15 + (need + 1) / Math.min(isl.rx, isl.rz)) * Math.max(isl.rx, isl.rz)
+  )
 }
 
 // Approximate distance from a point to the nearest solid shore or quay.
 function shoreRoom(x: number, z: number, reef: ReefMode = 'none'): number {
   let room = Math.hypot(x - QUAY.x, z - QUAY.z) - QUAY.r
-  for (const isl of DUEL_ISLANDS) room = Math.min(room, islandRoom(isl, x, z))
+  for (const isl of DUEL_ISLANDS) {
+    if (
+      reef !== 'none' &&
+      (Math.abs(x - isl.x) > 130 || Math.abs(z - isl.z) > 130)
+    )
+      continue
+    room = Math.min(room, islandRoom(isl, x, z))
+  }
   if (reef !== 'none') {
     const slack = reef === 'shallow' ? REEF_SLACK : 0
     for (const isl of REEF_ISLANDS) {
       if (Math.abs(x - isl.x) > 55 || Math.abs(z - isl.z) > 55) continue
       room = Math.min(room, islandRoom(isl, x, z) + slack)
     }
+    if (
+      Math.abs(x - FAR_ISLAND.x) <= 130 &&
+      Math.abs(z - FAR_ISLAND.z) <= 130
+    )
+      room = Math.min(room, islandRoom(FAR_ISLAND, x, z))
   }
   return room
 }
@@ -277,7 +309,7 @@ function clearance(
 ): number {
   let room = Math.min(
     shoreRoom(x, z, reef),
-    SAFE + EDGE - Math.max(Math.abs(x), Math.abs(z)),
+    SAFE + navEdge(reef) - Math.max(Math.abs(x), Math.abs(z)),
   )
   if (avoid)
     room = Math.min(room, Math.hypot(x - avoid.x, z - avoid.z) - CRAFT_KEEP)
@@ -290,7 +322,74 @@ function clearance(
   return room
 }
 
+function checkSpan(
+  a: Point,
+  b: Point,
+  n: number,
+  k0: number,
+  k1: number,
+  need: number,
+  avoid: Obstacle | null,
+  reef: ReefMode,
+): boolean {
+  const start = Math.max(1, k0)
+  const end = Math.min(n, k1)
+  if (start > end) return true
+  const dx = b.x - a.x,
+    dz = b.z - a.z
+  const uPrev = (start - 1) / n
+  let prev = clearance(a.x + dx * uPrev, a.z + dz * uPrev, avoid, reef)
+  for (let i = start; i <= end; i++) {
+    const u = i / n
+    const room = clearance(a.x + dx * u, a.z + dz * u, avoid, reef)
+    if (room < need && room < prev - 0.05) return false
+    prev = room
+  }
+  return true
+}
+
+function checkCircle(
+  a: Point,
+  b: Point,
+  dx: number,
+  dz: number,
+  len: number,
+  lenSq: number,
+  n: number,
+  cx: number,
+  cz: number,
+  radius: number,
+  need: number,
+  avoid: Obstacle | null,
+  reef: ReefMode,
+): boolean {
+  if (radius <= 0) return true
+  const fx = cx - a.x,
+    fz = cz - a.z
+  const t = (fx * dx + fz * dz) / lenSq
+  const px = fx - dx * t,
+    pz = fz - dz * t
+  const perpSq = px * px + pz * pz
+  const rSq = radius * radius
+  if (perpSq >= rSq) return true
+  const half = Math.sqrt(rSq - perpSq) / len
+  if (t + half < 0 || t - half > 1) return true
+  const u0 = Math.max(0, t - half)
+  const u1 = Math.min(1, t + half)
+  return checkSpan(
+    a,
+    b,
+    n,
+    Math.floor(u0 * n),
+    Math.ceil(u1 * n),
+    need,
+    avoid,
+    reef,
+  )
+}
+
 // A line that starts too close to land still counts while it leads away.
+// Only spans intersecting an obstacle's conservative circle are sampled.
 function lineClear(
   a: Point,
   b: Point,
@@ -298,20 +397,137 @@ function lineClear(
   avoid: Obstacle | null,
   reef: ReefMode = 'none',
 ): boolean {
-  const n = Math.max(1, Math.ceil(dist(a, b) / 2))
-  let prev = clearance(a.x, a.z, avoid, reef)
-  for (let i = 1; i <= n; i++) {
-    const u = i / n
-    const room = clearance(
-      a.x + (b.x - a.x) * u,
-      a.z + (b.z - a.z) * u,
+  if (clearance(b.x, b.z, avoid, reef) < need) return false
+  const dx = b.x - a.x,
+    dz = b.z - a.z
+  const lenSq = dx * dx + dz * dz
+  if (lenSq < 1e-12) return true
+  const len = Math.sqrt(lenSq)
+  const n = Math.max(1, Math.ceil(len / 2))
+  const edge = navEdge(reef)
+  if (
+    need > SAFE ||
+    Math.max(Math.abs(a.x), Math.abs(a.z)) > edge ||
+    Math.max(Math.abs(b.x), Math.abs(b.z)) > edge
+  )
+    return checkSpan(a, b, n, 1, n, need, avoid, reef)
+  if (
+    !checkCircle(
+      a,
+      b,
+      dx,
+      dz,
+      len,
+      lenSq,
+      n,
+      QUAY.x,
+      QUAY.z,
+      QUAY.r + need + 1,
+      need,
       avoid,
       reef,
     )
-    if (room < need && room < prev - 0.05) return false
-    prev = room
+  )
+    return false
+  for (const isl of DUEL_ISLANDS) {
+    if (
+      !checkCircle(
+        a,
+        b,
+        dx,
+        dz,
+        len,
+        lenSq,
+        n,
+        isl.x,
+        isl.z,
+        islandBound(isl, need),
+        need,
+        avoid,
+        reef,
+      )
+    )
+      return false
   }
-  return prev >= need
+  if (reef !== 'none') {
+    for (const isl of REEF_ISLANDS) {
+      if (
+        !checkCircle(
+          a,
+          b,
+          dx,
+          dz,
+          len,
+          lenSq,
+          n,
+          isl.x,
+          isl.z,
+          islandBound(isl, need),
+          need,
+          avoid,
+          reef,
+        )
+      )
+        return false
+    }
+    if (
+      !checkCircle(
+        a,
+        b,
+        dx,
+        dz,
+        len,
+        lenSq,
+        n,
+        FAR_ISLAND.x,
+        FAR_ISLAND.z,
+        islandBound(FAR_ISLAND, need),
+        need,
+        avoid,
+        reef,
+      )
+    )
+      return false
+  }
+  if (
+    avoid &&
+    !checkCircle(
+      a,
+      b,
+      dx,
+      dz,
+      len,
+      lenSq,
+      n,
+      avoid.x,
+      avoid.z,
+      CRAFT_KEEP + need + 1,
+      need,
+      avoid,
+      reef,
+    )
+  )
+    return false
+  if (
+    avoid?.moored &&
+    !checkCircle(
+      a,
+      b,
+      dx,
+      dz,
+      len,
+      lenSq,
+      n,
+      avoid.moored.x,
+      avoid.moored.z,
+      avoid.moored.radius - SAFE + need + 1,
+      need,
+      avoid,
+      reef,
+    )
+  )
+    return false
+  return true
 }
 
 function freePoint(
@@ -319,8 +535,9 @@ function freePoint(
   avoid: Obstacle | null,
   reef: ReefMode = 'none',
 ): Point {
-  const x = clamp(p.x, EDGE - 1.5),
-    z = clamp(p.z, EDGE - 1.5)
+  const edge = navEdge(reef)
+  const x = clamp(p.x, edge - 1.5),
+    z = clamp(p.z, edge - 1.5)
   if (clearance(x, z, avoid, reef) >= SAFE + 1) return { x, z }
   for (let radius = 2; radius <= 140; radius += 2) {
     for (let i = 0; i < 36; i++) {
@@ -353,23 +570,51 @@ function findVantage(spot: Point): Vantage {
   return { marks, near: last + 8 }
 }
 
+// Around a large elliptical island, sample the closest safe ring on every
+// bearing so ships approaching from any side stop on their own coast.
+function findIslandVantage(spot: Point): Vantage {
+  const marks: Point[] = []
+  let farthest = 0
+  for (let i = 0; i < 36; i++) {
+    const a = (i / 36) * Math.PI * 2
+    const c = Math.cos(a),
+      s = Math.sin(a)
+    for (let radius = 48; radius <= 110; radius += 2) {
+      const x = spot.x + c * radius,
+        z = spot.z + s * radius
+      if (clearance(x, z, SPOTS.fishing, 'deep') >= SAFE + 1) {
+        marks.push({ x, z })
+        if (radius > farthest) farthest = radius
+        break
+      }
+    }
+  }
+  return { marks, near: farthest + 10 }
+}
+
 const VANTAGES: Record<SpotId, Vantage> = {
   palms: findVantage(SPOTS.palms),
   gulls: findVantage(SPOTS.gulls),
   fishing: findVantage(SPOTS.fishing),
   light: findVantage(SPOTS.light),
   reef: findVantage(SPOTS.reef),
+  cape: findIslandVantage(SPOTS.cape),
   home: { marks: [BERTH], near: HARBOR_ZONE.r },
 }
 
-type Chart = { nodes: Point[]; cost: number[][] }
+type Chart = {
+  nodes: Point[]
+  cost: number[][]
+  base: Chart | null
+  kept: number[] | null
+}
 // One chart per avoided boat and reef clearance regime.
 const charts = new Map<string, Chart>()
 
 const chartKey = (avoid: Obstacle | null, reef: ReefMode) =>
   `${avoid ? `${avoid.x},${avoid.z}` : 'none'}:${reef}`
 
-// Rings of safe water around each obstacle, linked wherever a hull can pass.
+// Rings of safe water around each obstacle; legs are verified lazily on demand.
 function chartFor(avoid: Obstacle | null, reef: ReefMode = 'none'): Chart {
   const key = chartKey(avoid, reef)
   const known = avoid?.moored ? avoid.chart : charts.get(key)
@@ -377,12 +622,12 @@ function chartFor(avoid: Obstacle | null, reef: ReefMode = 'none'): Chart {
   // Reuse the static chart for a temporary obstruction. Only legs to
   // new turning points need a fresh survey of every island.
   const base = avoid?.moored ? chartFor(SPOTS.fishing, reef) : null
-  const kept: number[] = []
-  if (base && avoid?.moored)
+  const kept: number[] | null = base ? [] : null
+  if (base && kept && avoid?.moored)
     base.nodes.forEach((p, i) => {
       if (dist(p, avoid.moored!) >= avoid.moored!.radius + 1) kept.push(i)
     })
-  const nodes: Point[] = base ? kept.map((i) => base.nodes[i]) : []
+  const nodes: Point[] = base && kept ? kept.map((i) => base.nodes[i]) : []
   const add = (x: number, z: number) => {
     if (clearance(x, z, avoid, reef) >= SAFE + 1) nodes.push({ x, z })
   }
@@ -426,6 +671,22 @@ function chartFor(avoid: Obstacle | null, reef: ReefMode = 'none'): Chart {
             (REEF_ISLANDS[i].x + REEF_ISLANDS[j].x) * 0.5,
             (REEF_ISLANDS[i].z + REEF_ISLANDS[j].z) * 0.5,
           )
+      for (let i = 0; i < 20; i++) {
+        const c = Math.cos((i / 20) * Math.PI * 2),
+          s = Math.sin((i / 20) * Math.PI * 2)
+        let radius = 110
+        while (
+          radius > 40 &&
+          islandRoom(
+            FAR_ISLAND,
+            FAR_ISLAND.x + c * (radius - 1),
+            FAR_ISLAND.z + s * (radius - 1),
+          ) >=
+            SAFE + 4
+        )
+          radius--
+        add(FAR_ISLAND.x + c * radius, FAR_ISLAND.z + s * radius)
+      }
     }
     if (avoid) {
       for (let i = 0; i < 12; i++) {
@@ -444,36 +705,162 @@ function chartFor(avoid: Obstacle | null, reef: ReefMode = 'none'): Chart {
       )
     }
   }
-  const cost = nodes.map(() => nodes.map(() => Infinity))
-  for (let i = 0; i < nodes.length; i++)
-    for (let j = i + 1; j < nodes.length; j++) {
-      const p = nodes[i],
-        q = nodes[j]
-      if (base && avoid?.moored && j < kept.length) {
-        const span = base.cost[kept[i]][kept[j]]
-        if (!Number.isFinite(span) || span === 0) continue
-        const { x, z, radius } = avoid.moored
-        const u = Math.max(
-          0,
-          Math.min(
-            1,
-            ((x - p.x) * (q.x - p.x) + (z - p.z) * (q.z - p.z)) / (span * span),
-          ),
-        )
-        if (
-          Math.hypot(p.x + (q.x - p.x) * u - x, p.z + (q.z - p.z) * u - z) <
-          radius
-        )
-          continue
-        cost[i][j] = cost[j][i] = span
-      } else if (lineClear(p, q, SAFE, avoid, reef)) {
-        cost[i][j] = cost[j][i] = dist(p, q)
-      }
-    }
-  const chart = { nodes, cost }
+  // -1 marks an unverified leg; Infinity marks a blocked leg.
+  const cost = nodes.map(() => nodes.map(() => -1))
+  for (let i = 0; i < nodes.length; i++) cost[i][i] = Infinity
+  const chart: Chart = { nodes, cost, base, kept }
   if (avoid?.moored) avoid.chart = chart
   else charts.set(key, chart)
   return chart
+}
+
+function edgeCost(
+  chart: Chart,
+  i: number,
+  j: number,
+  avoid: Obstacle | null,
+  reef: ReefMode,
+): number {
+  const known = chart.cost[i][j]
+  if (known >= 0) return known
+  const p = chart.nodes[i],
+    q = chart.nodes[j]
+  let span = Infinity
+  if (
+    chart.base &&
+    chart.kept &&
+    avoid?.moored &&
+    i < chart.kept.length &&
+    j < chart.kept.length
+  ) {
+    const baseSpan = edgeCost(
+      chart.base,
+      chart.kept[i],
+      chart.kept[j],
+      SPOTS.fishing,
+      reef,
+    )
+    if (Number.isFinite(baseSpan) && baseSpan > 0) {
+      const { x, z, radius } = avoid.moored
+      const u = Math.max(
+        0,
+        Math.min(
+          1,
+          ((x - p.x) * (q.x - p.x) + (z - p.z) * (q.z - p.z)) /
+            (baseSpan * baseSpan),
+        ),
+      )
+      if (
+        Math.hypot(p.x + (q.x - p.x) * u - x, p.z + (q.z - p.z) * u - z) >=
+        radius
+      )
+        span = baseSpan
+    }
+  } else if (lineClear(p, q, SAFE, avoid, reef)) {
+    span = dist(p, q)
+  }
+  chart.cost[i][j] = chart.cost[j][i] = span
+  return span
+}
+
+function segDistSq(a: Point, b: Point, x: number, z: number): number {
+  const dx = b.x - a.x,
+    dz = b.z - a.z
+  const lenSq = dx * dx + dz * dz
+  const u =
+    lenSq > 0
+      ? Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / lenSq))
+      : 0
+  const px = a.x + dx * u - x,
+    pz = a.z + dz * u - z
+  return px * px + pz * pz
+}
+
+function searchChart(
+  chart: Chart,
+  from: Point,
+  b: Point,
+  avoid: Obstacle | null,
+  reef: ReefMode,
+  active: readonly number[],
+): Point[] | null {
+  const count = active.length
+  if (!count) return null
+  const { nodes } = chart
+  const dStart = new Float64Array(count)
+  const dGoal = new Float64Array(count)
+  const best = new Float64Array(count)
+  const prev = new Int32Array(count)
+  const done = new Uint8Array(count)
+  const startTried = new Uint8Array(count)
+  for (let k = 0; k < count; k++) {
+    const p = nodes[active[k]]
+    dStart[k] = dist(from, p)
+    dGoal[k] = dist(p, b)
+    best[k] = Infinity
+    prev[k] = -1
+  }
+  let total = Infinity,
+    last = -1
+  for (;;) {
+    let pick = -1,
+      pickF = total,
+      isStart = false
+    for (let k = 0; k < count; k++) {
+      if (done[k]) continue
+      if (best[k] < Infinity) {
+        const f = best[k] + dGoal[k]
+        if (f < pickF) {
+          pickF = f
+          pick = k
+          isStart = false
+        }
+      }
+      if (!startTried[k] && dStart[k] < best[k]) {
+        const f = dStart[k] + dGoal[k]
+        if (f < pickF) {
+          pickF = f
+          pick = k
+          isStart = true
+        }
+      }
+    }
+    if (pick < 0) break
+    const nodeIdx = active[pick]
+    if (isStart) {
+      startTried[pick] = 1
+      if (lineClear(from, nodes[nodeIdx], SAFE, avoid, reef)) {
+        best[pick] = dStart[pick]
+        prev[pick] = -1
+      }
+      continue
+    }
+    done[pick] = 1
+    if (
+      best[pick] + dGoal[pick] < total &&
+      lineClear(nodes[nodeIdx], b, SAFE, avoid, reef)
+    ) {
+      total = best[pick] + dGoal[pick]
+      last = pick
+      break
+    }
+    for (let k = 0; k < count; k++) {
+      if (done[k]) continue
+      const nextIdx = active[k]
+      const lower = best[pick] + dist(nodes[nodeIdx], nodes[nextIdx])
+      if (lower >= best[k] || lower + dGoal[k] >= total) continue
+      const span = edgeCost(chart, nodeIdx, nextIdx, avoid, reef)
+      const next = best[pick] + span
+      if (next < best[k]) {
+        best[k] = next
+        prev[k] = pick
+      }
+    }
+  }
+  if (last < 0) return null
+  const course: Point[] = []
+  for (let i = last; i >= 0; i = prev[i]) course.unshift({ ...nodes[active[i]] })
+  return course
 }
 
 // Shortest safe course from a to b, excluding a. b must be free water.
@@ -490,37 +877,39 @@ function planCourse(
     lead.push(from)
   }
   if (lineClear(from, b, SAFE, avoid, reef)) return [...lead, { ...b }]
-  const { nodes, cost } = chartFor(avoid, reef)
-  const best = nodes.map((n) =>
-    lineClear(from, n, SAFE, avoid, reef) ? dist(from, n) : Infinity,
-  )
-  const finish = nodes.map((n) =>
-    lineClear(n, b, SAFE, avoid, reef) ? dist(n, b) : Infinity,
-  )
-  const prev = nodes.map(() => -1)
-  const done = nodes.map(() => false)
-  let total = Infinity,
-    last = -1
-  for (;;) {
-    let i = -1
-    for (let k = 0; k < nodes.length; k++)
-      if (!done[k] && best[k] < Infinity && (i < 0 || best[k] < best[i])) i = k
-    if (i < 0 || best[i] >= total) break
-    done[i] = true
-    if (best[i] + finish[i] < total) {
-      total = best[i] + finish[i]
-      last = i
-    }
-    for (let k = 0; k < nodes.length; k++) {
-      const next = best[i] + cost[i][k]
-      if (!done[k] && next < best[k]) {
-        best[k] = next
-        prev[k] = i
-      }
-    }
+  const chart = chartFor(avoid, reef)
+  const { nodes } = chart
+  const pad = 180
+  const minX = Math.min(from.x, b.x) - pad
+  const maxX = Math.max(from.x, b.x) + pad
+  const minZ = Math.min(from.z, b.z) - pad
+  const maxZ = Math.max(from.z, b.z) + pad
+  const maxCorridorSq = 240 * 240
+  const active: number[] = []
+  for (let i = 0; i < nodes.length; i++) {
+    const p = nodes[i]
+    if (
+      p.x >= minX &&
+      p.x <= maxX &&
+      p.z >= minZ &&
+      p.z <= maxZ &&
+      segDistSq(from, b, p.x, p.z) <= maxCorridorSq
+    )
+      active.push(i)
   }
-  const course: Point[] = []
-  for (let i = last; i >= 0; i = prev[i]) course.unshift({ ...nodes[i] })
+  const course =
+    searchChart(chart, from, b, avoid, reef, active) ??
+    (active.length < nodes.length
+      ? searchChart(
+          chart,
+          from,
+          b,
+          avoid,
+          reef,
+          nodes.map((_, i) => i),
+        )
+      : null) ??
+    []
   return [...lead, ...course, { ...b }]
 }
 
@@ -733,8 +1122,16 @@ export function avoidMoored(r: Rescue, other: Point | null, radius: number) {
     moored: { x: other.x, z: other.z, radius },
   }
   moorings.set(r, obstacle)
-  const next = r.nav.queue[0]
-  if (next && !lineClear(b, next, SAFE, obstacle, reefMode(r))) steer(r, dest)
+  // A partner may have stopped beyond the next bend.
+  const reef = reefMode(r)
+  let from: Point = b
+  for (const next of r.nav.queue) {
+    if (!lineClear(from, next, SAFE, obstacle, reef)) {
+      steer(r, dest)
+      break
+    }
+    from = next
+  }
 }
 
 function syncGoal(r: Rescue) {
@@ -907,10 +1304,11 @@ function trimQueue(r: Rescue, avoid: Obstacle | null, reef: ReefMode) {
     !lineClear(b, nav.queue[0], TRACK, avoid, reef)
   ) {
     nav.replanAt = r.world.time + 0.6
-    nav.queue = [
-      ...planCourse(b, nav.queue[0], avoid, reef),
-      ...nav.queue.slice(1),
-    ]
+    // A moored partner can occupy a former waypoint. Only the final
+    // destination is guaranteed to be outside its exclusion radius.
+    nav.queue = avoid?.moored && nav.mode === 'manual' && nav.dest
+      ? planCourse(b, nav.dest, avoid, reef)
+      : [...planCourse(b, nav.queue[0], avoid, reef), ...nav.queue.slice(1)]
   }
 }
 

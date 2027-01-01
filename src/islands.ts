@@ -8,6 +8,7 @@ import {
   type IslandDef,
   type Mode,
 } from './sim'
+import { createFarIsland, HORIZON_FADE_GLSL } from './farIsland'
 
 // A single seabed height field drives both the shoreline and the offshore reef.
 const size = 1024
@@ -99,6 +100,7 @@ function buildMeshPatches(
 ) {
   const trees: number[][] = [],
     boulders: number[][] = []
+  const terrainMeshes: T.Mesh[] = []
   const patch = 128
   for (let zj = 0; zj < size - 1; zj += patch)
     for (let xi = 0; xi < size - 1; xi += patch) {
@@ -165,11 +167,13 @@ function buildMeshPatches(
         g.setAttribute('position', new T.Float32BufferAttribute(coords, 3))
         g.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
         g.setIndex(idx)
-        target.add(new T.Mesh(g, rockMat))
+        const mesh = new T.Mesh(g, rockMat)
+        target.add(mesh)
+        terrainMeshes.push(mesh)
       }
     }
-  function scatter(list: number[][], tree: boolean) {
-    if (!list.length) return
+  function scatter(list: number[][], tree: boolean): T.InstancedMesh | null {
+    if (!list.length) return null
     const g = tree
       ? new T.IcosahedronGeometry(1, 0)
       : new T.DodecahedronGeometry(1, 0)
@@ -192,9 +196,11 @@ function buildMeshPatches(
         )
     }
     target.add(mesh)
+    return mesh
   }
-  scatter(trees, true)
-  scatter(boulders, false)
+  const treeMesh = scatter(trees, true)
+  const boulderMesh = scatter(boulders, false)
+  return { terrainMeshes, treeMesh, boulderMesh }
 }
 
 function stampDuelIsland(heights: Float32Array, isl: IslandDef) {
@@ -265,16 +271,26 @@ export function archipelago(scene: T.Scene, detail: boolean) {
   const heightsDuel = heightsOuter.slice()
   for (const isl of DUEL_ISLANDS) stampDuelIsland(heightsDuel, isl)
 
+  // Independent free-sailing heightfield containing only inner bay DUEL_ISLANDS
+  // (no decorative outer archipelago -> zero phantom shores or texture edges).
+  const heightsFree = new Float32Array(size * size).fill(-32)
+  for (const isl of DUEL_ISLANDS) stampDuelIsland(heightsFree, isl)
+
   const shoreTraining = makeShoreTexture(heightsOuter)
   const shoreDuel = makeShoreTexture(heightsDuel)
+  const shoreFree = makeShoreTexture(heightsFree)
 
   const fog = { value: 0 }
   const weatherFog = { value: 0 }
   const weatherStorm = { value: 0 }
   const weatherTyphoon = { value: 0 }
   const flash = { value: 0 }
+  const freeOceanU = { value: 0 }
+  const atmos = { dusk: fog, weatherFog, weatherStorm, weatherTyphoon, flash }
+
+  // Outer archipelago material remains untouched for non-free modes.
   const rockMat = new T.ShaderMaterial({
-    uniforms: { dusk: fog, weatherFog, weatherStorm, weatherTyphoon, flash },
+    uniforms: atmos,
     vertexShader: `
   varying vec3 world,nrm;
   void main(){
@@ -335,10 +351,12 @@ export function archipelago(scene: T.Scene, detail: boolean) {
   leaves.defines = { LEAVES: 1 }
   leaves.uniforms = rockMat.uniforms
 
+  // Outer decorative archipelago, outer lighthouse & outer harbor: hidden in free sailing.
+  const outerGroup = new T.Group()
   let lighthouse: [number, number, number] = [0, 0, 0],
     best = Infinity
   buildMeshPatches(
-    scene,
+    outerGroup,
     heightsOuter,
     rockMat,
     leaves,
@@ -355,44 +373,329 @@ export function archipelago(scene: T.Scene, detail: boolean) {
       }
     },
   )
-  if (Number.isFinite(best)) beacon(scene, lighthouse)
+  if (Number.isFinite(best)) beacon(outerGroup, lighthouse)
   // Scenic outer harbor & village tucked in the cove near the lighthouse.
-  buildHarbor(scene, 78, -262, 0.25, true)
+  buildHarbor(outerGroup, 78, -262, 0.25, true)
+  scene.add(outerGroup)
 
-  // Inner duel islands + realistic naval supply harbor toggled strictly in duel mode.
+  // Inner duel islands + realistic naval supply harbor, split per-island for
+  // frustum culling, horizon fade in free mode, and untouched rendering in duel/story.
+  const duelUniforms = { ...atmos, freeOcean: freeOceanU }
+  const makeDuelRockMat = () =>
+    new T.ShaderMaterial({
+      uniforms: duelUniforms,
+      vertexShader: rockMat.vertexShader,
+      fragmentShader: `
+  uniform float dusk,weatherFog,weatherStorm,weatherTyphoon,flash,freeOcean;varying vec3 world,nrm;
+  float h(vec2 a){
+    vec3 p=fract(a.xyx*vec3(.103,.098,.111));
+    p+=dot(p,p.yzx+33.33);
+    return fract((p.x+p.y)*p.z);
+  }
+  float noise2(vec2 a){
+    vec2 p=floor(a),q=fract(a);q=q*q*(3.-2.*q);
+    return mix(mix(h(p),h(p+vec2(1.,0.)),q.x),mix(h(p+vec2(0.,1.)),h(p+1.),q.x),q.y);
+  }
+  ${HORIZON_FADE_GLSL}
+  void main(){
+    float alpha=1.0;
+    float fadeT=0.0;
+    if(freeOcean>0.5){
+      #ifdef LEAVES
+        vec2 hf=propHorizonFade(world,weatherFog,weatherStorm,weatherTyphoon);
+      #else
+        vec2 hf=horizonFade(world,weatherFog,weatherStorm,weatherTyphoon);
+      #endif
+      if(hf.x<0.004)discard;
+      alpha=hf.x;
+      fadeT=hf.y;
+    }
+    vec3 n=normalize(nrm);
+    float height=world.y;
+    vec2 p=world.xz+height*.26;
+    float canopy=noise2(p*.16)*.44+noise2(p*.62)*.36+noise2(p*1.8)*.2;
+    float slope=1.-n.y;
+    float rock=smoothstep(.225,.55,slope+.35*(canopy-.5));
+    float light=max(0.,dot(n,normalize(vec3(.82,mix(.69,.31,dusk),-.56))));
+    float grain=noise2(vec2(p.x+p.y,height*3.8+canopy));
+    vec3 cliff=mix(vec3(.19,.185,.17),vec3(.57,.55,.49),.4*grain+.35*canopy);
+    vec3 green=mix(vec3(.022,.094,.067),vec3(.34,.47,.178),smoothstep(.24,.8,canopy));
+    vec3 base=mix(green,cliff,rock);
+    float sand=1.-smoothstep(.7,2.7,height+rock*2.+(canopy-.45)*2.);
+    base=mix(base,vec3(.8,.737,.57)*(.78+grain*.25),sand);
+    #ifdef LEAVES
+      base=green*vec3(.68,.83,.69);
+    #endif
+    base*=.75+.65*light+.13*(grain-.5);
+    base*=mix(vec3(1.),vec3(1.,.68,.54),dusk);
+    base*=mix(1.,.58,weatherStorm);
+    base*=mix(1.,.68,weatherTyphoon);
+    base+=vec3(.55,.65,.82)*flash*.45;
+    float range=length(cameraPosition-world);
+    float density=.00225+weatherFog*.0029+weatherStorm*.0017+weatherTyphoon*.0008;
+    float haze=1.-exp(-pow(range*density,2.)*.70);
+    haze+=.09*exp(-max(0.,height)*.08);
+    haze*=1.-smoothstep(175.,490.,cameraPosition.y)*.8;
+    vec3 mist=mix(vec3(.70,.826,.895),vec3(.81,.53,.48),dusk);
+    mist=mix(mist,vec3(.78,.83,.85),weatherFog*.65);
+    mist=mix(mist,vec3(.31,.38,.45),weatherStorm*.78);
+    mist=mix(mist,vec3(.19,.25,.31),weatherTyphoon*.7);
+    mist+=vec3(.45,.52,.64)*flash*.5;
+    if(freeOcean>0.5){
+      haze=max(haze,fadeT*0.90);
+      vec2 dXZ=world.xz-cameraPosition.xz;
+      vec2 dirXZ=dXZ/max(0.001,length(dXZ));
+      vec3 hor=skyHorizonColor(dirXZ,dusk,weatherFog,weatherStorm,weatherTyphoon,flash);
+      mist=mix(mist,hor,fadeT*0.78);
+    }
+    gl_FragColor=vec4(mix(base,mist,clamp(haze,.0,.99)),alpha);
+  }`,
+    })
+
+  const duelDepthMat = new T.ShaderMaterial({
+    uniforms: atmos,
+    colorWrite: false,
+    depthWrite: true,
+    depthTest: true,
+    transparent: true,
+    vertexShader: `
+  varying vec3 world;
+  void main(){
+    world=position;
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+  }`,
+    fragmentShader: `
+  uniform float weatherFog,weatherStorm,weatherTyphoon;
+  varying vec3 world;
+  ${HORIZON_FADE_GLSL}
+  void main(){
+    vec2 hf=horizonFade(world,weatherFog,weatherStorm,weatherTyphoon);
+    if(hf.x<0.004)discard;
+    gl_FragColor=vec4(0.0);
+  }`,
+  })
+
+  type DuelIslandEntry = {
+    isl: IslandDef
+    radius: number
+    group: T.Group
+    terrainMeshes: T.Mesh[]
+    depthGroup: T.Group
+    rockMat: T.ShaderMaterial
+    leavesMat: T.ShaderMaterial
+    treeMesh: T.InstancedMesh | null
+    boulderMesh: T.InstancedMesh | null
+    boulderMat: T.MeshLambertMaterial | null
+    harborMesh: T.Mesh | null
+    harborMat: T.MeshStandardMaterial | null
+  }
+
   const duelGroup = new T.Group()
   duelGroup.visible = false
-  buildMeshPatches(
-    duelGroup,
-    heightsDuel,
-    rockMat,
-    leaves,
-    detail,
-    random(9917),
-    (x, z) => Math.max(Math.abs(x), Math.abs(z)) > 210,
-    undefined,
-    (x, z) => Math.hypot(x - HARBOR_ANCHOR.x, z - HARBOR_ANCHOR.z) < 23,
-  )
-  const harborIsl = DUEL_ISLANDS.find((i) => i.harbor)
-  if (harborIsl) {
-    const hx = HARBOR_ANCHOR.x
-    const hz = HARBOR_ANCHOR.z
-    const yaw = Math.atan2(-hx, -hz)
-    buildHarbor(duelGroup, hx, hz, yaw, true)
+  const duelRng = random(9917)
+  const duelEntries: DuelIslandEntry[] = []
+
+  for (const isl of DUEL_ISLANDS) {
+    const islGroup = new T.Group()
+    const islRockMat = makeDuelRockMat()
+    const islLeavesMat = islRockMat.clone()
+    islLeavesMat.defines = { LEAVES: 1 }
+    islLeavesMat.uniforms = duelUniforms
+
+    const { terrainMeshes, treeMesh, boulderMesh } = buildMeshPatches(
+      islGroup,
+      heightsDuel,
+      islRockMat,
+      islLeavesMat,
+      detail,
+      duelRng,
+      (x, z) =>
+        Math.max(Math.abs(x), Math.abs(z)) > 210 ||
+        Math.abs(x - isl.x) > 85 ||
+        Math.abs(z - isl.z) > 85,
+      undefined,
+      (x, z) => Math.hypot(x - HARBOR_ANCHOR.x, z - HARBOR_ANCHOR.z) < 23,
+    )
+
+    const depthGroup = new T.Group()
+    depthGroup.visible = false
+    for (const m of terrainMeshes) {
+      const dm = new T.Mesh(m.geometry, duelDepthMat)
+      dm.renderOrder = -2
+      depthGroup.add(dm)
+    }
+    islGroup.add(depthGroup)
+
+    let harborMesh: T.Mesh | null = null
+    let harborMat: T.MeshStandardMaterial | null = null
+    if (isl.harbor) {
+      const hx = HARBOR_ANCHOR.x
+      const hz = HARBOR_ANCHOR.z
+      const yaw = Math.atan2(-hx, -hz)
+      harborMesh = buildHarbor(islGroup, hx, hz, yaw, true)
+      harborMat = harborMesh.material as T.MeshStandardMaterial
+    }
+
+    const boulderMat = boulderMesh
+      ? (boulderMesh.material as T.MeshLambertMaterial)
+      : null
+    const radius = Math.max(isl.rx, isl.rz) * 1.2 + 6
+    duelGroup.add(islGroup)
+    duelEntries.push({
+      isl,
+      radius,
+      group: islGroup,
+      terrainMeshes,
+      depthGroup,
+      rockMat: islRockMat,
+      leavesMat: islLeavesMat,
+      treeMesh,
+      boulderMesh,
+      boulderMat,
+      harborMesh,
+      harborMat,
+    })
   }
   scene.add(duelGroup)
+
+  const farIsland = createFarIsland(scene, detail, atmos)
+
+  function update(
+    mode: Mode,
+    freeOcean: boolean,
+    cam: T.Camera,
+    refX: number,
+    refZ: number,
+  ) {
+    outerGroup.visible = !freeOcean
+    const inDuel = mode === 'duel'
+    duelGroup.visible = inDuel
+    freeOceanU.value = freeOcean ? 1 : 0
+
+    const vis =
+      1 -
+      weatherFog.value * 0.44 -
+      weatherStorm.value * 0.3 -
+      weatherTyphoon.value * 0.16
+
+    if (inDuel) {
+      for (const e of duelEntries) {
+        if (!freeOcean) {
+          e.group.visible = true
+          e.depthGroup.visible = false
+          e.rockMat.transparent = false
+          e.rockMat.depthWrite = true
+          e.leavesMat.transparent = false
+          e.leavesMat.depthWrite = true
+          for (const m of e.terrainMeshes) m.renderOrder = 0
+          if (e.treeMesh) {
+            e.treeMesh.visible = true
+            e.treeMesh.renderOrder = 0
+          }
+          if (e.boulderMesh && e.boulderMat) {
+            e.boulderMesh.visible = true
+            e.boulderMat.transparent = false
+            e.boulderMat.depthWrite = true
+            e.boulderMat.opacity = 1
+          }
+          if (e.harborMesh && e.harborMat) {
+            e.harborMesh.visible = true
+            e.harborMat.transparent = false
+            e.harborMat.depthWrite = true
+            e.harborMat.opacity = 1
+          }
+          continue
+        }
+
+        const dist = Math.hypot(
+          cam.position.x - e.isl.x,
+          cam.position.z - e.isl.z,
+        )
+        const maxH = Math.sqrt(Math.min(1, e.isl.h / 55))
+        const maxFadeEnd = (232 + 66 * maxH) * vis
+        if (dist - e.radius > maxFadeEnd + 6) {
+          e.group.visible = false
+          continue
+        }
+        e.group.visible = true
+
+        const fading = dist + e.radius > 132 * vis
+        e.depthGroup.visible = fading
+        e.rockMat.transparent = fading
+        e.rockMat.depthWrite = !fading
+        const terrainOrder = fading ? -1 : 0
+        for (const m of e.terrainMeshes) m.renderOrder = terrainOrder
+
+        if (e.treeMesh) {
+          const treesVisible = dist - e.radius < 210 * vis
+          e.treeMesh.visible = treesVisible
+          if (treesVisible) {
+            const treeFading = dist + e.radius > 120 * vis
+            e.leavesMat.transparent = treeFading
+            e.leavesMat.depthWrite = !treeFading
+            e.treeMesh.renderOrder = 0
+          }
+        }
+
+        if (e.boulderMesh && e.boulderMat) {
+          const bStart = 120 * vis
+          const bEnd = 195 * vis
+          if (dist >= bEnd) {
+            e.boulderMesh.visible = false
+          } else if (dist <= bStart) {
+            e.boulderMesh.visible = true
+            e.boulderMat.transparent = false
+            e.boulderMat.depthWrite = true
+            e.boulderMat.opacity = 1
+          } else {
+            e.boulderMesh.visible = true
+            e.boulderMat.transparent = true
+            e.boulderMat.depthWrite = false
+            e.boulderMat.opacity = 1 - smooth((dist - bStart) / (bEnd - bStart))
+          }
+        }
+
+        if (e.harborMesh && e.harborMat) {
+          const dH = Math.hypot(
+            cam.position.x - HARBOR_ANCHOR.x,
+            cam.position.z - HARBOR_ANCHOR.z,
+          )
+          const hStart = 128 * vis
+          const hEnd = 218 * vis
+          if (dH >= hEnd) {
+            e.harborMesh.visible = false
+          } else if (dH <= hStart) {
+            e.harborMesh.visible = true
+            e.harborMat.transparent = false
+            e.harborMat.depthWrite = true
+            e.harborMat.opacity = 1
+          } else {
+            e.harborMesh.visible = true
+            e.harborMat.transparent = true
+            e.harborMat.depthWrite = true
+            e.harborMat.opacity = 1 - smooth((dH - hStart) / (hEnd - hStart))
+          }
+        }
+      }
+    }
+
+    farIsland.update(freeOcean && inDuel, cam, refX, refZ, vis)
+  }
 
   return {
     shoreTraining,
     shoreDuel,
+    shoreFree,
     fog,
     weatherFog,
     weatherStorm,
     weatherTyphoon,
     flash,
-    setMode: (mode: Mode) => {
+    setMode: (mode: Mode, freeOcean = false) => {
+      outerGroup.visible = !freeOcean
       duelGroup.visible = mode === 'duel'
     },
+    update,
   }
 }
 
@@ -739,9 +1042,10 @@ function buildHarbor(
   group.position.set(cx, 0, cz)
   group.rotation.y = yaw
   parent.add(group)
+  return group
 }
 
-function beacon(scene: T.Scene, at: [number, number, number]) {
+function beacon(scene: T.Object3D, at: [number, number, number]) {
   const parts: T.BufferGeometry[] = []
   const red = 0xb33a29,
     white = 0xeae6d7,

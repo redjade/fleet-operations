@@ -7,6 +7,7 @@ import {
   type Weather,
 } from './sim'
 import { reefHeight } from './reef'
+import { OCEAN_EDGE, oceanHeight } from './ocean'
 
 // The captain's telescope and the two search aids of a free voyage.
 
@@ -73,7 +74,7 @@ const TREETOPS = 1
 // How far each silhouette still stands out from the haze. Even in fog this is
 // about twice the distance at which the ship stops beside a landmark.
 const SIGHT: Record<Weather, Record<Subject, number>> = {
-  clear: { light: 440, fishing: 180 },
+  clear: { light: 278, fishing: 180 },
   storm: { light: 230, fishing: 130 },
   typhoon: { light: 170, fishing: 105 },
   fog: { light: 130, fishing: 90 },
@@ -104,7 +105,7 @@ export function scopeFov(zoom: 2 | 4, aspect: number): number {
 }
 
 const groundHeight = (x: number, z: number) =>
-  Math.max(terrainHeight('duel', x, z), reefHeight(x, z))
+  Math.max(terrainHeight('duel', x, z), reefHeight(x, z), oceanHeight(x, z))
 
 // Heights follow the 3D models: the wheelhouse of the boat and the lamp of the
 // lighthouse, 15.15 above the ground it stands on.
@@ -409,11 +410,20 @@ function planFlights(boat: Boat, marks: Marks): Flight[] {
   const lines = SUBJECTS.map((id) => bearing(boat, marks[id]))
   const tips = lines.map(({ yaw, range }) =>
     // From the far corners a distant look is enough.
-    out(yaw, range > 230 ? 230 + (range - 230) * 0.75 : Math.max(95, range)),
+    out(
+      yaw,
+      Math.min(
+        340,
+        range > 230 ? 230 + (range - 230) * 0.75 : Math.max(95, range),
+      ),
+    ),
   )
   const fan = wrap(lines[1].yaw - lines[0].yaw) < 0 ? -0.7 : 0.7
   const [bay] = [out(lines[0].yaw - fan, 140), out(lines[1].yaw + fan, 140)]
-    .map((p) => ({ x: clamp(p.x, 190), z: clamp(p.z, 190) }))
+    .map((p) => ({
+      x: clamp(p.x, OCEAN_EDGE - 16),
+      z: clamp(p.z, OCEAN_EDGE - 16),
+    }))
     .sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))
   return [...tips, bay].map((tip): Flight => {
     // Leave on the side of the tip and swing away from the hull.

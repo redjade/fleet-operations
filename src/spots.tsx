@@ -9,9 +9,18 @@ export const SPOT_IDS: readonly SpotId[] = [
   'home',
   'palms',
   'reef',
+  'cape',
 ]
 
 const SPOT_ART: Record<SpotId, ReactNode> = {
+  cape: (
+    <>
+      <path d="M12 3.5V6M6.5 6.5l1.7 1.7M17.5 6.5l-1.7 1.7M4 12h2M18 12h2" />
+      <path d="M8.5 12a3.5 3.5 0 0 1 7 0" />
+      <path d="M3 18.5c2.2-3.5 4.8-5.5 9-5.5s6.8 2 9 5.5" />
+      <path d="M2 20.5q2.5-1.5 5 0t5 0t5 0t5 0" />
+    </>
+  ),
   reef: (
     <>
       <path d="M3 15a8 8 0 0 1 16 0ZM18 11q1-5 4-3v3l-3 3M6 15l-1 3m10-3 1 3M2 21q2-2 5 0t5 0t5 0t5 0" />

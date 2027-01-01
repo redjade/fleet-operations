@@ -477,6 +477,7 @@ function fly(b: Bird, clock: number, out: T.Vector3) {
 
 export type SceneryFrame = {
   rescue: Rescue
+  range: number
   ship: { x: number; z: number }
   time: number
   dt: number
@@ -488,6 +489,30 @@ export type SceneryFrame = {
 }
 
 const FLOATS = 11
+
+// Apply the same horizon to repeated details (trees, gulls, buoys).
+// One material per batch, with no per-object CPU updates or extra draw calls.
+export function limitScenery(meshes: T.InstancedMesh[]) {
+  const horizon = { value: new T.Vector3() }
+  const materials = new Set(meshes.flatMap(m => [m.material].flat()))
+  for (const mat of materials) {
+    const prepare = mat.onBeforeCompile.bind(mat)
+    const key = mat.customProgramCacheKey()
+    mat.customProgramCacheKey = () => key + '-offshore'
+    mat.onBeforeCompile = (shader, renderer) => {
+      prepare(shader, renderer)
+      shader.uniforms.sailEye = horizon
+      shader.vertexShader = 'uniform vec3 sailEye; varying float coastAlpha;\n' +
+        shader.vertexShader.replace('void main() {', `void main() {
+          float coastRange = length(instanceMatrix[3].xz - sailEye.xy);
+          coastAlpha = 1. - smoothstep(sailEye.z * .56, sailEye.z * .83, coastRange);`)
+      shader.fragmentShader = 'varying float coastAlpha;\n' +
+        shader.fragmentShader.replace('void main() {', `void main() {
+          if (coastAlpha < 1. && coastAlpha <= fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711,.00584))))) discard;`)
+    }
+  }
+  return horizon.value
+}
 
 function buildScenery() {
   const palms = createPalms()
@@ -502,7 +527,7 @@ function buildScenery() {
   const meshes = [...palms.meshes, flock.mesh, floats]
   const root = new T.Group()
   root.add(...meshes)
-  return { root, meshes, palms, flock, floats }
+  return { root, meshes, palms, flock, floats, horizon: limitScenery(meshes) }
 }
 
 export function createScenery(scene: T.Scene) {
@@ -535,6 +560,7 @@ export function createScenery(scene: T.Scene) {
     }
     const { palms, flock, floats } = made
     const { weather, reduceFx, ship, time } = f
+    made.horizon.set(ship.x, ship.z, f.range)
     const { craft } = f.rescue
     const dt = T.MathUtils.clamp(f.dt, 0, 0.25)
     clock += dt * (reduceFx ? 0.5 : 1)

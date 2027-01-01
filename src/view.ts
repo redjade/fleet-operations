@@ -10,7 +10,7 @@ import {
 } from './ship'
 import { updateShipDetail } from './shipDetail'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { sea, seaHeight, seaState, type Weather } from './sea'
+import { sea, seaHeight, seaState, setOceanView, type Weather } from './sea'
 import { createRadarFx, createTacticalFx, effects } from './effects'
 import {
   createWarplane,
@@ -22,6 +22,7 @@ import { createDestroyerFx } from './destroyer'
 import { EYE, scopeFov, type Lookout } from './lookout'
 import { SPOTS, type Rescue } from './rescue'
 import { reefHeight } from './reef'
+import { oceanHeight, OCEAN_LIMIT, SAIL_RANGE } from './ocean'
 import { createRescueScene } from './rescueScene'
 import {
   airstrikePosition,
@@ -853,7 +854,7 @@ export function view(
       const flat = Math.sin(phi) * swing.radius * u
       const x = orbit.target.x + Math.sin(swing.theta) * flat
       const z = orbit.target.z + Math.cos(swing.theta) * flat
-      const h = Math.max(terrainHeight('duel', x, z), rescue?.free ? reefHeight(x, z) : 0)
+      const h = Math.max(terrainHeight('duel', x, z), rescue?.free ? Math.max(reefHeight(x, z), oceanHeight(x, z)) : 0)
       if (
         h > 0.4 &&
         h + clearance > orbit.target.y + 1.5 + Math.cos(phi) * swing.radius * u
@@ -1873,7 +1874,7 @@ export function view(
     }
     const hit = ray.ray.intersectPlane(plane, new T.Vector3())
     if (hit) {
-      const lim = lastWorld?.mode === 'duel' ? 228 : 210
+      const lim = rescue?.free ? OCEAN_LIMIT : lastWorld?.mode === 'duel' ? 228 : 210
       act('sail', [clamp(hit.x, lim), clamp(hit.z, lim)])
     }
   })
@@ -1889,6 +1890,7 @@ export function view(
     mission: Rescue | null = null,
   ) {
     rescue = mission
+    setOceanView(!!mission?.free && !inspect, b.x, b.z)
     if (!mission) {
       framedPaths = null
       followTime = -1
@@ -1924,8 +1926,12 @@ export function view(
             (o) => o.slot === target && o.team !== b.team && o.hp > 0,
           ) ?? w.boats.find((o) => o.team !== b.team && o.hp > 0))
         : undefined
+    const visibleMate = (p: Boat) =>
+      !mission?.free || !!inspect || p.slot === b.slot ||
+      Math.hypot(p.x - b.x, p.z - b.z) < SAIL_RANGE[weather]
     const boatHeaves = new Map<number, number>()
     for (const p of w.boats) {
+      if (!visibleMate(p)) continue
       const tint =
         p.ship === 'iowa' &&
         ((w.mode === 'training' && p.slot > 0) ||
@@ -2338,7 +2344,10 @@ export function view(
         ring.outerMat.opacity = 0.72 + 0.28 * Math.sin(t * 10)
       }
     })
-    harborZoneGroup.visible = w.mode === 'duel' && !inspect
+    harborZoneGroup.visible =
+      w.mode === 'duel' && !inspect &&
+      (!mission?.free ||
+        Math.hypot(b.x - HARBOR_ZONE.x, b.z - HARBOR_ZONE.z) < SAIL_RANGE[weather] * 0.7)
     if (harborZoneGroup.visible) {
       const hzY = ringSeaMax(
         HARBOR_ZONE.x,
@@ -2394,7 +2403,7 @@ export function view(
     }
 
     const other =
-      foe ?? w.boats.find((o) => o.slot !== b.slot && o.hp > 0) ?? null
+      foe ?? w.boats.find((o) => o.slot !== b.slot && o.hp > 0 && visibleMate(o)) ?? null
     const flash = water(
       t,
       b,

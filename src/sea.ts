@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { archipelago, oceanSpan } from './islands'
+import { FAR_ISLAND } from './ocean'
 import { REEF_ISLANDS } from './reef'
 import { HULL_PROFILES } from './ship'
 import { createSeaQuality } from './seaQuality'
@@ -138,6 +139,46 @@ export function setReefWater(active: boolean) {
   reefWaterActive = active
 }
 
+let oceanViewActive = false
+let oceanViewExplicit = false
+let oceanViewX = 0
+let oceanViewZ = 0
+export function setOceanView(active: boolean, x: number, z: number) {
+  oceanViewExplicit = true
+  oceanViewActive = active
+  oceanViewX = x
+  oceanViewZ = z
+}
+
+function isFreeOceanActive(): boolean {
+  return oceanViewExplicit ? oceanViewActive : reefWaterActive
+}
+
+function farIslandWaveShelter(x: number, z: number): number {
+  if (
+    x < FAR_ISLAND.x - 85 ||
+    x > FAR_ISLAND.x + 85 ||
+    z < FAR_ISLAND.z - 85 ||
+    z > FAR_ISLAND.z + 85
+  ) {
+    return 1
+  }
+  const dx = x - FAR_ISLAND.x
+  const dz = z - FAR_ISLAND.z
+  const c = Math.cos(FAR_ISLAND.angle)
+  const s = Math.sin(FAR_ISLAND.angle)
+  const u = (dx * c + dz * s) / FAR_ISLAND.rx
+  const v = (dz * c - dx * s) / FAR_ISLAND.rz
+  const r = Math.hypot(u, v)
+  const th = Math.atan2(v, u)
+  const sr =
+    1 +
+    0.08 * Math.sin(th * 3 + FAR_ISLAND.angle * 5) +
+    0.05 * Math.cos(th * 5 - FAR_ISLAND.angle * 3)
+  const d = (r - sr) * Math.min(FAR_ISLAND.rx, FAR_ISLAND.rz)
+  return 0.34 + 0.66 * smoothstep(0, 18, d)
+}
+
 function reefWaveShelter(x: number, z: number): number {
   if (x < 34 || x > 198 || z < -206 || z > -14) return 1
   let dMin = 999
@@ -168,7 +209,9 @@ export function seaShelter(
     HARBOR_SHELTER_MIN +
     (1 - HARBOR_SHELTER_MIN) *
       smoothstep(HARBOR_SHELTER_INNER, HARBOR_SHELTER_OUTER, d)
-  return reefWaterActive ? harbor * reefWaveShelter(x, z) : harbor
+  let shelter = reefWaterActive ? harbor * reefWaveShelter(x, z) : harbor
+  if (isFreeOceanActive()) shelter *= farIslandWaveShelter(x, z)
+  return shelter
 }
 
 function evalWaveGroup(
@@ -495,6 +538,21 @@ float reefShoreDist(vec2 p){
 }`
 }
 
+function buildFarIslandDistGlsl(): string {
+  const cs = Math.cos(FAR_ISLAND.angle)
+  const sn = Math.sin(FAR_ISLAND.angle)
+  const minR = Math.min(FAR_ISLAND.rx, FAR_ISLAND.rz)
+  return `
+float farIslandShoreDist(vec2 p){
+  vec2 d=p-vec2(${fmt(FAR_ISLAND.x)},${fmt(FAR_ISLAND.z)});
+  vec2 uv=vec2(d.x*${fmt(cs)}+d.y*${fmt(sn)},d.y*${fmt(cs)}-d.x*${fmt(sn)})/vec2(${fmt(FAR_ISLAND.rx)},${fmt(FAR_ISLAND.rz)});
+  float r=length(uv);
+  float th=atan(uv.y,uv.x+1e-5);
+  float sr=1.0+0.08*sin(th*3.0+${fmt(FAR_ISLAND.angle * 5)})+0.05*cos(th*5.0-${fmt(FAR_ISLAND.angle * 3)});
+  return (r-sr)*${fmt(minR)};
+}`
+}
+
 export function sea(
   scene: T.Scene,
   renderer: T.WebGLRenderer,
@@ -628,6 +686,8 @@ export function sea(
     flash: { value: 0 },
     fogAmt: { value: 0 },
     reefActive: { value: 0 },
+    freeOcean: { value: 0 },
+    oceanCenter: { value: new T.Vector2() },
     gridSnap: { value: gridSnap },
     ship0: { value: new T.Vector4() },
     ship1: { value: new T.Vector4() },
@@ -672,8 +732,10 @@ export function sea(
   }`,
     }),
   )
+  sky.renderOrder = -10
   scene.add(sky)
 
+  const farIslandDistGlsl = buildFarIslandDistGlsl()
   const water = new T.Mesh(
     waveGrid(resolution),
     new T.ShaderMaterial({
@@ -683,7 +745,8 @@ export function sea(
  varying vec2 slope;
  varying float vCrest;
  varying float vGroup;
- uniform float t,gridSnap,reefActive;
+ uniform float t,gridSnap,reefActive,freeOcean;
+ uniform vec2 oceanCenter;
  uniform vec4 waveBands;
  uniform vec3 waveMeta;
  uniform vec4 ship0,ship1,impact;
@@ -691,6 +754,7 @@ export function sea(
  #ifdef HAS_VERTEX_SHORE
  uniform sampler2D shore;
  #endif
+ ${farIslandDistGlsl}
 
  vec2 waveGroup(vec2 p,float modDepth){
    float wx=19.0*sin(p.x*0.0173-p.y*0.0219+t*0.19)+13.0*cos(p.x*0.0281+p.y*0.0137-t*0.14);
@@ -740,11 +804,17 @@ export function sea(
  }
 
  void main(){
-   vec2 meshCenter=floor(ship0.xy/gridSnap)*gridSnap;
-   vec2 baseP=position.xz+meshCenter;
-   float dist=length(position.xz);
+   vec2 localP=position.xz;
+   if(freeOcean>0.5){
+     float edgeR=max(abs(localP.x),abs(localP.y));
+     localP*=1.0+0.18*smoothstep(460.0,1094.0,edgeR);
+   }
+   vec2 meshCenter=floor(oceanCenter/gridSnap)*gridSnap;
+   vec2 baseP=localP+meshCenter;
+   float dist=length(localP);
    // Smooth distance attenuation per wavelength band so stretched far quads never alias or fold.
    float longAtten=1.0-0.72*smoothstep(140.0,480.0,dist);
+   if(freeOcean>0.5)longAtten*=1.0-smoothstep(480.0,920.0,dist);
    float medAtten=1.0-0.86*smoothstep(72.0,260.0,dist);
    float shortAtten=1.0-smoothstep(40.0,155.0,dist);
 
@@ -756,9 +826,16 @@ export function sea(
      if(reefActive>0.5&&baseP.x>34.0&&baseP.x<198.0&&baseP.y>-206.0&&baseP.y<-14.0){
        ${buildReefShelterGlsl()}
      }
+     if(freeOcean>0.5&&baseP.x>${fmt(FAR_ISLAND.x - 85)}&&baseP.x<${fmt(FAR_ISLAND.x + 85)}&&baseP.y>${fmt(FAR_ISLAND.z - 85)}&&baseP.y<${fmt(FAR_ISLAND.z + 85)}){
+       float farD=farIslandShoreDist(baseP);
+       shelter*=0.34+0.66*smoothstep(0.0,18.0,farD);
+     }
    }
    #ifdef HAS_VERTEX_SHORE
-   float vDepth=24.0-texture2D(shore,vec2(0.5+0.5/1024.0)+baseP/${oceanSpan}.0).r*31.875;
+   float vDepth=24.0;
+   if(freeOcean<0.5||(abs(baseP.x)<220.0&&abs(baseP.y)<220.0)){
+     vDepth=24.0-texture2D(shore,vec2(0.5+0.5/1024.0)+baseP/${oceanSpan}.0).r*31.875;
+   }
    shelter*=0.26+0.74*smoothstep(0.5,14.0,vDepth);
    #endif
 
@@ -792,7 +869,7 @@ ${buildGerstnerCalls()}
  varying vec2 slope;
  varying float vCrest;
  varying float vGroup;
- uniform float t,dusk,storm,typhoon,flash,fogAmt,reefActive;
+ uniform float t,dusk,cloudCover,storm,typhoon,flash,fogAmt,reefActive,freeOcean;
  uniform vec4 ship0,ship1;
  uniform vec2 shipBeam,shipHalfL;
  uniform vec4 trail0[${TRAIL_0}];
@@ -802,9 +879,11 @@ ${buildGerstnerCalls()}
  uniform vec4 glare,impact;
 
  float depthAt(vec2 p){
+   if(freeOcean>.5&&(abs(p.x)>220.||abs(p.y)>220.))return 24.;
    return 24.-texture2D(shore,vec2(.5+.5/1024.)+p/${oceanSpan}.).r*31.875;
  }
  ${buildReefDistGlsl()}
+ ${farIslandDistGlsl}
  ${trailFunc('propWash0', TRAIL_0, 'trail0')}
  ${trailFunc('propWash1', TRAIL_1, 'trail1')}
 
@@ -913,18 +992,28 @@ ${buildGerstnerCalls()}
    vec3 sunDir=normalize(vec3(.82,.265,-.56));
    float f=pow(clamp(1.-dot(norm,v),0.,1.),3.1);
    float sun=max(dot(reflect(-v,norm),sunDir),0.);
-   float depth=depthAt(p);
-   float shelf=1.-smoothstep(1.,21.,depth);
+   // Foam and turquoise shallows vanish before the shore itself.
+   float vis=1.-.44*fogAmt-.30*storm-.16*typhoon;
+   float shoreVisibility=freeOcean>.5 ? 1.-smoothstep(120.*vis,208.*vis,range) : 1.;
+   float depth=shoreVisibility>0.?depthAt(p):24.;
+   float surfMask=shoreVisibility;
+   if(freeOcean>.5&&p.x>${fmt(FAR_ISLAND.x - 85)}&&p.x<${fmt(FAR_ISLAND.x + 85)}&&p.y>${fmt(FAR_ISLAND.z - 85)}&&p.y<${fmt(FAR_ISLAND.z + 85)}){
+     float farD=farIslandShoreDist(p);
+     depth=min(depth,max(0.,farD*.72));
+     surfMask*=smoothstep(-1.2,.15,farD);
+   }
+   float shelf=(1.-smoothstep(1.,21.,depth))*shoreVisibility;
 
    mat2 rPatch=mat2(.77,-.64,.64,.77);
    float macroShade=n(rPatch*p*.037+wOff*.12);
+   if(freeOcean>.5)macroShade=mix(macroShade,.5,farWater*.55);
    float shade=clamp(.40*macroShade+.30*mix(h,.5,farWater)+.15+clamp(pos.y*.22,-.25,.35),0.,1.);
    vec3 c=mix(vec3(.007,.163,.263),vec3(.012,.495,.547),shade);
    c=mix(c,vec3(.09,.66,.61)+.09*shade,shelf*.85);
 
    // Tropical coral reef lagoon, mottled shoals & shallow pass (free sailing only).
    float reefFoam=0.;
-   if(reefActive>.5&&p.x>34.&&p.x<198.&&p.y>-206.&&p.y<-14.){
+   if(reefActive>.5&&shoreVisibility>0.&&p.x>34.&&p.x<198.&&p.y>-206.&&p.y<-14.){
      float rShore=reefShoreDist(p);
      vec2 lw=vec2(fbm(rPatch*p*.036+vec2(4.2,-7.1)),fbm(rPatch*p*.039+vec2(-6.3,2.9)))-.5;
      vec2 lp=p+lw*11.5;
@@ -958,7 +1047,7 @@ ${buildGerstnerCalls()}
      reefCol=mix(reefCol,warmCoral,coralPatch*(.56-.18*farWater));
      reefCol=mix(reefCol,darkReef,deepCoral*.48);
      float blendAmt=clamp(max(shallowGlow*.94,midLagoon*.78)*reefMask,0.,.95);
-     c=mix(c,reefCol,blendAmt);
+     c=mix(c,reefCol,blendAmt*shoreVisibility);
      depth=min(depth,max(0.,rShore*.76));
      if(rShore<7.5){
        float swash=rShore+(.55+.35*storm)*sin(t*1.55+p.x*.14-p.y*.13)+h*1.1;
@@ -1062,7 +1151,7 @@ ${buildGerstnerCalls()}
      float surf=depth+(.53+.32*storm)*sin(t*1.4+p.y*.16)+h;
      float white=1.-smoothstep(.15,1.75,abs(surf-1.1));
      float breaker=pow(.5+.5*cos(4.25*surf+t*2.1),5.)*(1.-smoothstep(1.,6.,depth));
-     foam=max(foam,max((white+breaker)*(.4+h),reefFoam));
+     foam=max(foam,max((white+breaker)*(.4+h),reefFoam)*surfMask);
    }
    float ring=length(p-impact.xz)-impact.y*14.;
    foam+=impact.w*(1.-smoothstep(.45,1.2,impact.y))*(1.-smoothstep(.1,1.9,abs(ring+h-.5)));
@@ -1079,11 +1168,32 @@ ${buildGerstnerCalls()}
    hazeCol+=vec3(.42,.50,.62)*flash*.45;
    float hazeNear=mix(95.,36.,fogAmt);
    float hazeFar=mix(795.,245.,max(fogAmt,max(storm*.55,typhoon*.72)));
-   c=mix(c,hazeCol,smoothstep(hazeNear,hazeFar,range*max(.10,1.-v.y*v.y)));
+   float hazeAmt=smoothstep(hazeNear,hazeFar,range*max(.10,1.-v.y*v.y));
+   if(freeOcean>.5){
+     vec2 dXZ=p-cameraPosition.xz;
+     float hDist=length(dXZ);
+     vec2 dirXZ=dXZ/max(.001,hDist);
+     vec3 skyH=vec3(.91,.96,.985);
+     vec3 clCol=mix(vec3(1.,.995,.97),vec3(.34,.40,.47),storm);
+     clCol=mix(clCol,vec3(.19,.24,.30),typhoon);
+     skyH=mix(skyH,clCol,clamp(cloudCover*.35,0.,.95));
+     skyH=mix(skyH,vec3(1.,.62,.38),dusk*(1.-storm*.65));
+     skyH=mix(skyH,vec3(.79,.84,.87),fogAmt*.62);
+     skyH=mix(skyH,vec3(.26,.32,.39),storm*.72);
+     skyH=mix(skyH,vec3(.15,.21,.27),typhoon*.65);
+     skyH+=vec3(.68,.78,.95)*flash*.42;
+     float hSun=max(dot(vec3(dirXZ.x,0.,dirXZ.y),sunDir),0.);
+     float hSunMask=1.-storm*.92-fogAmt*.65;
+     skyH+=vec3(1.,.87,.67)*hSunMask*(.32*pow(hSun,14.)+.85*pow(hSun,980.));
+     hazeAmt=max(hazeAmt,smoothstep(760.,1180.,hDist));
+     hazeCol=mix(hazeCol,skyH,smoothstep(.15,.85,hazeAmt));
+   }
+   c=mix(c,hazeCol,hazeAmt);
    gl_FragColor=vec4(c,1.);
  }`,
     }),
   )
+  water.frustumCulled = false
   scene.add(water)
 
   const light = new T.DirectionalLight(0xfff0d4, 2.3)
@@ -1153,9 +1263,15 @@ ${buildGerstnerCalls()}
           d < 0.08 ? 1.0 : d < 0.14 ? 0.18 : 0.72 * (1 - (d - 0.14) / 0.14)
       }
     }
-    terrain.setMode(mode)
+    const freeOcean = isFreeOceanActive()
+    const refX = oceanViewExplicit ? oceanViewX : b.x
+    const refZ = oceanViewExplicit ? oceanViewZ : b.z
     uniforms.shore.value =
-      mode === 'duel' ? terrain.shoreDuel : terrain.shoreTraining
+      mode === 'duel'
+        ? freeOcean
+          ? terrain.shoreFree
+          : terrain.shoreDuel
+        : terrain.shoreTraining
 
     const prof = WAVE_PROFILES[weather]
     uniforms.waveScale.value = isTyphoon
@@ -1173,7 +1289,18 @@ ${buildGerstnerCalls()}
     uniforms.typhoon.value = terrain.weatherTyphoon.value = isTyphoon
     uniforms.flash.value = terrain.flash.value = flashVal
     uniforms.fogAmt.value = terrain.weatherFog.value = isFog
+    uniforms.dusk.value = terrain.fog.value = dusk ? 1 : 0
     uniforms.reefActive.value = reefWaterActive ? 1 : 0
+    uniforms.freeOcean.value = freeOcean ? 1 : 0
+    if (freeOcean) {
+      const cdx = cam.position.x - refX
+      const cdz = cam.position.z - refZ
+      const blend = smoothstep(70, 220, Math.hypot(cdx, cdz))
+      uniforms.oceanCenter.value.set(refX + cdx * blend, refZ + cdz * blend)
+    } else {
+      uniforms.oceanCenter.value.set(b.x, b.z)
+    }
+    terrain.update(mode, freeOcean, cam, refX, refZ)
 
     if (cam.position.y < 140) {
       if (shouldReflect(cam, b, other, mode, q.reflectionInterval)) {
@@ -1234,7 +1361,6 @@ ${buildGerstnerCalls()}
     }
     uniforms.shipBeam.value.set(beamOf(b), beamOf(other))
     uniforms.shipHalfL.value.set(halfLOf(b), halfLOf(other))
-    uniforms.dusk.value = terrain.fog.value = dusk ? 1 : 0
     fog.density =
       cam.position.y > 185
         ? 0.00048

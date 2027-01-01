@@ -68,6 +68,16 @@
 .free .sig-grid .sig-rest-btn svg {
   color: #8fe0c8;
 }
+.free .sig-grid button[data-spot='cape'] {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 7px 12px;
+  border-color: #ffc54f55;
+  background: #ffffff1c;
+}
 
 /* What the other ship says */
 .sig-tray {
@@ -202,6 +212,14 @@
 }
 /* Phone, sideways */
 @media (max-height: 520px) and (min-width: 541px) {
+  .free .sig-grid button {
+    min-height: 48px;
+    padding: 4px 2px;
+  }
+  .free .sig-grid button[data-spot='cape'] {
+    min-height: 44px;
+    padding: 5px 10px;
+  }
   .rsq[data-scope][data-tray] .scope-say > div {
     visibility: hidden;
   }

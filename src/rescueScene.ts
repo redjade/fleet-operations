@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Rescue, Route } from './rescue'
+import { SAIL_RANGE } from './ocean'
 import { createReefScene } from './reefScene'
 import { createScenery, random, smooth, WIND } from './scenery'
 import { createScoutPlanes } from './scoutPlanes'
@@ -823,6 +824,9 @@ export function createRescueScene(scene: T.Scene) {
     const eye = camera.position
     const level = (x: number, z: number) => seaHeight(x, z, t, weather, MODE) + 0.05
     // On a clear free-sailing day the lamps are only a faint gleam.
+    const range = r.free ? SAIL_RANGE[weather] : Infinity
+    const visibility = (p: { x: number; z: number }) =>
+      smooth((range - Math.hypot(p.x - b.x, p.z - b.z)) / 36)
     const lightUp = dusk ? 1 : r.free ? (weather === 'clear' ? 0.2 : 0.65) : 0.6
     // Lamp halos are sized for the naked eye. Magnified, they would hide the very
     // tower and boat the player is trying to make out.
@@ -851,7 +855,9 @@ export function createRescueScene(scene: T.Scene) {
         scoped,
         shade,
       })
-      scenery.update({
+      if (Math.hypot(b.x, b.z) > range + 150) scenery.hide()
+      else scenery.update({
+        range,
         rescue: r,
         ship: b,
         time: t,
@@ -864,6 +870,8 @@ export function createRescueScene(scene: T.Scene) {
           decals.push(RIPPLE, x, level(x, z), z, 0, size, size, alpha, phase),
       })
       reef.update({
+        ship: b,
+        range,
         time: t,
         dt,
         weather,
@@ -907,7 +915,9 @@ export function createRescueScene(scene: T.Scene) {
     const lamp = tower.lamp
     beam.mesh.rotation.set(0, -turn, -Math.atan2(lamp.y, BEAM_REACH))
     beam.mesh.scale.set(Math.hypot(lamp.y, BEAM_REACH), 1, 1)
-    beam.strength.value = (reduceFx ? 0.13 : 0.24) * lightUp
+    const lampLight = lightUp * visibility(tower.lamp)
+    tower.root.visible = beam.mesh.visible = lampLight > 0
+    beam.strength.value = (reduceFx ? 0.13 : 0.24) * lampLight
     const toEye = Math.atan2(eye.z - lamp.z, eye.x - lamp.x)
     const facing = Math.pow(Math.max(0, Math.cos(turn - toEye)), 18)
     const lampDist = eye.distanceTo(lamp)
@@ -915,14 +925,14 @@ export function createRescueScene(scene: T.Scene) {
       lamp,
       Math.max(8, lampDist * 0.045) * (1 + facing * (reduceFx ? 0.06 : 0.22)) * halo,
       [1, 0.74, 0.38],
-      (0.62 + facing * (reduceFx ? 0.08 : 0.26)) * lightUp,
+      (0.62 + facing * (reduceFx ? 0.08 : 0.26)) * lampLight,
       false,
       2.6,
     )
     const sx = lamp.x + Math.cos(turn) * BEAM_REACH * 0.94,
       sz = lamp.z + Math.sin(turn) * BEAM_REACH * 0.94
     if (!isLand(MODE, sx, sz, 6))
-      decals.push(SWEEP, sx, level(sx, sz), sz, turn, 54, 19, (reduceFx ? 0.17 : 0.32) * lightUp)
+      decals.push(SWEEP, sx, level(sx, sz), sz, turn, 54, 19, (reduceFx ? 0.17 : 0.32) * lampLight)
 
     // A lamp's reflection stretches over the water toward the viewer.
     const reflection = (
@@ -945,7 +955,7 @@ export function createRescueScene(scene: T.Scene) {
     const mx = lamp.x + (eye.x - lamp.x) * mirrorU,
       mz = lamp.z + (eye.z - lamp.z) * mirrorU
     if (eye.y < 140)
-      reflection(mx, mz, Math.min(48, 12 + lampDist * 0.12), 4 + lampDist * 0.018, 0.3 * lightUp, 3.7)
+      reflection(mx, mz, Math.min(48, 12 + lampDist * 0.12), 4 + lampDist * 0.018, 0.3 * lampLight, 3.7)
 
     // Home light on the breakwater; its reflection lingers after arrival.
     const homeDist = eye.distanceTo(homeLight)
@@ -954,7 +964,7 @@ export function createRescueScene(scene: T.Scene) {
       homeLight,
       Math.max(2.4, homeDist * 0.02) * halo,
       [1, 0.76, 0.42],
-      0.55 * lightUp,
+      0.55 * lightUp * visibility(homeLight),
       false,
       1.2,
     )
@@ -965,7 +975,7 @@ export function createRescueScene(scene: T.Scene) {
         homeLight.z + Math.sin(yaw) * 3,
         arrived ? 26 : 14,
         arrived ? 4.5 : 3,
-        (arrived ? 0.75 : 0.4) * lightUp,
+        (arrived ? 0.75 : 0.4) * lightUp * visibility(homeLight),
         8.1,
       )
     }
@@ -987,7 +997,7 @@ export function createRescueScene(scene: T.Scene) {
     lastPhase = r.phase
 
     // A high camera could peek over the island before the search is over.
-    craftShown = r.visible || !!r.found || eye.y < 95
+    craftShown = (r.visible || !!r.found || eye.y < 95) && visibility(r.craft) > 0
     craft.root.visible = craftShown
     if (craftShown) {
       const st = seaState(x, z, t, weather, MODE)
@@ -1103,7 +1113,7 @@ export function createRescueScene(scene: T.Scene) {
       )
     if (r.free) {
       // Only a quiet ripple where the player last pointed.
-      if (b.goal && !scoped)
+      if (b.goal && !scoped && Math.hypot(b.goal[0] - b.x, b.goal[1] - b.z) < range)
         decals.push(
           RIPPLE,
           b.goal[0],

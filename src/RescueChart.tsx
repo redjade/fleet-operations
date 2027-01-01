@@ -10,19 +10,55 @@ import { SPOTS, type Point, type Rescue, type Route, type SpotId } from './rescu
 import { Flight, RadarSweep, SearchMarks } from './SearchAids'
 import { SPOT_IDS, SpotIcon } from './spots'
 import { REEF_ISLANDS } from './reef'
+import { FAR_ISLAND, OCEAN_LIMIT } from './ocean'
+
+export type ChartScale = 'local' | 'ocean'
 
 const LIMIT = arenaLimit('duel')
 const SHEET = LIMIT + 8
+const LOCAL_HALF = SHEET + 4
+const OCEAN_SHEET = OCEAN_LIMIT + 24
+const OCEAN_HALF = OCEAN_SHEET + 12
+const OVERVIEW_MARK = 2.8
 const ROUTES: readonly Route[] = ['inner', 'outer']
 const ROUTE_COLOR: Record<Route, string> = { inner: '#12776f', outer: '#a3472b' }
 const ROUTE_TAG: Record<Route, string> = { inner: '안쪽 길', outer: '바깥 길' }
 
+export const isOffshore = (p: Point) =>
+  Math.max(Math.abs(p.x), Math.abs(p.z)) > LIMIT
+
+const clampVal = (v: number, lim: number) => Math.max(-lim, Math.min(lim, v))
 const gapOf = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
 const line = (pts: Point[]) =>
   pts.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(' ')
 
 // The same shoreline the 3D island and the collision test use, scaled about its centre.
-const FREE_ISLANDS = [...DUEL_ISLANDS, ...REEF_ISLANDS]
+const FREE_ISLANDS = [...DUEL_ISLANDS, ...REEF_ISLANDS, FAR_ISLAND]
+const LOCAL_GRID = Array.from({ length: 33 }, (_, i) => (i - 16) * 50)
+const OCEAN_GRID = [-800, -600, -400, -200, 0, 200, 400, 600, 800]
+
+// Gentle open-ocean swell marks so mid-ocean charts always carry nautical texture.
+const OCEAN_WAVES: readonly Point[] = (() => {
+  const pts: Point[] = []
+  for (let gx = -4; gx <= 4; gx++) {
+    for (let gz = -4; gz <= 4; gz++) {
+      const x = gx * 180 + (gz % 2 === 0 ? 42 : -42)
+      const z = gz * 180 + (gx % 2 === 0 ? -36 : 36)
+      if (Math.abs(x) > OCEAN_LIMIT - 60 || Math.abs(z) > OCEAN_LIMIT - 60)
+        continue
+      if (Math.abs(x) < LIMIT + 18 && Math.abs(z) < LIMIT + 18) continue
+      if (Math.hypot(x - FAR_ISLAND.x, z - FAR_ISLAND.z) < 135) continue
+      pts.push({ x, z })
+    }
+  }
+  return pts
+})()
+
+const RHUMB_RAYS = Array.from({ length: 8 }, (_, i) => {
+  const a = (i * Math.PI) / 4
+  const r = OCEAN_LIMIT * 1.42
+  return { x: Math.cos(a) * r, z: Math.sin(a) * r }
+})
 const ISLANDS = FREE_ISLANDS.map((isl) => {
   const shore = islandContour(isl, 72)
   const ring = (k: number) =>
@@ -91,6 +127,295 @@ function buildLanes(paths: Rescue['paths']): Record<Route, Lane> {
     },
   }
 }
+
+function CompassRose({
+  x,
+  z,
+  scale = 1,
+}: {
+  x: number
+  z: number
+  scale?: number
+}) {
+  return (
+    <g
+      transform={`translate(${x.toFixed(1)} ${z.toFixed(1)}) scale(${scale})`}
+      fill="#8d3b5c"
+      pointerEvents="none"
+    >
+      <circle r={25} fill="#fff8e6" fillOpacity={0.55} stroke="#8d3b5c" />
+      {[0, 90, 180, 270].map((a) => (
+        <path
+          key={a}
+          d="M 0 -21 L 4.5 -4.5 L 0 0 Z"
+          transform={`rotate(${a})`}
+        />
+      ))}
+      {[0, 90, 180, 270].map((a) => (
+        <path
+          key={a}
+          d="M 0 -21 L -4.5 -4.5 L 0 0 Z"
+          fill="#fff8e6"
+          stroke="#8d3b5c"
+          strokeWidth={0.7}
+          transform={`rotate(${a})`}
+        />
+      ))}
+      <text y={-29} className="rsq-map-label" style={{ fill: '#7a2949' }}>
+        북
+      </text>
+    </g>
+  )
+}
+
+const OceanPaper = memo(function OceanPaper({
+  beacon,
+  overview,
+}: {
+  beacon: Point
+  overview: boolean
+}) {
+  const waves = overview
+    ? OCEAN_WAVES.filter(
+        (p, i) => i % 3 === 0 && !(p.x > 250 && p.z > 500) && !(p.x < -280 && p.z < -260),
+      )
+    : OCEAN_WAVES
+  return (
+    <g pointerEvents="none">
+      <defs>
+        <clipPath id="rsq-ocean-clip">
+          <rect
+            x={-OCEAN_LIMIT}
+            y={-OCEAN_LIMIT}
+            width={OCEAN_LIMIT * 2}
+            height={OCEAN_LIMIT * 2}
+          />
+        </clipPath>
+        <radialGradient id="rsq-ocean-sea" cx="48%" cy="48%" r="72%">
+          <stop offset="0" stopColor="#cde5e3" />
+          <stop offset="0.52" stopColor="#b0d5db" />
+          <stop offset="1" stopColor="#8ebbc9" />
+        </radialGradient>
+        <radialGradient id="rsq-bay-glow">
+          <stop offset="0" stopColor="#e8f4ec" stopOpacity="0.92" />
+          <stop offset="0.62" stopColor="#d2e8e2" stopOpacity="0.45" />
+          <stop offset="1" stopColor="#b0d5db" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id="rsq-cape-glow">
+          <stop offset="0" stopColor="#f5eed6" stopOpacity="0.72" />
+          <stop offset="0.55" stopColor="#cce8e0" stopOpacity="0.42" />
+          <stop offset="1" stopColor="#a9cfd3" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id="rsq-beam" x1="0" x2="1">
+          <stop offset="0" stopColor="#ffbf4d" stopOpacity="0.75" />
+          <stop offset="1" stopColor="#ffbf4d" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+
+      <rect
+        x={-OCEAN_SHEET}
+        y={-OCEAN_SHEET}
+        width={OCEAN_SHEET * 2}
+        height={OCEAN_SHEET * 2}
+        rx={overview ? 34 : 10}
+        fill="url(#rsq-ocean-sea)"
+        stroke="#f6ead0"
+        strokeWidth={overview ? 22 : 6}
+      />
+
+      <g clipPath="url(#rsq-ocean-clip)">
+        <circle cx={0} cy={0} r={300} fill="url(#rsq-bay-glow)" />
+        <circle
+          cx={FAR_ISLAND.x}
+          cy={FAR_ISLAND.z}
+          r={195}
+          fill="url(#rsq-cape-glow)"
+        />
+
+        {overview && (
+          <g fill="none" stroke="#23505f">
+            <g strokeOpacity={0.08} strokeWidth={2}>
+              {RHUMB_RAYS.map((r, i) => (
+                <path key={i} d={`M 0 0 L ${r.x.toFixed(1)} ${r.z.toFixed(1)}`} />
+              ))}
+            </g>
+            {[460, 760].map((rad) => (
+              <circle
+                key={rad}
+                r={rad}
+                strokeOpacity={0.11}
+                strokeWidth={2}
+                strokeDasharray="10 14"
+              />
+            ))}
+          </g>
+        )}
+
+        <g
+          stroke="#3d7480"
+          strokeOpacity={overview ? 0.19 : 0.16}
+          strokeWidth={overview ? 2.4 : 0.8}
+        >
+          {(overview ? OCEAN_GRID : LOCAL_GRID).map((v) => (
+            <path
+              key={v}
+              d={`M ${v} ${-OCEAN_LIMIT} V ${OCEAN_LIMIT} M ${-OCEAN_LIMIT} ${v} H ${OCEAN_LIMIT}`}
+            />
+          ))}
+        </g>
+
+        <g
+          fill="none"
+          stroke="#2f6c7c"
+          strokeOpacity={overview ? 0.24 : 0.28}
+          strokeWidth={overview ? 3.2 : 1.5}
+          strokeLinecap="round"
+        >
+          {waves.map((p, i) =>
+            overview ? (
+              <path
+                key={i}
+                d={`M ${p.x - 36} ${p.z} q 12 -9 24 0 t 24 0 M ${p.x - 18} ${p.z + 18} q 11 -8 22 0 t 22 0`}
+              />
+            ) : (
+              <path
+                key={i}
+                d={`M ${p.x - 15} ${p.z} q 5 -3.6 10 0 t 10 0 M ${p.x - 6} ${p.z + 10} q 4.5 -3 9 0 t 9 0`}
+              />
+            ),
+          )}
+        </g>
+
+        <rect
+          x={-LIMIT}
+          y={-LIMIT}
+          width={LIMIT * 2}
+          height={LIMIT * 2}
+          fill={overview ? '#f8edd5' : 'none'}
+          fillOpacity={overview ? 0.09 : 0}
+          stroke="#23505f"
+          strokeOpacity={overview ? 0.44 : 0.52}
+          strokeWidth={overview ? 3.2 : 1.4}
+          strokeDasharray={overview ? '16 12' : '8 6'}
+        />
+
+        {overview && (
+          <text
+            x={-450}
+            y={-345}
+            className="free-sea-watermark"
+            letterSpacing={18}
+          >
+            먼바다
+          </text>
+        )}
+
+        {!overview && (
+          <g>
+            <text x={84} y={-198} className="rsq-map-label" letterSpacing={3}>
+              산호초 군도
+            </text>
+            <path
+              d="M58 -81 Q112 -105 167 -90 Q191 -44 142 -40 T58 -81Z"
+              fill="#79d0c4"
+              fillOpacity={0.34}
+              stroke="#328278"
+              strokeDasharray="2 5"
+            />
+            {[-54, -82].map((z) => (
+              <g key={z} transform={`translate(0 ${z})`}>
+                <circle cx={106.5} r={3.6} fill="#0a735d" />
+                <path d="M125.5 -4 l-4 8 h8Z" fill="#ab4435" />
+              </g>
+            ))}
+          </g>
+        )}
+
+        {ISLANDS.map((isl, i) => (
+          <g key={i} strokeLinejoin="round">
+            <polygon
+              points={isl.deep}
+              fill="#a9d3d6"
+              fillOpacity={0.44}
+              stroke="#4d8d9b"
+              strokeOpacity={0.42}
+              strokeWidth={overview ? 2.4 : 1}
+              strokeDasharray={overview ? '12 9' : '5 4'}
+            />
+            <polygon points={isl.shoal} fill="#8cc5c8" fillOpacity={0.62} />
+            <polygon
+              points={isl.shore}
+              fill="#f3e4bf"
+              stroke="#4a3b27"
+              strokeWidth={overview ? 3.5 : 2}
+            />
+            <polygon
+              points={isl.hill}
+              fill="#dcc890"
+              stroke="#8d744a"
+              strokeWidth={overview ? 1.8 : 0.9}
+            />
+            <polygon
+              points={isl.peak}
+              fill="#c6ab6c"
+              stroke="#77603b"
+              strokeWidth={overview ? 1.6 : 0.9}
+            />
+          </g>
+        ))}
+
+        {!overview && (
+          <g transform={`translate(${beacon.x} ${beacon.z})`}>
+            <g className="rsq-chart-beam">
+              <path d="M 0 0 L 58 -13 V 13 Z" fill="url(#rsq-beam)" />
+            </g>
+          </g>
+        )}
+
+        <g transform={`translate(${HARBOR_ZONE.x} ${HARBOR_ZONE.z})`}>
+          <circle
+            r={HARBOR_ZONE.r}
+            fill="#2fa37f"
+            fillOpacity={0.2}
+            stroke="#176b53"
+            strokeWidth={overview ? 3.2 : 2}
+            strokeDasharray={overview ? '10 7' : '6 4'}
+          />
+        </g>
+
+        {overview && (
+          <>
+            {/* 200 world units = 20 km at the game's 0.1 km/unit scale. */}
+            <g transform="translate(335 752)">
+              <path
+                d="M 0 -10 V 0 H 200 V -10 M 100 -6 V 0"
+                fill="none"
+                stroke="#23505f"
+                strokeWidth={4}
+                strokeLinecap="round"
+              />
+              <text x={100} y={-20} className="rsq-map-label free-scale-label">
+                20 km
+              </text>
+            </g>
+            <CompassRose x={675} z={675} scale={2.75} />
+          </>
+        )}
+      </g>
+
+      <rect
+        x={-OCEAN_LIMIT}
+        y={-OCEAN_LIMIT}
+        width={OCEAN_LIMIT * 2}
+        height={OCEAN_LIMIT * 2}
+        fill="none"
+        stroke="#23505f"
+        strokeOpacity={0.58}
+        strokeWidth={overview ? 4.5 : 1.4}
+      />
+    </g>
+  )
+})
 
 const Paper = memo(function Paper({
   lanes,
@@ -359,20 +684,40 @@ const overlap = (a: Box, b: Box) =>
 // Names are measured at the phone size, the largest they are drawn, with a
 // little room for the outline. Hangul is one em wide.
 const NAME_SIZE = 21
-const nameWidth = (name: string) =>
-  [...name].reduce((w, c) => w + (c === ' ' ? 0.35 : 1), 0) * NAME_SIZE + 6
-const nameBox = (x: number, baseline: number, width: number): Box => [
-  x,
-  baseline - 20,
-  x + width,
-  baseline + 7,
-]
-
-const COMPASS: Box = [148, -220, 204, -144]
+const OVERVIEW_NAME_SIZE = 66
+const nameWidth = (name: string, size = NAME_SIZE) =>
+  [...name].reduce((w, c) => w + (c === ' ' ? 0.35 : 1), 0) * size + size * 0.3
+const nameBox = (
+  x: number,
+  baseline: number,
+  width: number,
+  size = NAME_SIZE,
+): Box => [x, baseline - size * 0.95, x + width, baseline + size * 0.33]
 
 // Everything on the free-sail chart that the other ship's name must not cover.
-function takenBoxes(own: Point, scope: Scope, flag: Point | null): Box[] {
-  const boxes: Box[] = [COMPASS, around(own, 22), [14, -218, 148, -184]]
+function takenBoxes(
+  own: Point,
+  scope: Scope,
+  flag: Point | null,
+  overview: boolean,
+  cx: number,
+  cz: number,
+): Box[] {
+  if (overview) {
+    const cape = SPOTS.cape
+    const boxes: Box[] = [
+      // Compass rose, scale bar, bay frame + label, far island medallion + label.
+      [560, 560, 795, 795],
+      [315, 705, 555, 790],
+      [-236, -236, 236, 355],
+      [cape.x - 155, cape.z - 80, cape.x + 155, cape.z + 165],
+      around(own, 64),
+    ]
+    if (flag) boxes.push([flag.x - 32, flag.z - 72, flag.x + 48, flag.z + 32])
+    return boxes
+  }
+  const compass: Box = [cx + 148, cz - 220, cx + 204, cz - 144]
+  const boxes: Box[] = [compass, around(own, 22), [14, -218, 148, -184]]
   if (flag) boxes.push([flag.x - 11, flag.z - 25, flag.x + 17, flag.z + 11])
   for (const id of SPOT_IDS) {
     const spot = SPOTS[id]
@@ -399,17 +744,31 @@ const NAME_SPOTS = [
   { x: 0, y: 41, anchor: 'middle', shift: 0.5 },
 ] as const
 
-function MateMark({ mate, taken }: { mate: Mate; taken: Box[] }) {
+function MateMark({
+  mate,
+  taken,
+  overview,
+  bounds,
+}: {
+  mate: Mate
+  taken: Box[]
+  overview: boolean
+  bounds: Box
+}) {
   // The first clear side gets the name. With none, the green ship is enough:
   // the name is always in the box at the top of the screen.
-  const width = nameWidth(mate.name)
+  const ms = overview ? OVERVIEW_MARK : 1
+  const size = overview ? OVERVIEW_NAME_SIZE : NAME_SIZE
+  const width = nameWidth(mate.name, size)
   const label = NAME_SPOTS.find(({ x, y, shift }) => {
-    const box = nameBox(mate.x + x - width * shift, mate.z + y, width)
+    const lx = x * ms
+    const ly = y * ms
+    const box = nameBox(mate.x + lx - width * shift, mate.z + ly, width, size)
     return (
-      box[0] > -LIMIT &&
-      box[1] > -LIMIT &&
-      box[2] < LIMIT &&
-      box[3] < LIMIT &&
+      box[0] > bounds[0] &&
+      box[1] > bounds[1] &&
+      box[2] < bounds[2] &&
+      box[3] < bounds[3] &&
       !taken.some((other) => overlap(box, other))
     )
   })
@@ -419,20 +778,26 @@ function MateMark({ mate, taken }: { mate: Mate; taken: Box[] }) {
       transform={`translate(${mate.x} ${mate.z})`}
       pointerEvents="none"
     >
-      <circle r={20} fill="#2fb59a" fillOpacity={0.25} />
-      <path
-        d="M 19 0 C 12 -6 3 -6.5 -13 -5 L -15 0 L -13 5 C 3 6.5 12 6 19 0 Z"
-        transform={`rotate(${deg(mate.yaw).toFixed(1)})`}
-        fill="#1f8f7a"
-        stroke="#fffaf0"
-        strokeWidth={2.4}
-        strokeLinejoin="round"
-      />
+      <g transform={ms === 1 ? undefined : `scale(${ms})`}>
+        <circle r={20} fill="#2fb59a" fillOpacity={0.25} />
+        <path
+          d="M 19 0 C 12 -6 3 -6.5 -13 -5 L -15 0 L -13 5 C 3 6.5 12 6 19 0 Z"
+          transform={`rotate(${deg(mate.yaw).toFixed(1)})`}
+          fill="#1f8f7a"
+          stroke="#fffaf0"
+          strokeWidth={2.4}
+          strokeLinejoin="round"
+        />
+      </g>
       {label && (
         <text
-          x={label.x}
-          y={label.y}
-          className="rsq-map-label"
+          x={label.x * ms}
+          y={label.y * ms}
+          className={
+            overview
+              ? 'rsq-map-label free-overview-label'
+              : 'rsq-map-label'
+          }
           style={{ textAnchor: label.anchor, fill: '#0d5c4d' }}
         >
           {mate.name}
@@ -445,10 +810,124 @@ function MateMark({ mate, taken }: { mate: Mate; taken: Box[] }) {
 function Landmarks({
   destination,
   shared,
+  overview,
 }: {
   destination: SpotId | null
   shared?: SpotId | null
+  overview: boolean
 }) {
+  if (overview) {
+    const bayTarget = destination && destination !== 'cape' ? destination : null
+    return (
+      <>
+        {SPOT_IDS.map((id) => {
+          const { x, z, name } = SPOTS[id]
+          const going = destination === id
+          if (id === 'cape') {
+            return (
+              <g
+                key={id}
+                className="free-spot"
+                data-spot={id}
+                transform={`translate(${x} ${z})`}
+              >
+                {going && (
+                  <circle
+                    className="free-spot-ring"
+                    r={68}
+                    fill="none"
+                    stroke="#a3472b"
+                    strokeWidth={11}
+                  />
+                )}
+                {!going && shared === id && (
+                  <circle
+                    r={68}
+                    fill="none"
+                    stroke="#1f8f7a"
+                    strokeWidth={10}
+                    strokeDasharray="20 14"
+                  />
+                )}
+                <circle
+                  r={50}
+                  fill={going ? '#ffc54f' : '#fff8e6'}
+                  stroke="#17384c"
+                  strokeWidth={5.5}
+                />
+                <SpotIcon
+                  id={id}
+                  x={-34}
+                  y={-34}
+                  width={68}
+                  height={68}
+                  color="#17384c"
+                />
+                <text
+                  y={112}
+                  className="rsq-map-label free-overview-label"
+                >
+                  {name}
+                </text>
+              </g>
+            )
+          }
+          // Compact pins inside the home bay so all 6 stay cleanly separated.
+          const pinR = going ? 24 : id === 'home' ? 18 : 14
+          return (
+            <g
+              key={id}
+              className="free-spot"
+              data-spot={id}
+              transform={`translate(${x} ${z})`}
+            >
+              {going && (
+                <circle
+                  className="free-spot-ring"
+                  r={46}
+                  fill="none"
+                  stroke="#a3472b"
+                  strokeWidth={9}
+                />
+              )}
+              {!going && shared === id && (
+                <circle
+                  r={46}
+                  fill="none"
+                  stroke="#1f8f7a"
+                  strokeWidth={8}
+                  strokeDasharray="16 12"
+                />
+              )}
+              <circle
+                r={pinR}
+                fill={
+                  going
+                    ? '#ffc54f'
+                    : id === 'home'
+                      ? '#d9f2ea'
+                      : '#fff8e6'
+                }
+                stroke="#17384c"
+                strokeWidth={going ? 5 : 3.5}
+              />
+              {id === 'home' && !going && (
+                <circle r={6} fill="#12776f" />
+              )}
+            </g>
+          )
+        })}
+        <text
+          x={0}
+          y={304}
+          className="rsq-map-label free-overview-label free-bay-label"
+          pointerEvents="none"
+        >
+          {bayTarget ? SPOTS[bayTarget].name : '항구 바다'}
+        </text>
+      </>
+    )
+  }
   return (
     <>
       {SPOT_IDS.map((id) => {
@@ -510,22 +989,123 @@ function Landmarks({
   )
 }
 
+// Off-screen pointers in local detail view, separated so they never stack.
+type CueItem = { target: Point; label: string; color: string }
+function EdgeCues({
+  items,
+  from,
+  cx,
+  cz,
+  onOpenOcean,
+}: {
+  items: CueItem[]
+  from: Point
+  cx: number
+  cz: number
+  onOpenOcean?: () => void
+}) {
+  const placed: { x: number; z: number }[] = []
+  const pad = 194
+  return (
+    <>
+      {items.map((item, idx) => {
+        const dx = item.target.x - cx
+        const dz = item.target.z - cz
+        if (Math.abs(dx) <= 212 && Math.abs(dz) <= 212) return null
+        const s = pad / Math.max(Math.abs(dx), Math.abs(dz))
+        let ex = cx + dx * s
+        let ez = cz + dz * s
+        // Keep clear of the top-right compass rose and the bottom-left scale toggle.
+        if (ex > cx + 110 && ez < cz - 122) {
+          if (Math.abs(dx) > Math.abs(dz)) {
+            ex = cx + pad
+            ez = cz - 116
+          } else {
+            ex = cx + 104
+            ez = cz - pad
+          }
+        }
+        if (ex < cx + 22 && ez > cz + 140) {
+          if (Math.abs(dx) > Math.abs(dz)) {
+            ex = cx - pad
+            ez = cz + 132
+          } else {
+            ex = cx + 32
+            ez = cz + pad
+          }
+        }
+        // Nudge along the frame edge if another cue already sits nearby.
+        for (const prev of placed) {
+          if (Math.hypot(ex - prev.x, ez - prev.z) < 42) {
+            if (Math.abs(ex - cx) >= pad - 4) {
+              ez = clampVal(ez + (ez < cz ? 44 : -44) - cz, pad - 18) + cz
+            } else {
+              ex = clampVal(ex + (ex < cx ? 56 : -56) - cx, pad - 18) + cx
+            }
+          }
+        }
+        placed.push({ x: ex, z: ez })
+        const angle = deg(Math.atan2(item.target.z - ez, item.target.x - ex))
+        const km = (gapOf(from, item.target) * 0.1).toFixed(0)
+        const textX = ex > cx + 80 ? -18 : ex < cx - 80 ? 18 : 0
+        const textY = ex > cx + 80 || ex < cx - 80 ? 5 : ez < cz ? 24 : -16
+        const anchor = ex > cx + 80 ? 'end' : ex < cx - 80 ? 'start' : 'middle'
+        return (
+          <g
+            key={idx}
+            className="free-edge-cue"
+            transform={`translate(${ex.toFixed(1)} ${ez.toFixed(1)})`}
+            onPointerDown={
+              onOpenOcean ? (e) => e.stopPropagation() : undefined
+            }
+            onClick={onOpenOcean}
+          >
+            <circle
+              r={14}
+              fill={item.color}
+              stroke="#fffaf0"
+              strokeWidth={2.4}
+            />
+            <path
+              d="M 6 0 L -4 -5.5 L -2 0 L -4 5.5 Z"
+              transform={`rotate(${angle.toFixed(1)})`}
+              fill="#fffaf0"
+            />
+            <text
+              x={textX}
+              y={textY}
+              className="rsq-map-label"
+              style={{ textAnchor: anchor, fill: item.color }}
+            >
+              {item.label} {km}km
+            </text>
+          </g>
+        )
+      })}
+    </>
+  )
+}
+
 export default function RescueChart({
   r,
   choosing = null,
   manual = false,
   journal = false,
+  scale,
   search,
   mate,
   onSail,
   onVisit,
   onAnswer,
   onRoute,
+  onScale,
 }: {
   r: Rescue
   choosing?: 'outbound' | 'return' | null
   manual?: boolean
   journal?: boolean
+  // Free sail only: local detail vs full ocean overview.
+  scale?: ChartScale
   // Free sail only: where the floatplanes flew, and a search just finished.
   search?: { tracks: Point[][]; reporting: boolean }
   mate?: Mate
@@ -533,6 +1113,7 @@ export default function RescueChart({
   onVisit?: (id: SpotId) => void
   onAnswer?: () => void
   onRoute?: (route: Route) => void
+  onScale?: (next: ChartScale) => void
 }) {
   const svg = useRef<SVGSVGElement>(null)
   const tap = useRef<{ id: number; x: number; y: number } | null>(null)
@@ -542,6 +1123,11 @@ export default function RescueChart({
   const lanes = useMemo(() => buildLanes(r.paths), [r.paths])
   const boat = r.world.boats[0]
   const { free } = r
+  const activeScale: ChartScale = free
+    ? (scale ?? (isOffshore(boat) ? 'ocean' : 'local'))
+    : 'local'
+  const overview = !!free && activeScale === 'ocean'
+  const ms = overview ? OVERVIEW_MARK : 1
   const together =
     r.phase === 'choice' || r.phase === 'escort' || r.phase === 'arrived'
   // A light behind the island stays off the chart until someone can see it.
@@ -577,18 +1163,35 @@ export default function RescueChart({
     if (!m) return
     const at = new DOMPoint(clientX, clientY).matrixTransform(m.inverse())
     const p: Point = { x: at.x, z: at.y }
+    const pxPerUnit = Math.abs(m.a) || 1
     if (free) {
-      // The harbor and the palm beach are close, so the nearest one wins.
-      const spot = SPOT_IDS.map((id) => ({ id, d: gapOf(p, SPOTS[id]) })).sort(
-        (a, b) => a.d - b.d,
-      )[0]
-      if (spot.d < Math.max(18, 22 / (Math.abs(m.a) || 1))) {
-        onVisit?.(spot.id)
-        return
+      if (overview) {
+        // Generous target for the far island, compact targets in the bay so open-sea taps stay exact.
+        const capeReach = Math.max(58, Math.min(92, 24 / pxPerUnit))
+        if (gapOf(p, SPOTS.cape) < capeReach) {
+          onVisit?.('cape')
+          return
+        }
+        const baySpot = SPOT_IDS.filter((id) => id !== 'cape')
+          .map((id) => ({ id, d: gapOf(p, SPOTS[id]) }))
+          .sort((a, b) => a.d - b.d)[0]
+        if (baySpot.d < Math.max(18, Math.min(34, 18 / pxPerUnit))) {
+          onVisit?.(baySpot.id)
+          return
+        }
+      } else {
+        // The harbor and the palm beach are close, so the nearest one wins.
+        const spot = SPOT_IDS.map((id) => ({ id, d: gapOf(p, SPOTS[id]) })).sort(
+          (a, b) => a.d - b.d,
+        )[0]
+        if (spot.d < Math.max(18, 22 / pxPerUnit)) {
+          onVisit?.(spot.id)
+          return
+        }
       }
     }
     // A fingertip covers about 26 px, whatever the size of the chart.
-    const reach = Math.max(16, 26 / (Math.abs(m.a) || 1))
+    const reach = Math.max(16, 26 / pxPerUnit)
     if (craftKnown && !together && gapOf(p, r.craft) < reach) {
       onAnswer?.()
       return
@@ -604,7 +1207,8 @@ export default function RescueChart({
       }
       if (choosing === 'return') return
     }
-    if (Math.abs(p.x) > LIMIT || Math.abs(p.z) > LIMIT) return
+    const tapLimit = free ? OCEAN_LIMIT : LIMIT
+    if (Math.abs(p.x) > tapLimit || Math.abs(p.z) > tapLimit) return
     const land = (free ? FREE_ISLANDS : DUEL_ISLANDS).some(
       (isl) => islandEval(isl, p.x, p.z).normDist <= 1,
     )
@@ -640,7 +1244,20 @@ export default function RescueChart({
         },
       }
 
-  let viewBox = `${-SHEET - 4} ${-SHEET - 4} ${SHEET * 2 + 8} ${SHEET * 2 + 8}`
+  // Smoothly stay locked to the home bay while inside it, then follow the ship offshore.
+  let cx = 0
+  let cz = 0
+  if (free && !overview) {
+    const bayOut = Math.max(Math.abs(boat.x), Math.abs(boat.z))
+    const follow = Math.max(0, Math.min(1, (bayOut - 180) / 80))
+    const maxPan = OCEAN_HALF - LOCAL_HALF
+    cx = clampVal(boat.x * follow, maxPan)
+    cz = clampVal(boat.z * follow, maxPan)
+  }
+
+  let viewBox = overview
+    ? `${-OCEAN_HALF} ${-OCEAN_HALF} ${OCEAN_HALF * 2} ${OCEAN_HALF * 2}`
+    : `${(cx - LOCAL_HALF).toFixed(1)} ${(cz - LOCAL_HALF).toFixed(1)} ${LOCAL_HALF * 2} ${LOCAL_HALF * 2}`
   let split = r.trail.length
   if (journal) {
     const pts = [...r.trail, r.home, r.beacon, ...(r.found ? [r.found] : [])]
@@ -663,21 +1280,35 @@ export default function RescueChart({
     }
   }
 
+  const mateBounds: Box = overview
+    ? [-OCEAN_LIMIT, -OCEAN_LIMIT, OCEAN_LIMIT, OCEAN_LIMIT]
+    : [cx - LIMIT, cz - LIMIT, cx + LIMIT, cz + LIMIT]
+  const lookOffscreen =
+    free && !overview ? (mate?.looks[1] ?? mate?.looks[0] ?? null) : null
+
   return (
     <svg
       ref={svg}
       className={journal ? 'rsq-map rsq-map-journal' : 'rsq-map'}
+      data-scale={free ? activeScale : undefined}
       viewBox={viewBox}
       preserveAspectRatio="xMidYMid meet"
       role="img"
       aria-label={
         journal
           ? '이번 항해가 그려진 해도'
-          : '항해 해도. 바다를 누르면 그곳으로 가요'
+          : overview
+            ? '먼바다 전체 해도. 바다나 섬을 누르면 그곳으로 가요'
+            : '항해 해도. 바다를 누르면 그곳으로 가요'
       }
       {...pointer}
     >
-      <Paper lanes={lanes} beacon={r.beacon} places={!free} />
+      {free ? (
+        <OceanPaper beacon={r.beacon} overview={overview} />
+      ) : (
+        <Paper lanes={lanes} beacon={r.beacon} places />
+      )}
+      {free && !overview && <CompassRose x={cx + 176} z={cz - 172} />}
 
       {searching && (
         <g pointerEvents="none">
@@ -739,8 +1370,8 @@ export default function RescueChart({
             fill="none"
             stroke="#1d5f80"
             strokeOpacity={0.55}
-            strokeWidth={3}
-            strokeDasharray="1 6"
+            strokeWidth={overview ? 7.5 : 3}
+            strokeDasharray={overview ? '3 16' : '1 6'}
             strokeLinecap="round"
           />
         )
@@ -767,25 +1398,37 @@ export default function RescueChart({
       )}
 
       {free && r.goal && (
-        <polyline
-          className="rsq-route-line"
-          pointerEvents="none"
-          points={line([boat, ...r.nav.queue])}
-          fill="none"
-          stroke="#a3472b"
-          strokeWidth={3.5}
-          strokeDasharray="10 9"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+        <g pointerEvents="none" fill="none" strokeLinecap="round" strokeLinejoin="round">
+          {overview && (
+            <polyline
+              points={line([boat, ...r.nav.queue])}
+              stroke="#fffaf0"
+              strokeOpacity={0.75}
+              strokeWidth={17}
+            />
+          )}
+          <polyline
+            className={
+              overview ? 'rsq-route-line free-route-ocean' : 'rsq-route-line'
+            }
+            points={line([boat, ...r.nav.queue])}
+            stroke="#a3472b"
+            strokeWidth={overview ? 9 : 3.5}
+            strokeDasharray={overview ? '28 24' : '10 9'}
+          />
+        </g>
       )}
       {free && free.scope.scan >= 0 && boat.ship === 'washington' && (
-        <RadarSweep at={boat} scan={free.scope.scan} />
+        <RadarSweep at={boat} scan={free.scope.scan} scale={ms} />
       )}
       {free && (
-        <Landmarks destination={free.destination} shared={mate?.target} />
+        <Landmarks
+          destination={free.destination}
+          shared={mate?.target}
+          overview={overview}
+        />
       )}
-      {free && (
+      {free && !overview && (
         <SearchMarks
           at={boat}
           ship={boat.ship}
@@ -796,7 +1439,7 @@ export default function RescueChart({
 
       {flag && (
         <g
-          transform={`translate(${flag.x} ${flag.z})`}
+          transform={`translate(${flag.x} ${flag.z})${ms === 1 ? '' : ` scale(${ms})`}`}
           pointerEvents="none"
         >
           <circle r={8} fill="none" stroke="#a3472b" strokeWidth={2} />
@@ -862,13 +1505,18 @@ export default function RescueChart({
       )}
 
       {mate && free && (
-        <MateMark mate={mate} taken={takenBoxes(boat, free.scope, flag)} />
+        <MateMark
+          mate={mate}
+          taken={takenBoxes(boat, free.scope, flag, overview, cx, cz)}
+          overview={overview}
+          bounds={mateBounds}
+        />
       )}
       {!journal && (
         <path
           pointerEvents="none"
           d="M 19 0 C 12 -6 3 -6.5 -13 -5 L -15 0 L -13 5 C 3 6.5 12 6 19 0 Z"
-          transform={`translate(${boat.x} ${boat.z}) rotate(${deg(boat.yaw).toFixed(1)})`}
+          transform={`translate(${boat.x} ${boat.z})${ms === 1 ? '' : ` scale(${ms})`} rotate(${deg(boat.yaw).toFixed(1)})`}
           fill="#17384c"
           stroke="#fffaf0"
           strokeWidth={2.4}
@@ -882,7 +1530,7 @@ export default function RescueChart({
             <g
               key={i}
               data-look={id}
-              transform={`translate(${SPOTS[id].x} ${SPOTS[id].z})`}
+              transform={`translate(${SPOTS[id].x} ${SPOTS[id].z})${ms === 1 ? '' : ` scale(${ms})`}`}
               fill={i ? '#1f8f7a' : '#17384c'}
               stroke="#fffaf0"
               strokeWidth={3}
@@ -897,15 +1545,58 @@ export default function RescueChart({
           ),
       )}
 
+      {free && !overview && (
+        <EdgeCues
+          items={[
+            ...(free.destination
+              ? [
+                  {
+                    target: SPOTS[free.destination],
+                    label: SPOTS[free.destination].name,
+                    color: '#a3472b',
+                  },
+                ]
+              : []),
+            ...(mate
+              ? [{ target: mate, label: mate.name, color: '#1f8f7a' }]
+              : []),
+            ...(lookOffscreen && lookOffscreen !== free.destination
+              ? [
+                  {
+                    target: SPOTS[lookOffscreen],
+                    label: SPOTS[lookOffscreen].name,
+                    color: '#8d3b5c',
+                  },
+                ]
+              : []),
+          ]}
+          from={boat}
+          cx={cx}
+          cz={cz}
+          onOpenOcean={onScale ? () => onScale('ocean') : undefined}
+        />
+      )}
+
       {free && free.scope.planes.length > 0 && (
-        <Flight planes={free.scope.planes} tracks={search?.tracks ?? []} />
+        <Flight
+          planes={free.scope.planes}
+          tracks={search?.tracks ?? []}
+          scale={ms}
+        />
       )}
 
       {mark && !journal && (
         <g
           key={mark.key}
           className="rsq-map-tap"
-          transform={`translate(${mark.x} ${mark.z})`}
+          transform={`translate(${
+            mark.land
+              ? clampVal(
+                  mark.x - (overview ? 0 : cx),
+                  (overview ? OCEAN_LIMIT : LIMIT) - 96 * ms,
+                ) + (overview ? 0 : cx)
+              : mark.x
+          } ${mark.z})${ms === 1 ? '' : ` scale(${ms})`}`}
           pointerEvents="none"
         >
           {mark.land ? (

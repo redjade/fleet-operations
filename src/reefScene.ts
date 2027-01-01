@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { REEF_ISLANDS } from './reef'
-import { random, smooth, WIND } from './scenery'
+import { limitScenery, random, smooth, WIND } from './scenery'
 import { seaState, setReefWater, type Weather } from './sea'
 import {
   duelIslandHeight,
@@ -37,6 +37,7 @@ type V3 = [number, number, number]
 type Ring = { at: V3; r: number; hex: number; flex: V3 }
 
 type AtmosUniforms = {
+  sailEye: T.IUniform<T.Vector3>
   dusk: T.IUniform<number>
   weatherFog: T.IUniform<number>
   weatherStorm: T.IUniform<number>
@@ -45,6 +46,8 @@ type AtmosUniforms = {
 }
 
 export type ReefFrame = {
+  ship: { x: number; z: number }
+  range: number
   time: number
   dt: number
   weather: Weather
@@ -81,6 +84,7 @@ function caySurfaceY(isl: IslandDef, x: number, z: number): number {
 
 // Shared atmospheric noise & haze snippet matching islands.ts so the cays integrate seamlessly.
 const ATMOS_NOISE = `
+uniform vec3 sailEye;
 float h21(vec2 a){
   vec3 p=fract(a.xyx*vec3(.103,.098,.111));
   p+=dot(p,p.yzx+33.33);
@@ -91,6 +95,9 @@ float n2(vec2 a){
   return mix(mix(h21(p),h21(p+vec2(1.,0.)),q.x),mix(h21(p+vec2(0.,1.)),h21(p+1.),q.x),q.y);
 }
 vec3 applyAtmos(vec3 base,vec3 world,float dusk,float weatherFog,float weatherStorm,float weatherTyphoon,float flash){
+  float offing = distance(sailEye.xy,world.xz) / sailEye.z;
+  float fade = smoothstep(.72, 1., offing);
+  if (fade > 0. && fade >= fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))) discard;
   base*=mix(vec3(1.),vec3(1.,.68,.54),dusk);
   base*=mix(1.,.58,weatherStorm);
   base*=mix(1.,.68,weatherTyphoon);
@@ -105,7 +112,7 @@ vec3 applyAtmos(vec3 base,vec3 world,float dusk,float weatherFog,float weatherSt
   mist=mix(mist,vec3(.31,.38,.45),weatherStorm*.78);
   mist=mix(mist,vec3(.19,.25,.31),weatherTyphoon*.7);
   mist+=vec3(.45,.52,.64)*flash*.5;
-  return mix(base,mist,clamp(haze,.0,.99));
+  return mix(base,mist,clamp(max(haze,smoothstep(.43,1.,offing)),.0,.99));
 }
 `
 
@@ -1059,6 +1066,7 @@ function buildBuoys() {
 // ---------------------------------------------------------------------------
 function buildReef() {
   const atmos: AtmosUniforms = {
+    sailEye: { value: new T.Vector3() },
     dusk: { value: 0 },
     weatherFog: { value: 0 },
     weatherStorm: { value: 0 },
@@ -1071,6 +1079,7 @@ function buildReef() {
   const rocks = buildRocks()
   const surf = buildSurf(atmos)
   const buoys = buildBuoys()
+  atmos.sailEye.value = limitScenery([...palms.meshes, rocks.mesh, buoys.redMesh, buoys.greenMesh])
 
   const root = new T.Group()
   root.add(
@@ -1130,7 +1139,14 @@ export function createReefScene(scene: T.Scene) {
 
   function update(f: ReefFrame) {
     setReefWater(true)
+    const distance = Math.hypot(f.ship.x - 116, f.ship.z + 110)
+    if (distance > f.range + 82) {
+      if (made) made.root.visible = false
+      return
+    }
     made ??= buildReef()
+    made.root.visible = true
+    made.atmos.sailEye.value.set(f.ship.x, f.ship.z, f.range)
     if (!shown) {
       scene.add(made.root)
       shown = true
@@ -1245,12 +1261,13 @@ export function createReefScene(scene: T.Scene) {
       const glowAlpha = (0.28 + 0.72 * flash) * lightUp
       lampPos.set(0, 4.26, 0).applyMatrix4(obj.matrix)
       const dist = eye.distanceTo(lampPos)
-      if (dist < 420) {
+      const signal = smooth((f.range * 0.83 - Math.hypot(b.x - f.ship.x, b.z - f.ship.z)) / 42)
+      if (signal > 0) {
         f.glow(
           lampPos,
           Math.max(1.3, dist * 0.015) * (0.85 + 0.45 * flash) * halo,
           b.red ? [1.0, 0.28, 0.2] : [0.22, 0.96, 0.56],
-          glowAlpha,
+          glowAlpha * signal,
           0.9,
         )
       }
