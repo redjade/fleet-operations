@@ -767,6 +767,11 @@ let rescueTip: { text: string; until: number } | null = null
 // Free sail shares that world and its helm, without the mission.
 let freeSky = false
 let freeHidden = false
+// A solo shore visit owns input and suspends the 3D scene until it closes.
+let ashore = false
+function setAshore(active: boolean) {
+  ashore = active
+}
 let freeFresh = true
 const horn = createHorn()
 const blowHorn = (kind: 'ship' | 'craft', level = 1) => {
@@ -783,7 +788,7 @@ function clearRescue() {
   rescue = null
   rescueHelm = 'auto'
   rescuePaused = rescueChart = rescueChoosing = rescueSeen = false
-  freeSky = freeHidden = false
+  freeSky = freeHidden = ashore = false
   freeFresh = true
   rescuePhase = 'depart'
   rescueClock = rescueArrivedAt = 0
@@ -1224,6 +1229,7 @@ function rescueSteer(r: Rescue, k: string, v: unknown) {
 }
 
 function rescueKey(e: KeyboardEvent) {
+  if (ashore || e.defaultPrevented) return
   if (e.target instanceof HTMLInputElement && e.key !== 'Escape') return
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
   if (family?.reconnecting) return
@@ -1969,7 +1975,7 @@ function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000)
   last = now
   if (panel === 'rescue') {
-    rescueFrame(dt, now)
+    if (!ashore) rescueFrame(dt, now)
     requestAnimationFrame(frame)
     return
   }
@@ -2846,6 +2852,7 @@ function App() {
   if (panel === 'rescue' && rescue?.free)
     return (
       <FreeSailUI
+        onShore={setAshore}
         family={familyInfo}
         reconnecting={familyReconnecting}
         reconnected={familyReconnected}

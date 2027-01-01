@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Rescue, Route } from './rescue'
+import { createDolphins } from './dolphins'
 import { SAIL_RANGE } from './ocean'
 import { createReefScene } from './reefScene'
 import { createScenery, random, smooth, WIND } from './scenery'
@@ -771,6 +772,7 @@ export function createRescueScene(scene: T.Scene) {
   const scenery = createScenery(scene)
   const scouts = createScoutPlanes(scene)
   const reef = createReefScene(scene)
+  const dolphins = createDolphins(scene)
 
   // The breakwater light, in the same place as buildHarbor() puts its lantern.
   const quayYaw = Math.atan2(-HARBOR_ANCHOR.x, -HARBOR_ANCHOR.z)
@@ -783,6 +785,7 @@ export function createRescueScene(scene: T.Scene) {
     scenery.hide()
     scouts.hide()
     reef.hide()
+    dolphins.hide()
     made?.root.removeFromParent()
     shown = craftShown = false
     paths = null
@@ -798,6 +801,7 @@ export function createRescueScene(scene: T.Scene) {
     craftSpeed = 0
     answeredAt = -100
     lastPhase = r.phase
+    dolphins.reset()
     lastTime = -1
     lastCraft.set(r.craft.x, r.craft.z)
   }
@@ -884,10 +888,21 @@ export function createRescueScene(scene: T.Scene) {
         ripple: (x, z, size, alpha, phase) =>
           decals.push(RIPPLE, x, level(x, z), z, 0, size, size, alpha, phase),
       })
+      dolphins.update({
+        rescue: r,
+        ship: b,
+        time: t,
+        dt,
+        weather,
+        dusk,
+        scoped,
+        reduceFx,
+      })
     } else {
       scenery.hide()
       scouts.hide()
       reef.hide()
+      dolphins.hide()
     }
 
     // Sea state on the two routes.

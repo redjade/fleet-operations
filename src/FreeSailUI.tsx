@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   CloudFog,
   CloudLightning,
@@ -31,6 +31,7 @@ import {
   type FamilyInfo,
 } from './FamilyUI'
 import RescueChart, { isOffshore, type ChartScale } from './RescueChart'
+import { dolphinGreeting } from './dolphins'
 import { FAR_ISLAND } from './ocean'
 import { PauseCard, SpeedDial, TURNS, turnIndex, type Helm } from './RescueUI'
 import { ScopePanel, ScopeSight } from './ScopeView'
@@ -43,6 +44,7 @@ import {
   useSearch,
 } from './SearchAids'
 import { SHIP_SPECS } from './ship'
+import { ShoreActivity } from './ShoreActivity'
 import { RestDialog, SignalButton, SignalTray, useSignals } from './Signals'
 import { SHIP_STATS, type Boat, type Weather } from './sim'
 import { SPOTS, type Point, type Rescue, type SpotId } from './rescue'
@@ -50,6 +52,72 @@ import { SPOT_IDS, SpotIcon } from './spots'
 
 type Act = (k: string, v?: unknown) => void
 type Free = NonNullable<Rescue['free']>
+type ActivityKind = 'fish' | 'treasure' | 'rescue'
+type ActivityMeta = {
+  kind: ActivityKind
+  action: string
+  tag: string
+}
+
+const SPOT_ACTIVITY: Partial<Record<SpotId, ActivityMeta>> = {
+  fishing: { kind: 'fish', action: '낚시하기', tag: '낚시' },
+  gulls: { kind: 'fish', action: '낚시하기', tag: '낚시' },
+  palms: { kind: 'treasure', action: '상륙 탐험', tag: '탐험' },
+  cape: { kind: 'treasure', action: '상륙 탐험', tag: '탐험' },
+  reef: { kind: 'rescue', action: '해군 구조', tag: '구조' },
+  light: { kind: 'rescue', action: '해군 구조', tag: '구조' },
+}
+
+function ActivityIcon({ kind }: { kind: ActivityKind }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {kind === 'fish' && (
+        <>
+          <path d="M21 12c-3-4.5-8.5-5.5-13.5-2L3 7v10l4.5-3c5 3.5 10.5 2.5 13.5-2Z" />
+          <circle cx="16.5" cy="11.5" r="1" fill="currentColor" stroke="none" />
+        </>
+      )}
+      {kind === 'treasure' && (
+        <>
+          <path d="M4 10h16v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19Z" />
+          <path d="M4 10c0-3 3-5 8-5s8 2 8 5" />
+          <path d="M10 10v3.5h4V10" />
+        </>
+      )}
+      {kind === 'rescue' && (
+        <>
+          <circle cx="12" cy="12" r="8.5" />
+          <circle cx="12" cy="12" r="4" />
+          <path d="M6 6l3.2 3.2M18 6l-3.2 3.2M6 18l3.2-3.2M18 18l-3.2-3.2" />
+        </>
+      )}
+    </svg>
+  )
+}
+
+function CheckIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3.2 8.4 6.5 11.7 12.8 4.8" />
+    </svg>
+  )
+}
 
 const WEATHERS = [
   ['clear', '맑음', CloudSun],
@@ -105,7 +173,77 @@ function Bearing({ rel }: { rel: number }) {
   )
 }
 
-type Note = { art: ReactNode; title: string; sub: string }
+type VoyageLeg = {
+  progress: number
+  km: string
+  toCape: boolean
+}
+
+type Note = {
+  art: ReactNode
+  title: string
+  sub: string
+  voyage?: VoyageLeg
+}
+
+// Measure along the plotted route to the berth. A new choice in mid-ocean
+// starts a new leg, and stopping the engines keeps the last known distance.
+function useCapeLeg(voyage: Rescue, r: Rescue, free: Free): VoyageLeg | null {
+  const ref = useRef<{
+    voyage: Rescue
+    key: string
+    start: number
+    left: number
+  } | null>(null)
+  const boat = r.world.boats[0]
+  const { dest, queue } = r.nav
+  if (!dest || (!queue.length && !r.nav.halted)) {
+    ref.current = null
+    return null
+  }
+  const key = `${free.destination ?? 'goal'}:${dest.x}:${dest.z}`
+  const toCape = free.destination ? free.destination === 'cape' : nearCape(dest)
+  let leg = ref.current
+  if (!leg || leg.voyage !== voyage || leg.key !== key) {
+    ref.current = null
+    if (!toCape && (!isOffshore(boat) || isOffshore(dest))) return null
+    if (!free.destination && toCape && nearCape(boat)) return null
+    leg = ref.current = { voyage, key, start: 0, left: 0 }
+  }
+  if (queue.length || !leg.start) {
+    let from: Point = boat
+    let remaining = 0
+    for (const next of queue) {
+      remaining += Math.hypot(next.x - from.x, next.z - from.z)
+      from = next
+    }
+    leg.left = remaining + Math.hypot(dest.x - from.x, dest.z - from.z)
+    leg.start = Math.max(leg.start, leg.left, 1)
+  }
+  return {
+    progress: 1 - leg.left / leg.start,
+    km: (leg.left * 0.1).toFixed(1),
+    toCape,
+  }
+}
+
+function capeCue(
+  weather: Weather,
+  rel: number,
+  openSea: boolean,
+  leg: VoyageLeg,
+): string {
+  if (Math.abs(rel) > Math.PI / 3) return '방향을 맞추고 있어요'
+  if (leg.progress >= 0.78) return '조금만 더 가면 도착해요'
+  if (leg.progress > 0.5) return '벌써 반을 넘었어요'
+  if (openSea) {
+    if (weather === 'fog') return '안개 속에서도 잘 가고 있어요'
+    if (weather === 'storm' || weather === 'typhoon')
+      return '파도를 넘어 잘 가고 있어요'
+    return '넓은 바다를 잘 가고 있어요'
+  }
+  return '잘 가고 있어요'
+}
 
 // One quiet line about the voyage, or nothing while simply sailing along.
 function noteFor(
@@ -113,6 +251,7 @@ function noteFor(
   free: Free,
   stopped: boolean,
   fresh: boolean,
+  capeLeg: VoyageLeg | null,
 ): Note | null {
   const { destination, nearby } = free
   const b = r.world.boats[0]
@@ -127,6 +266,15 @@ function noteFor(
   if (destination && destination !== nearby) {
     const spot = SPOTS[destination]
     const rel = bearing(b, spot)
+    if (capeLeg)
+      return {
+        art: <Bearing rel={rel} />,
+        title: stopped ? '잠깐 멈췄어요' : `${toward(spot.name)} 가는 중`,
+        sub: stopped
+          ? `출발을 누르면 ${toward(spot.name)} 가요`
+          : capeCue(free.weather, rel, openSea, capeLeg),
+        voyage: capeLeg,
+      }
     const km = (Math.hypot(spot.x - b.x, spot.z - b.z) * 0.1).toFixed(1)
     const heading = headingOf(b.yaw)
     return {
@@ -163,6 +311,15 @@ function noteFor(
     const dest = b.goal ? { x: b.goal[0], z: b.goal[1] } : r.goal
     if (!offshore && !isOffshore(dest)) return null
     const rel = bearing(b, dest)
+    if (capeLeg)
+      return {
+        art: <Bearing rel={rel} />,
+        title: capeLeg.toCape
+          ? '해돋이섬 쪽으로 가는 중'
+          : '항구 쪽으로 가는 중',
+        sub: capeCue(free.weather, rel, openSea, capeLeg),
+        voyage: capeLeg,
+      }
     const km = (Math.hypot(dest.x - b.x, dest.z - b.z) * 0.1).toFixed(1)
     const heading = headingOf(b.yaw)
     return {
@@ -313,10 +470,11 @@ function familyNote(
   free: Free,
   family: FamilyInfo,
   stopped: boolean,
+  capeLeg: VoyageLeg | null,
 ): Note | null {
   const { destination, nearby } = free
   const { target } = family
-  const usual = noteFor(r, free, stopped, false)
+  const usual = noteFor(r, free, stopped, false, capeLeg)
   if (destination && destination !== nearby)
     return usual && !stopped && destination === target
       ? { ...usual, title: `함께 ${usual.title}` }
@@ -411,16 +569,20 @@ function SpotList({
   boat,
   family,
   homeward,
+  doneSpots,
   onVisit,
 }: {
   free: Free
   boat: Boat
   family?: FamilyInfo
   homeward: boolean
+  doneSpots: readonly SpotId[]
   onVisit: (id: SpotId) => void
 }) {
   const cape = SPOTS.cape
   const capeKm = (Math.hypot(cape.x - boat.x, cape.z - boat.z) * 0.1).toFixed(1)
+  const capeTag =
+    free.nearby === 'cape' ? '먼바다 · 도착' : `먼바다 · ${capeKm} km`
   return (
     <div
       className="free-spots"
@@ -429,6 +591,12 @@ function SpotList({
     >
       {SPOT_IDS.map((id) => {
         const seen = id !== 'home' && free.seen.includes(id)
+        const act = !family ? SPOT_ACTIVITY[id] : undefined
+        const done = !!act && doneSpots.includes(id)
+        const labelParts = [SPOTS[id].name]
+        if (id === 'cape') labelParts.push(capeTag)
+        if (act) labelParts.push(act.tag)
+        const label = labelParts.join(' ') + (done ? ' · 완료' : seen ? ' · 가 봤어요' : '')
         return (
           <button
             type="button"
@@ -438,15 +606,22 @@ function SpotList({
             data-shared={family?.target === id || undefined}
             data-ready={(homeward && id === 'home') || undefined}
             aria-pressed={free.destination === id}
-            aria-label={SPOTS[id].name + (seen ? ' · 가 봤어요' : '')}
+            aria-label={label}
             onClick={() => onVisit(id)}
           >
             <SpotIcon id={id} />
             <span>{SPOTS[id].name}</span>
-            {id === 'cape' && (
-              <small className="free-spot-far">
-                {free.nearby === 'cape' ? '먼바다 · 도착' : `먼바다 · ${capeKm} km`}
-              </small>
+            {id === 'cape' && <small className="free-spot-far">{capeTag}</small>}
+            {act && (
+              <em
+                className="free-spot-act"
+                data-kind={act.kind}
+                data-done={done || undefined}
+                aria-hidden="true"
+              >
+                <ActivityIcon kind={act.kind} />
+                {act.tag}
+              </em>
             )}
           </button>
         )
@@ -478,6 +653,7 @@ function ScopeButton({ free, act }: { free: Free; act: Act }) {
 }
 
 export default function FreeSailUI({
+  onShore,
   r,
   free,
   helm,
@@ -496,6 +672,7 @@ export default function FreeSailUI({
 }: {
   r: Rescue
   free: Free
+  onShore: (active: boolean) => void
   // Present on a family voyage: boats[0] is ours and boats[1] is the other ship.
   family?: FamilyInfo
   reconnecting?: boolean
@@ -513,7 +690,23 @@ export default function FreeSailUI({
 }) {
   const calm = reduceFx || undefined
   const { scope } = free
-  const { tracks, reporting } = useSearch(useVoyage(r, family), scope)
+  const voyage = useVoyage(r, family)
+  const { tracks, reporting } = useSearch(voyage, scope)
+  const capeLeg = useCapeLeg(voyage, r, free)
+  const [prevVoyage, setPrevVoyage] = useState(voyage)
+  const [doneSpots, setDoneSpots] = useState<SpotId[]>([])
+  const [openActivity, setOpenActivity] = useState<SpotId | null>(null)
+  if (voyage !== prevVoyage) {
+    setPrevVoyage(voyage)
+    setDoneSpots([])
+    setOpenActivity(null)
+  }
+  if (family && openActivity) setOpenActivity(null)
+  useLayoutEffect(() => {
+    if (!openActivity) return
+    onShore(true)
+    return () => onShore(false)
+  }, [openActivity, onShore])
   const news = useNews(r.world.time, family)
   const signals = useSignals(r.world.time, family, reconnecting)
   const scoping = scope.open && !chart && !paused
@@ -587,8 +780,38 @@ export default function FreeSailUI({
       : search && AidIcon
         ? { art: <AidIcon />, ...search }
         : family
-          ? (cue ?? familyNote(r, free, family, stopped))
-          : noteFor(r, free, stopped, fresh)
+          ? (cue ?? familyNote(r, free, family, stopped, capeLeg))
+          : noteFor(r, free, stopped, fresh, capeLeg)
+  const atAnchor =
+    !family &&
+    !chart &&
+    !paused &&
+    !scoping &&
+    !hidden &&
+    !fresh &&
+    !search &&
+    !!free.nearby &&
+    (!free.destination || free.destination === free.nearby) &&
+    !r.goal &&
+    Math.abs(b.speed) < 0.5
+  const anchorSpot = atAnchor ? free.nearby : null
+  const anchorActivity = anchorSpot ? (SPOT_ACTIVITY[anchorSpot] ?? null) : null
+  const anchorDone = !!anchorSpot && doneSpots.includes(anchorSpot)
+  const openMeta = openActivity ? SPOT_ACTIVITY[openActivity] : undefined
+  const activityModal =
+    !family && openActivity && openMeta ? (
+      <ShoreActivity
+        kind={openMeta.kind}
+        place={SPOTS[openActivity].name}
+        reduceFx={reduceFx}
+        variant={openActivity === 'palms' || openActivity === 'fishing' ? 1 : 0}
+        onComplete={() => {
+          const spot = openActivity
+          setDoneSpots((prev) => (prev.includes(spot) ? prev : [...prev, spot]))
+        }}
+        onClose={() => setOpenActivity(null)}
+      />
+    ) : null
   const say = cue && news.found ? cue : (search ?? cue)
   // Everything is found and our ship has not been sent home yet.
   const homeward =
@@ -613,6 +836,7 @@ export default function FreeSailUI({
       data-calm={calm}
     >
       {modal}
+      {activityModal}
       {scoping && <ScopeSight scope={scope} sky={sky} act={act} />}
       <div className="rsq-top">
         {tray}
@@ -806,19 +1030,71 @@ export default function FreeSailUI({
                   boat={b}
                   family={family}
                   homeward={homeward}
+                  doneSpots={doneSpots}
                   onVisit={visit}
                 />
               ) : (
                 <div className="free-deck">
                   <div className="free-say">
                     {note && (
-                      <div className="rsq-card free-note">
+                      <div
+                        className="rsq-card free-note"
+                        data-action={anchorActivity?.kind}
+                      >
                         {note.art}
-                        <div>
-                          <b role="status">{note.title}</b>
-                          <span>{note.sub}</span>
+                        <div className="free-note-body">
+                          <div className="free-note-head">
+                            <b role="status">{note.title}</b>
+                            {anchorDone && (
+                              <span className="free-note-done" data-done="true">
+                                <CheckIcon />
+                                완료
+                              </span>
+                            )}
+                          </div>
+                          {!anchorActivity && (
+                            <span>
+                              {note.voyage && !stopped && dolphinGreeting(r) &&
+                              (free.weather === 'clear' || free.weather === 'fog')
+                                ? '배 옆에 돌고래가 왔어요!'
+                                : note.sub}
+                            </span>
+                          )}
+                          {note.voyage && scope.scan < 0 && (
+                            <div
+                              className="free-voyage-prog"
+                              aria-label={`남은 거리 ${note.voyage.km} km`}
+                            >
+                              <div
+                                className="free-voyage-track"
+                                aria-hidden="true"
+                              >
+                                <i
+                                  className="free-voyage-fill"
+                                  style={{
+                                    transform: `scaleX(${note.voyage.progress.toFixed(3)})`,
+                                  }}
+                                />
+                              </div>
+                              <em className="free-voyage-dist">
+                                {note.voyage.km} km
+                              </em>
+                            </div>
+                          )}
                           {scope.scan >= 0 && <SearchBar scan={scope.scan} />}
                         </div>
+                        {anchorActivity && anchorSpot && (
+                          <button
+                            type="button"
+                            className="free-act-btn"
+                            data-activity={anchorActivity.kind}
+                            data-done={anchorDone || undefined}
+                            onClick={() => setOpenActivity(anchorSpot)}
+                          >
+                            <ActivityIcon kind={anchorActivity.kind} />
+                            {anchorActivity.action}
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>

@@ -1,0 +1,823 @@
+/* Standalone styles for ShoreActivity modal.
+   Rendered in a portal under document.body with dedicated .shore-* classes
+   to stay completely isolated from .rsq, .free, and global game styles. */
+
+.shore-backdrop {
+  --sh-ink: #0b2536;
+  --sh-navy: #0e2f46;
+  --sh-navy-deep: #071e2f;
+  --sh-teal: #1e7d8c;
+  --sh-teal-bright: #2fb59a;
+  --sh-cream: #f8edd5;
+  --sh-cream-soft: #fffaf0;
+  --sh-cream-deep: #ecd9b5;
+  --sh-gold: #ffc54f;
+  --sh-gold-deep: #c9922c;
+  --sh-coral: #e3624b;
+  --sh-muted: #456272;
+
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding:
+    max(12px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
+  background:
+    radial-gradient(circle at 50% 24%, rgba(30, 108, 128, 0.52), rgba(5, 21, 34, 0.84) 74%);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  pointer-events: auto;
+  touch-action: manipulation;
+  font-family: 'Malgun Gothic', system-ui, -apple-system, sans-serif;
+  color: var(--sh-ink);
+  word-break: keep-all;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: shore-fade-in 0.2s ease-out;
+}
+
+.shore-backdrop *,
+.shore-backdrop *::before,
+.shore-backdrop *::after {
+  box-sizing: border-box;
+}
+
+/* Dialog shell */
+.shore-dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(700px, 100%);
+  max-height: 100%;
+  overflow: hidden;
+  border-radius: 22px;
+  border: 2px solid rgba(255, 206, 104, 0.72);
+  background: linear-gradient(180deg, var(--sh-cream-soft) 0%, var(--sh-cream) 100%);
+  box-shadow:
+    0 24px 64px rgba(2, 16, 28, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  color: var(--sh-ink);
+  outline: none;
+  animation: shore-pop-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Header bar (uses div, never bare <header>, to avoid style.css collisions) */
+.shore-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: linear-gradient(180deg, #123a55 0%, var(--sh-navy) 100%);
+  border-bottom: 2px solid rgba(255, 197, 79, 0.42);
+  color: #fffaf0;
+}
+
+.shore-head-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.shore-emblem {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 35% 30%, #245c7d, #0b2638);
+  border: 1.5px solid var(--sh-gold);
+  box-shadow: inset 0 1px 3px rgba(255, 255, 255, 0.25);
+}
+
+.shore-emblem svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+}
+
+.shore-titles {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.shore-place {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--sh-gold);
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shore-backdrop .shore-title {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 18px;
+  font-weight: 900;
+  line-height: 1.25;
+  color: #fffdf7;
+  letter-spacing: -0.3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: none;
+}
+
+.shore-head-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Explicit reset & styling for all buttons inside the portal */
+.shore-backdrop button {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 9px 14px;
+  border-radius: 14px;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.2;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  text-align: center;
+  white-space: nowrap;
+  transition:
+    transform 0.14s ease,
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    opacity 0.16s ease;
+}
+
+.shore-backdrop button svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  display: block;
+}
+
+.shore-backdrop button:focus-visible {
+  outline: 3px solid var(--sh-gold);
+  outline-offset: 2px;
+}
+
+.shore-backdrop button:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+.shore-backdrop button:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+/* Header icon/pill buttons */
+.shore-backdrop .shore-head-btn {
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(248, 237, 213, 0.34);
+  background: rgba(255, 250, 240, 0.12);
+  color: #fffaf0;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.shore-backdrop .shore-head-btn:hover:not(:disabled) {
+  background: rgba(255, 250, 240, 0.22);
+  border-color: rgba(255, 197, 79, 0.7);
+}
+
+.shore-backdrop .shore-close-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid rgba(248, 237, 213, 0.4);
+  background: rgba(255, 250, 240, 0.14);
+  color: #fffaf0;
+}
+
+.shore-backdrop .shore-close-btn:hover:not(:disabled) {
+  background: rgba(227, 98, 75, 0.35);
+  border-color: #ffb29e;
+}
+
+/* Main content area */
+.shore-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Illustrated SVG stage */
+.shore-stage-wrap {
+  position: relative;
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 10px 12px 0;
+  background: linear-gradient(180deg, rgba(14, 47, 70, 0.08) 0%, transparent 100%);
+}
+
+.shore-stage-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 2px solid #c9a45c;
+  background: linear-gradient(180deg, #b8e3ea 0%, #6fc0cb 48%, #154e68 100%);
+  box-shadow:
+    0 8px 22px rgba(11, 37, 54, 0.18),
+    inset 0 0 0 1px rgba(255, 250, 240, 0.5);
+}
+
+.shore-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: manipulation;
+}
+
+/* Interactive targets inside SVG */
+.shore-hit {
+  cursor: pointer;
+  outline: none;
+}
+
+.shore-hit:focus-visible .shore-focus-ring {
+  stroke: #ffffff;
+  stroke-width: 4;
+  stroke-opacity: 1;
+}
+
+.shore-focus-ring {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 0;
+  pointer-events: none;
+}
+
+/* Control & story panel */
+.shore-panel {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px 14px;
+}
+
+.shore-story {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 13px;
+  border-radius: 14px;
+  background: var(--sh-cream-soft);
+  border: 1.5px solid #dec79b;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.shore-story--done {
+  background: linear-gradient(180deg, #fffdf5 0%, #fff3d1 100%);
+  border-color: var(--sh-gold-deep);
+}
+
+.shore-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.shore-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #e5f3f2;
+  border: 1px solid #9bd1ca;
+  color: #105561;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.shore-badge--done {
+  background: #fff0c2;
+  border-color: #d9a134;
+  color: #6b4104;
+}
+
+.shore-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shore-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #dfd0b2;
+  border: 1px solid #bfa77c;
+  transition:
+    background-color 0.2s ease,
+    transform 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.shore-dot--done {
+  background: var(--sh-teal-bright);
+  border-color: #177865;
+}
+
+.shore-dot--active {
+  background: var(--sh-gold);
+  border-color: var(--sh-gold-deep);
+  transform: scale(1.22);
+}
+
+.shore-backdrop .shore-text {
+  margin: 0;
+  padding: 0;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.42;
+  color: var(--sh-ink);
+}
+
+.shore-backdrop .shore-subtext {
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--sh-muted);
+}
+
+/* Action rows & buttons */
+.shore-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shore-actions-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.shore-actions-row > button {
+  flex: 1 1 0;
+}
+
+.shore-backdrop .shore-btn-primary {
+  width: 100%;
+  min-height: 50px;
+  padding: 11px 18px;
+  border-radius: 15px;
+  border: 2px solid #d49622;
+  background: linear-gradient(180deg, #ffd778 0%, var(--sh-gold) 100%);
+  color: #2f1a04;
+  font-size: 17px;
+  font-weight: 900;
+  box-shadow:
+    0 4px 12px rgba(173, 114, 15, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.shore-backdrop .shore-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #ffe299 0%, #ffd066 100%);
+  box-shadow: 0 6px 16px rgba(173, 114, 15, 0.3);
+}
+
+.shore-backdrop .shore-btn-teal {
+  width: 100%;
+  min-height: 50px;
+  padding: 11px 18px;
+  border-radius: 15px;
+  border: 2px solid #156d61;
+  background: linear-gradient(180deg, #3ac9ab 0%, #249b85 100%);
+  color: #052620;
+  font-size: 17px;
+  font-weight: 900;
+  box-shadow:
+    0 4px 12px rgba(14, 92, 82, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.shore-backdrop .shore-btn-teal:hover:not(:disabled) {
+  background: linear-gradient(180deg, #52d8bc 0%, #2bb198 100%);
+}
+
+.shore-backdrop .shore-btn-secondary {
+  min-height: 48px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 2px solid #1c4d69;
+  background: linear-gradient(180deg, #174664 0%, #0e3249 100%);
+  color: #fffaf0;
+  font-size: 15px;
+  font-weight: 800;
+  box-shadow: 0 4px 10px rgba(8, 30, 46, 0.2);
+}
+
+.shore-backdrop .shore-btn-secondary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #21597c 0%, #14415e 100%);
+  border-color: var(--sh-gold);
+}
+
+.shore-backdrop .shore-btn-waiting {
+  width: 100%;
+  min-height: 50px;
+  padding: 11px 16px;
+  border-radius: 15px;
+  border: 2px dashed #8bb8be;
+  background: #eaf4f5;
+  color: #215463;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+/* Treasure landmark choice grid */
+.shore-spot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.shore-backdrop .shore-spot-btn {
+  min-height: 46px;
+  padding: 8px 10px;
+  border-radius: 13px;
+  border: 1.5px solid #bfa26e;
+  background: #fffdf7;
+  color: var(--sh-ink);
+  font-size: 14px;
+  font-weight: 800;
+  justify-content: flex-start;
+  box-shadow: 0 2px 6px rgba(11, 37, 54, 0.08);
+}
+
+.shore-backdrop .shore-spot-btn:hover:not(:disabled) {
+  background: #fff4d6;
+  border-color: var(--sh-gold-deep);
+}
+
+.shore-backdrop .shore-spot-btn--visited {
+  background: #f1ead9;
+  border-color: #c9bca1;
+  color: #526875;
+}
+
+.shore-backdrop .shore-spot-btn--found {
+  background: #e1f6f1;
+  border-color: #279d86;
+  color: #0e5347;
+}
+
+.shore-spot-chip {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #f2e2be;
+  color: #6b470c;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.shore-spot-btn--found .shore-spot-chip {
+  background: #2fb59a;
+  color: #ffffff;
+}
+
+/* Subtle SVG keyframe animations */
+@keyframes shore-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes shore-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes shore-pulse-ring {
+  0%,
+  100% {
+    transform: scale(0.92);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 0.42;
+  }
+}
+
+@keyframes shore-twinkle {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes shore-cloud-drift {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(10px);
+  }
+}
+
+.shore-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: shore-pulse-ring 1.6s ease-in-out infinite;
+}
+
+.shore-twinkle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: shore-twinkle 1.8s ease-in-out infinite;
+}
+
+.shore-cloud {
+  animation: shore-cloud-drift 9s ease-in-out infinite;
+}
+
+/* Narrow portrait (320x568 & small phones) */
+@media (max-width: 390px) {
+  .shore-backdrop {
+    padding:
+      max(6px, env(safe-area-inset-top))
+      max(6px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom))
+      max(6px, env(safe-area-inset-left));
+  }
+
+  .shore-dialog {
+    border-radius: 18px;
+  }
+
+  .shore-head {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .shore-emblem {
+    width: 34px;
+    height: 34px;
+  }
+
+  .shore-emblem svg {
+    width: 19px;
+    height: 19px;
+  }
+
+  .shore-place {
+    font-size: 11px;
+  }
+
+  .shore-backdrop .shore-title {
+    font-size: 16px;
+  }
+
+  .shore-head-actions {
+    gap: 6px;
+  }
+
+  .shore-head-btn-label {
+    display: none;
+  }
+
+  .shore-backdrop .shore-head-btn {
+    width: 44px;
+    padding: 0;
+  }
+
+  .shore-stage-wrap {
+    padding: 8px 8px 0;
+  }
+
+  .shore-stage-frame {
+    border-radius: 13px;
+  }
+
+  .shore-panel {
+    padding: 9px 10px 10px;
+    gap: 8px;
+  }
+
+  .shore-story {
+    padding: 8px 10px;
+    gap: 4px;
+  }
+
+  .shore-backdrop .shore-text {
+    font-size: 14px;
+    line-height: 1.38;
+  }
+
+  .shore-backdrop .shore-subtext {
+    font-size: 12px;
+  }
+
+  .shore-backdrop .shore-btn-primary,
+  .shore-backdrop .shore-btn-teal,
+  .shore-backdrop .shore-btn-waiting {
+    min-height: 46px;
+    font-size: 15px;
+    padding: 9px 12px;
+  }
+
+  .shore-backdrop .shore-btn-secondary {
+    min-height: 46px;
+    font-size: 14px;
+    padding: 9px 10px;
+  }
+
+  .shore-spot-grid {
+    gap: 6px;
+  }
+
+  .shore-backdrop .shore-spot-btn {
+    min-height: 44px;
+    padding: 6px 8px;
+    font-size: 13px;
+    gap: 5px;
+  }
+
+  .shore-spot-chip {
+    width: 20px;
+    height: 20px;
+    font-size: 11px;
+  }
+}
+
+/* Short landscape (e.g. 667x375): side-by-side layout so everything fits cleanly */
+@media (max-height: 480px) and (min-width: 520px) {
+  .shore-backdrop {
+    padding:
+      max(8px, env(safe-area-inset-top))
+      max(10px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom))
+      max(10px, env(safe-area-inset-left));
+  }
+
+  .shore-dialog {
+    width: min(680px, 100%);
+    height: min(326px, 100%);
+    border-radius: 18px;
+  }
+
+  .shore-head {
+    padding: 6px 10px;
+    gap: 8px;
+  }
+
+  .shore-emblem {
+    width: 32px;
+    height: 32px;
+  }
+
+  .shore-emblem svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .shore-place {
+    font-size: 11px;
+  }
+
+  .shore-backdrop .shore-title {
+    font-size: 16px;
+  }
+
+  .shore-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.24fr) minmax(228px, 1fr);
+    overflow: hidden;
+  }
+
+  .shore-stage-wrap {
+    padding: 8px 0 8px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 0;
+  }
+
+  .shore-stage-frame {
+    width: min(100%, calc((100dvh - 100px) * 16 / 9));
+    height: auto;
+    aspect-ratio: 16 / 9;
+    border-radius: 13px;
+  }
+
+  .shore-panel {
+    padding: 8px 10px;
+    gap: 7px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+
+  .shore-story {
+    padding: 8px 10px;
+    gap: 4px;
+  }
+
+  .shore-backdrop .shore-text {
+    font-size: 13.5px;
+    line-height: 1.36;
+  }
+
+  .shore-backdrop .shore-subtext {
+    font-size: 12px;
+    line-height: 1.32;
+  }
+
+  .shore-backdrop .shore-btn-primary,
+  .shore-backdrop .shore-btn-teal,
+  .shore-backdrop .shore-btn-waiting,
+  .shore-backdrop .shore-btn-secondary {
+    min-height: 44px;
+    padding: 8px 10px;
+    font-size: 14px;
+  }
+
+  .shore-spot-grid {
+    gap: 6px;
+  }
+
+  .shore-backdrop .shore-spot-btn {
+    min-height: 44px;
+    padding: 6px 8px;
+    font-size: 12.5px;
+    gap: 5px;
+  }
+
+  .shore-spot-chip {
+    width: 20px;
+    height: 20px;
+    font-size: 11px;
+  }
+}
+
+/* Honor reduced motion */
+.shore-backdrop[data-calm],
+.shore-backdrop[data-calm] * {
+  animation: none !important;
+  transition: none !important;
+}

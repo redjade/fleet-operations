@@ -1,7 +1,7 @@
 {
   "name": "fleet-operations",
   "private": true,
-  "version": "0.7.6",
+  "version": "0.7.7",
   "type": "module",
   "dependencies": {
     "@colyseus/sdk": "^0.18.10",
